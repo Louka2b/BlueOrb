@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::config::ProjectConfig;
+use crate::enhancer::BLUEORB_PATCH_VERSION;
 use crate::icon::{generate_app_icons, generate_clean_orb_icons};
 use crate::rom3ds;
 use crate::toolchain::{candidate_search_dirs, find_program};
@@ -144,6 +145,12 @@ pub fn build_standalone_app(
     ensure_git_repo(RECOMP3DS_GIT, &recomp_repo, "3dsrecomp")?;
     ensure_git_repo(ZAKURO_GIT, &zakuro_repo, "zakuro")?;
     crate::enhancer::apply_sdk_enhancements(&recomp_repo, &zakuro_repo)?;
+    
+    // Écrire la version de patch après l'application réussie des patchs
+    let version_file = zakuro_repo.join("crates").join("zakuro").join("src").join("blueorb_version.txt");
+    fs::write(&version_file, BLUEORB_PATCH_VERSION.to_string())
+        .map_err(|e| format!("Écriture version patch: {}", e))?;
+    
     let _ = generate_clean_orb_icons(
         None,
         Some(&zakuro_repo.join("crates").join("zakuro").join("AppIcon.ico")),
@@ -363,10 +370,23 @@ pub fn launch_standalone_app(
 }
 
 fn ensure_git_repo(url: &str, dest: &Path, name: &str) -> Result<(), String> {
-    if dest.join("Cargo.toml").exists() {
+    // Vérifier si la version de patch a changé (force le re-clonage)
+    let version_file = dest.join("crates").join("zakuro").join("src").join("blueorb_version.txt");
+    let current_version = fs::read_to_string(&version_file)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    
+    if dest.join("Cargo.toml").exists() && current_version >= BLUEORB_PATCH_VERSION {
         return Ok(());
     }
-    println!("  Clonage de {} ({})...", name, url);
+    
+    if current_version < BLUEORB_PATCH_VERSION && dest.join("Cargo.toml").exists() {
+        println!("  Version de patch obsolète ({} < {}), re-clonage de {}...", current_version, BLUEORB_PATCH_VERSION, name);
+    } else {
+        println!("  Clonage de {} ({})...", name, url);
+    }
+    
     if dest.exists() {
         let _ = fs::remove_dir_all(dest);
     }
