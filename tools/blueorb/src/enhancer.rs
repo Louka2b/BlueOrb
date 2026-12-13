@@ -2758,11 +2758,23 @@ impl Hotkeys {
             || !(self.menus.settings_open || self.menus.menu_open)
         {
             self.menus.rebinding_hotkey = None;
+            self.menus.rebinding = None;
+            self.menus.rebinding_pad = None;
         }
         if let (true, Some(index)) = (pressed, self.menus.rebinding_hotkey) {
             self.menus.rebinding_hotkey = None;
             if code != KeyCode::Escape {
                 if let Some((_, key)) = self.settings.hotkeys.all_mut().into_iter().nth(index) {
+                    *key = code;
+                }
+                self.apply_settings();
+            }
+            return;
+        }
+        if let (true, Some(index)) = (pressed, self.menus.rebinding) {
+            self.menus.rebinding = None;
+            if code != KeyCode::Escape {
+                if let Some((_, key)) = self.settings.keys.all_mut().into_iter().nth(index) {
                     *key = code;
                 }
                 self.apply_settings();
