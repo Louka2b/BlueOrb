@@ -271,6 +271,19 @@ fn run() -> Result<(), String> {
                 return Err("Échec de la vérification SHA-256 (NON-MATCHING).".into());
             }
         }
+        "patch-sdk" => {
+            // Debug : applique uniquement les patchs BlueOrb sur un dossier SDK existant
+            // (contenant 3dsrecomp/ et zakuro/), sans recompilation ni build.
+            let sdk = args.get(1).map(PathBuf::from).unwrap_or_else(|| root.join("build").join("recomp_sdk"));
+            let recomp = sdk.join("3dsrecomp");
+            let zakuro = sdk.join("zakuro");
+            if !zakuro.join("crates").join("zakuro").join("src").join("settings.rs").exists() {
+                return Err(format!("Dossier zakuro introuvable dans '{}'.", sdk.display()));
+            }
+            println!("Patchs BlueOrb sur '{}' ...", sdk.display());
+            enhancer::apply_sdk_enhancements(&recomp, &zakuro)?;
+            println!("Patchs appliqués avec succès.");
+        }
         "setup" => {
             let mut rom_path = root.join(&cfg.default_rom);
             let mut i = 1;
