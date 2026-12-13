@@ -961,6 +961,71 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
                 "        settings.frame_interpolation = self.frame_interpolation.unwrap_or(settings.frame_interpolation);\n        settings.fast_forward_speed = self.fast_forward_speed.unwrap_or(settings.fast_forward_speed);",
             );
         }
+        if !src.contains("BLUEORB_HOTKEYS_V1") {
+            src = src.replace(
+                "    #[serde(default)]\n    pub discord_client_id: String,\n}",
+                "    #[serde(default)]\n    pub discord_client_id: String,\n    #[serde(default)]\n    pub hotkeys: Hotkeys,\n}",
+            );
+            src = src.replace(
+                "            discord_client_id: String::new(),\n        }",
+                "            discord_client_id: String::new(),\n            hotkeys: Hotkeys::default(),\n        }",
+            );
+            let hotkeys_def = r#"// BLUEORB_HOTKEYS_V1
+/// the keys of the app's own shortcuts, remappable in the settings
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub pause: KeyCode,
+    pub multiplayer: KeyCode,
+    pub ultrawide: KeyCode,
+    pub dual_screen: KeyCode,
+    pub fullscreen: KeyCode,
+    pub cycle_layout: KeyCode,
+    pub swap_screen: KeyCode,
+    pub save_state: KeyCode,
+    pub load_state: KeyCode,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Hotkeys {
+            pause: KeyCode::F1,
+            multiplayer: KeyCode::F4,
+            ultrawide: KeyCode::F6,
+            dual_screen: KeyCode::F7,
+            fullscreen: KeyCode::F11,
+            cycle_layout: KeyCode::F9,
+            swap_screen: KeyCode::F10,
+            save_state: KeyCode::F5,
+            load_state: KeyCode::F8,
+        }
+    }
+}
+
+impl Hotkeys {
+    pub fn all_mut(&mut self) -> [(&'static str, &mut KeyCode); 9] {
+        [
+            ("Pause / Resume", &mut self.pause),
+            ("Multiplayer & Co-op", &mut self.multiplayer),
+            ("Top screen shape (Ultrawide)", &mut self.ultrawide),
+            ("Dual window", &mut self.dual_screen),
+            ("Fullscreen", &mut self.fullscreen),
+            ("Screen layout", &mut self.cycle_layout),
+            ("Top / bottom screen alone", &mut self.swap_screen),
+            ("Save state", &mut self.save_state),
+            ("Load state", &mut self.load_state),
+        ]
+    }
+}
+
+/// the controller buttons the console's buttons are on"#;
+            src = src.replace("/// the controller buttons the console's buttons are on", hotkeys_def);
+        }
+        if !src.contains("BLUEORB_NO_MULTI_V1") {
+            src = src.replace("// BLUEORB_HOTKEYS_V1", "// BLUEORB_HOTKEYS_V1\n// BLUEORB_NO_MULTI_V1");
+            src = src.replace("            (\"Multiplayer & Co-op\", &mut self.multiplayer),\n", "");
+            src = src.replace("[(&'static str, &mut KeyCode); 9]", "[(&'static str, &mut KeyCode); 8]");
+        }
         fs::write(&settings_rs, src).map_err(|e| e.to_string())?;
     }
 
@@ -1224,6 +1289,81 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
             src = src.replace(
                 "    TeleportToPeer(zakuro_core::room::Mac),\n",
                 "    // BLUEORB_NATIVE_NPC_V1\n    TeleportToPeer(zakuro_core::room::Mac),\n    ToggleNativeNpcSync,\n",
+            );
+            fs::write(&menus_rs, src.clone()).map_err(|e| e.to_string())?;
+        }
+        if !src.contains("BLUEORB_HOTKEYS_V1") {
+            src = src.replace(
+                "    // BLUEORB_NATIVE_NPC_V1",
+                "    // BLUEORB_NATIVE_NPC_V1\n    // BLUEORB_HOTKEYS_V1",
+            );
+            src = src.replace(
+                "    pub rebinding_pad: Option<usize>,",
+                "    pub rebinding_pad: Option<usize>,\n    pub rebinding_hotkey: Option<usize>,",
+            );
+            src = src.replace(
+                "                        settings.pad = PadButtons::default();\n                        self.rebinding = None;\n                        self.rebinding_pad = None;\n                    }",
+                "                        settings.pad = PadButtons::default();\n                        settings.hotkeys = crate::settings::Hotkeys::default();\n                        self.rebinding = None;\n                        self.rebinding_pad = None;\n                        self.rebinding_hotkey = None;\n                    }",
+            );
+            let card = r#"                ui.add_space(12.0);
+
+                console_card(ui, width, |ui, cw| {
+                    ui.label(RichText::new("Shortcuts").size(14.0).strong().color(Color32::from_rgb(236, 236, 240)));
+                    ui.add_space(6.0);
+                    for (i, (hname, key)) in settings.hotkeys.all_mut().into_iter().enumerate() {
+                        let waiting_this = self.rebinding_hotkey == Some(i);
+                        let badge = if waiting_this { "Press key…".to_owned() } else { key_name(*key) };
+                        if console_binding_row(ui, cw, hname, &badge, waiting_this) {
+                            self.rebinding_hotkey = Some(i);
+                            self.rebinding = None;
+                            self.rebinding_pad = None;
+                        }
+                    }
+                    ui.label(RichText::new("On Mac, Cmd/Ctrl + 4, 6, 7, Shift+F and P also work. Esc cancels.").size(11.0).weak());
+                });
+            }
+
+            _ => {
+                // TAB 4: SYSTEM & CHEATS"#;
+            src = src.replace(
+                "            }\n\n            _ => {\n                // TAB 4: SYSTEM & CHEATS",
+                card,
+            );
+            let grid = r#"                ui.label(RichText::new("Shortcuts").strong());
+                egui::Grid::new("hotkeys").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
+                    for (i, (name, key)) in settings.hotkeys.all_mut().into_iter().enumerate() {
+                        ui.label(name);
+                        let text = if self.rebinding_hotkey == Some(i) { "press a key…".to_owned() } else { key_name(*key) };
+                        if ui.add_sized([110.0, 20.0], egui::Button::new(text)).clicked() {
+                            self.rebinding_hotkey = Some(i);
+                            self.rebinding = None;
+                            self.rebinding_pad = None;
+                        }
+                        if i % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
+                if ui.button("Default shortcuts").clicked() {
+                    settings.hotkeys = crate::settings::Hotkeys::default();
+                    self.rebinding_hotkey = None;
+                }
+                ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());"#;
+            src = src.replace(
+                "                ui.label(RichText::new(\"Drag with the right mouse button to tilt the console, for games that use the motion sensors.\").weak());",
+                grid,
+            );
+            fs::write(&menus_rs, src.clone()).map_err(|e| e.to_string())?;
+        }
+        if !src.contains("BLUEORB_NO_MULTI_V1") {
+            src = src.replace("    // BLUEORB_HOTKEYS_V1", "    // BLUEORB_HOTKEYS_V1\n    // BLUEORB_NO_MULTI_V1");
+            src = src.replace(
+                "                    if console_secondary_button(ui, half, 32.0, if cfg!(target_os = \"macos\") { \"Multiplayer & Co-op (⌘4)\" } else { \"Multiplayer & Co-op (F4)\" }, true) {\n                        self.multiplayer_open = true;\n                        self.menu_open = false;\n                    }\n",
+                "",
+            );
+            src = src.replace(
+                "                        launcher_key_hint(ui, if cfg!(target_os = \"macos\") { \"⌘4\" } else { \"F4\" }, \"Multiplayer\");\n",
+                "",
             );
             fs::write(&menus_rs, src).map_err(|e| e.to_string())?;
         }
@@ -2605,6 +2745,128 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
             src = src.replace(
                 "            Action::ToggleCoopPreview => self.coop.preview_buddy = !self.coop.preview_buddy,",
                 "            Action::ToggleCoopPreview => self.coop.preview_buddy = !self.coop.preview_buddy,\n            Action::ToggleNativeNpcSync => self.coop.native_3d_npc_sync = !self.coop.native_3d_npc_sync,",
+            );
+            fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
+        }
+        if !src.contains("BLUEORB_HOTKEYS_V1") {
+            src = src.replace(
+                "// BLUEORB_NATIVE_NPC_V1",
+                "// BLUEORB_NATIVE_NPC_V1\n// BLUEORB_HOTKEYS_V1",
+            );
+            let rebind = r#"        if self.menus.rebinding.is_some()
+            || self.menus.rebinding_pad.is_some()
+            || !(self.menus.settings_open || self.menus.menu_open)
+        {
+            self.menus.rebinding_hotkey = None;
+        }
+        if let (true, Some(index)) = (pressed, self.menus.rebinding_hotkey) {
+            self.menus.rebinding_hotkey = None;
+            if code != KeyCode::Escape {
+                if let Some((_, key)) = self.settings.hotkeys.all_mut().into_iter().nth(index) {
+                    *key = code;
+                }
+                self.apply_settings();
+            }
+            return;
+        }
+        // a binding waiting for a key takes it, Escape leaves it as it was"#;
+            src = src.replace(
+                "        // a binding waiting for a key takes it, Escape leaves it as it was",
+                rebind,
+            );
+            src = src.replace("        if code == KeyCode::F7 {", "        if code == self.settings.hotkeys.dual_screen {");
+            let old_arms = r#"                KeyCode::F1 => {
+                    self.paused = !self.paused;
+                    log::info!("{}", if self.paused { "paused" } else { "resumed" });
+                }
+                KeyCode::F4 => {
+                    self.menus.multiplayer_open = !self.menus.multiplayer_open;
+                    if self.menus.multiplayer_open {
+                        self.menus.menu_open = false;
+                    }
+                }
+                KeyCode::F6 => {
+                    let shapes = settings::TopShape::ALL;
+                    let idx = shapes.iter().position(|&s| s == self.active.top_shape).unwrap_or(0);
+                    self.set_top_shape(shapes[(idx + 1) % shapes.len()]);
+                }
+                KeyCode::F9 => self.set_layout(self.active.layout.next()),
+                KeyCode::F10 if self.active.layout.other_screen() != self.active.layout => self.set_layout(self.active.layout.other_screen()),
+                KeyCode::F11 => self.toggle_fullscreen(),
+                KeyCode::F5 if self.game.is_some() => self.save_state(),
+                KeyCode::F8 if self.game.is_some() => self.load_state(),
+"#;
+            src = src.replace(old_arms, "");
+            let dispatch = r#"        if pressed && !event.repeat {
+            let hk = self.settings.hotkeys.clone();
+            let mut handled = true;
+            if code == hk.pause {
+                self.paused = !self.paused;
+                log::info!("{}", if self.paused { "paused" } else { "resumed" });
+            } else if code == hk.multiplayer {
+                self.menus.multiplayer_open = !self.menus.multiplayer_open;
+                if self.menus.multiplayer_open {
+                    self.menus.menu_open = false;
+                }
+            } else if code == hk.ultrawide {
+                let shapes = settings::TopShape::ALL;
+                let idx = shapes.iter().position(|&s| s == self.active.top_shape).unwrap_or(0);
+                self.set_top_shape(shapes[(idx + 1) % shapes.len()]);
+            } else if code == hk.cycle_layout {
+                self.set_layout(self.active.layout.next());
+            } else if code == hk.swap_screen && self.active.layout.other_screen() != self.active.layout {
+                self.set_layout(self.active.layout.other_screen());
+            } else if code == hk.fullscreen {
+                self.toggle_fullscreen();
+            } else if code == hk.save_state && self.game.is_some() {
+                self.save_state();
+            } else if code == hk.load_state && self.game.is_some() {
+                self.load_state();
+            } else {
+                handled = false;
+            }
+            if handled {
+                return;
+            }
+        }
+        if pressed && !event.repeat {
+            match code {
+                KeyCode::Escape if self.game.is_some() => {"#;
+            src = src.replace(
+                "        if pressed && !event.repeat {\n            match code {\n                KeyCode::Escape if self.game.is_some() => {",
+                dispatch,
+            );
+            fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
+        }
+        if !src.contains("BLUEORB_NO_MULTI_V1") {
+            src = src.replace("// BLUEORB_HOTKEYS_V1", "// BLUEORB_HOTKEYS_V1\n// BLUEORB_NO_MULTI_V1");
+            src = src.replace(
+                "            } else if code == hk.multiplayer {\n                self.menus.multiplayer_open = !self.menus.multiplayer_open;\n                if self.menus.multiplayer_open {\n                    self.menus.menu_open = false;\n                }\n            } else if code == hk.ultrawide {",
+                "            } else if code == hk.ultrawide {",
+            );
+            let two_arms = r#"                KeyCode::Digit4 => {
+                    self.menus.multiplayer_open = !self.menus.multiplayer_open;
+                    if self.menus.multiplayer_open {
+                        self.menus.menu_open = false;
+                    }
+                    return;
+                }
+                KeyCode::KeyM if self.modifiers.shift_key() => {
+                    self.menus.multiplayer_open = !self.menus.multiplayer_open;
+                    if self.menus.multiplayer_open {
+                        self.menus.menu_open = false;
+                    }
+                    return;
+                }
+"#;
+            src = src.replace(two_arms, "");
+            src = src.replace(
+                "if settings.coop_enabled && (!menus.menu_open || coop_frame.room_connected || !coop_frame.peers.is_empty()) {",
+                "if false {",
+            );
+            src = src.replace(
+                "            if menus.multiplayer_open {\n                actions.extend(coop::draw_multiplayer_window(",
+                "            if false && menus.multiplayer_open {\n                actions.extend(coop::draw_multiplayer_window(",
             );
             fs::write(&lib_rs, src).map_err(|e| e.to_string())?;
         }
