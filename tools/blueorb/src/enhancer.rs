@@ -21,7 +21,7 @@ fn read_lf(path: &Path) -> Result<String, String> {
 
 /// Version des patchs BlueOrb. Incrémenter cette valeur force le re-clonage
 /// du SDK lors de la prochaine reconstruction (utile après un correctif de patch).
-pub const BLUEORB_PATCH_VERSION: u32 = 2;
+pub const BLUEORB_PATCH_VERSION: u32 = 3;
 
 pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
     patch_recomp_incremental(recomp_repo)?;
@@ -1368,6 +1368,14 @@ impl Hotkeys {
             src = src.replace(
                 "                        launcher_key_hint(ui, if cfg!(target_os = \"macos\") { \"⌘4\" } else { \"F4\" }, \"Multiplayer\");\n",
                 "",
+            );
+            src = src.replace(
+                "                        if ui.add_sized([110.0, 20.0], egui::Button::new(text)).clicked() {\n                            self.rebinding = Some(i);\n                            self.rebinding_pad = None;\n                        }",
+                "                        if ui.add_sized([110.0, 20.0], egui::Button::new(text)).clicked() {\n                            self.rebinding = Some(i);\n                            self.rebinding_pad = None;\n                            self.rebinding_hotkey = None;\n                        }",
+            );
+            src = src.replace(
+                "                        if ui.add_sized([110.0, 20.0], egui::Button::new(text)).clicked() {\n                            self.rebinding_pad = Some(i);\n                            self.rebinding = None;\n                        }",
+                "                        if ui.add_sized([110.0, 20.0], egui::Button::new(text)).clicked() {\n                            self.rebinding_pad = Some(i);\n                            self.rebinding = None;\n                            self.rebinding_hotkey = None;\n                        }",
             );
             fs::write(&menus_rs, src).map_err(|e| e.to_string())?;
         }
@@ -2864,6 +2872,10 @@ impl Hotkeys {
 "#;
             src = src.replace(two_arms, "");
             src = src.replace(
+                "                KeyCode::Escape if self.game.is_some() => {",
+                "                KeyCode::Escape if self.game.is_none() => {\n                    self.menus.settings_open = !self.menus.settings_open;\n                    return;\n                }\n                KeyCode::Escape if self.game.is_some() => {",
+            );
+            src = src.replace(
                 "if settings.coop_enabled && (!menus.menu_open || coop_frame.room_connected || !coop_frame.peers.is_empty()) {",
                 "if false {",
             );
@@ -3171,8 +3183,8 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                         if launcher_glass_button(ui, "Clean Cache", active_job.is_none()) {
                             actions.push(Action::CleanResiduals);
                         }
-                        if launcher_glass_button(ui, "Multiplayer", true) {
-                            actions.push(Action::OpenMultiplayer);
+                        if launcher_glass_button(ui, "Settings", true) {
+                            self.settings_open = true;
                         }
                         if show_install_apps && launcher_glass_button(ui, "Install to /Applications", true) {
                             actions.push(Action::InstallToApplications);
@@ -3446,10 +3458,9 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         launcher_key_hint(ui, "Esc", "Settings");
-                        launcher_key_hint(ui, "F4", "Multiplayer");
-                        launcher_key_hint(ui, "F6", "Ultrawide");
-                        launcher_key_hint(ui, "F7", "Dual Screen");
-                        launcher_key_hint(ui, "F11", "Fullscreen");
+                        launcher_key_hint(ui, if cfg!(target_os = "macos") { "⌘6" } else { "F6" }, "Ultrawide");
+                        launcher_key_hint(ui, if cfg!(target_os = "macos") { "⌘7" } else { "F7" }, "Dual Screen");
+                        launcher_key_hint(ui, if cfg!(target_os = "macos") { "⌘⇧F" } else { "F11" }, "Fullscreen");
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let arch_lbl = format!("{}  ·  Vulkan", std::env::consts::ARCH);
@@ -3647,10 +3658,6 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                         .show_separator_line(false)
                         .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 0, right: 0, top: 8, bottom: 0 }))
                         .show(ui, |ui| {
-                            if console_secondary_button(ui, item_w, 32.0, "Multiplayer & Co-op", true) {
-                                self.multiplayer_open = true;
-                            }
-                            ui.add_space(6.0);
                             if console_primary_button(ui, item_w, 34.0, "Resume") {
                                 actions.push(Action::Resume);
                             }
@@ -4067,6 +4074,7 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                         if console_binding_row(ui, cw, friendly_control_name(kname), &badge, waiting_this) {
                             self.rebinding = Some(i);
                             self.rebinding_pad = None;
+                            self.rebinding_hotkey = None;
                         }
                     }
                 });
@@ -4082,6 +4090,7 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                         if console_binding_row(ui, cw, friendly_control_name(bname), badge, waiting_this) {
                             self.rebinding_pad = Some(i);
                             self.rebinding = None;
+                            self.rebinding_hotkey = None;
                         }
                     }
                 });
@@ -4092,17 +4101,14 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                 ui.label(RichText::new("System & Cheats").size(18.0).strong().color(Color32::from_rgb(238, 238, 242)));
                 ui.add_space(10.0);
 
-                let half = (width - 8.0) / 2.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if console_secondary_button(ui, half, 32.0, "Multiplayer & Co-op (F4)", true) {
-                        self.multiplayer_open = true;
-                    }
-                    if console_secondary_button(ui, half, 32.0, "Load Camera Image / QR…", true) {
+                    if console_secondary_button(ui, width, 32.0, "Load Camera Image / QR…", true) {
                         actions.push(Action::ChooseCameraPicture);
                     }
                 });
 
+                let half = (width - 8.0) / 2.0;
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
