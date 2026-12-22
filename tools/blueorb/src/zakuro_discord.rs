@@ -385,45 +385,56 @@ pub fn draw_discord_rpc_section(
     state: RpcConnectionState,
 ) {
     let has_builtin = !builtin_client_id().is_empty();
+    let cw = ui.available_width();
     let (status_txt, status_col) = match state {
         RpcConnectionState::Connected => ("Connected", Color32::from_rgb(122, 238, 174)),
-        RpcConnectionState::Connecting => ("Connecting…", Color32::from_rgb(154, 204, 255)),
-        RpcConnectionState::NeedsClientId => ("1-time App ID needed", Color32::from_rgb(255, 214, 102)),
-        RpcConnectionState::Unavailable => ("Discord not running", Color32::from_rgb(176, 184, 198)),
-        RpcConnectionState::Disabled => ("Disabled", Color32::from_rgb(142, 146, 158)),
+        RpcConnectionState::Connecting => ("Connecting...", crate::controller_ui::ACCENT_CYAN),
+        RpcConnectionState::NeedsClientId => ("App ID required", Color32::from_rgb(255, 214, 102)),
+        RpcConnectionState::Unavailable => ("Discord not running", crate::controller_ui::TEXT_SECONDARY),
+        RpcConnectionState::Disabled => ("Disabled", crate::controller_ui::TEXT_MUTED),
     };
 
     ui.horizontal(|ui| {
         ui.label(
             RichText::new("Discord Rich Presence")
-                .size(14.0)
+                .size(14.5)
                 .strong()
-                .color(Color32::from_rgb(236, 236, 240)),
+                .color(crate::controller_ui::TEXT_PRIMARY),
         );
-        ui.label(RichText::new(format!("·  {status_txt}")).size(11.5).color(status_col));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(status_txt).size(11.5).color(status_col));
+        });
     });
-    ui.add_space(4.0);
-    ui.checkbox(enabled, "Show Pokémon Alpha Sapphire cover, Hoenn status & GitHub link on Discord");
+    ui.add_space(6.0);
+    crate::controller_ui::toggle_row(
+        ui,
+        cw,
+        "Show Activity on Discord",
+        "Displays Alpha Sapphire cover art, Hoenn status, and GitHub link.",
+        enabled,
+    );
     if has_builtin {
-        ui.collapsing("Advanced: Override built-in Discord App ID", |ui| {
+        ui.add_space(4.0);
+        ui.collapsing("Advanced: Custom Discord App ID", |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Custom App ID").size(11.5).color(Color32::from_rgb(184, 192, 208)));
+                ui.label(RichText::new("Custom App ID").size(11.5).color(crate::controller_ui::TEXT_SECONDARY));
                 ui.add(
                     egui::TextEdit::singleline(client_id)
-                        .desired_width(180.0)
-                        .hint_text("Leave empty to use BlueOrb default"),
+                        .desired_width(190.0)
+                        .hint_text("Leave empty for BlueOrb default"),
                 );
             });
         });
     } else {
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Discord App ID").size(12.0).color(Color32::from_rgb(184, 192, 208)));
+            ui.label(RichText::new("Discord App ID").size(12.0).color(crate::controller_ui::TEXT_SECONDARY));
             ui.add(
                 egui::TextEdit::singleline(client_id)
                     .desired_width(180.0)
                     .hint_text("Paste Application ID"),
             );
-            if ui.button("Open Portal").clicked() {
+            if crate::controller_ui::secondary_button(ui, 96.0, 26.0, "Open Portal", true) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab("https://discord.com/developers/applications"));
             }
         });

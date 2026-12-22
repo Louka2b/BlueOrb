@@ -666,28 +666,38 @@ pub fn draw_pause_update_section(
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     let short_cur = UpdaterRuntime::short_commit();
+    let cw = ui.available_width();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Launcher Updates").size(14.0).strong().color(Color32::from_rgb(236, 236, 240)));
-        ui.label(RichText::new(format!("·  build {short_cur}")).size(11.5).monospace().color(Color32::from_rgb(142, 164, 194)));
+        ui.label(RichText::new("Launcher Updates").size(14.5).strong().color(crate::controller_ui::TEXT_PRIMARY));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(format!("build {short_cur}")).size(11.5).monospace().color(crate::controller_ui::TEXT_SECONDARY));
+        });
     });
-    ui.add_space(4.0);
-    ui.checkbox(auto_update, "Auto-update launcher on startup when a new release is available");
     ui.add_space(6.0);
+    crate::controller_ui::toggle_row(
+        ui,
+        cw,
+        "Auto-Update on Startup",
+        "Checks GitHub Releases automatically and preserves all save files.",
+        auto_update,
+    );
+    ui.add_space(8.0);
 
     match status {
         UpdateStatus::Idle => {
-            if ui.button("Check for Updates").clicked() {
+            if crate::controller_ui::secondary_button(ui, 152.0, 30.0, "Check for Updates", true) {
                 actions.push(Action::CheckUpdates);
             }
         }
         UpdateStatus::Checking => {
-            ui.label(RichText::new("Checking GitHub Releases…").size(12.0).color(Color32::from_rgb(154, 204, 255)));
+            ui.label(RichText::new("Checking GitHub Releases...").size(12.0).color(crate::controller_ui::ACCENT_CYAN));
         }
         UpdateStatus::UpToDate { commit } => {
             let short_rem: String = commit.chars().take(7).collect();
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Up to date ({short_rem})")).size(12.0).color(Color32::from_rgb(122, 238, 174)));
-                if ui.button("Check Again").clicked() {
+                ui.add_space(10.0);
+                if crate::controller_ui::secondary_button(ui, 110.0, 26.0, "Check Again", true) {
                     actions.push(Action::CheckUpdates);
                 }
             });
@@ -695,20 +705,22 @@ pub fn draw_pause_update_section(
         UpdateStatus::Available { tag, commit, file, .. } => {
             let short_rem: String = commit.chars().take(7).collect();
             ui.label(RichText::new(format!("New release {tag} ({short_rem}) — {file}")).size(12.0).color(Color32::from_rgb(255, 226, 134)));
-            if ui.button("Download, Install & Restart").clicked() {
+            ui.add_space(6.0);
+            if crate::controller_ui::primary_button(ui, 210.0, 32.0, "Download, Install & Restart") {
                 actions.push(Action::InstallUpdate);
             }
         }
         UpdateStatus::Downloading { file, percent } => {
-            ui.label(RichText::new(format!("Downloading {file} ({percent}%)…")).size(12.0));
+            ui.label(RichText::new(format!("Downloading {file} ({percent}%)...")).size(12.0).color(crate::controller_ui::TEXT_PRIMARY));
             ui.add(egui::ProgressBar::new((*percent as f32) / 100.0).show_percentage());
         }
         UpdateStatus::Installing | UpdateStatus::ReadyToRestart => {
-            ui.label(RichText::new("Swapping launcher in-place & restarting (saves kept safe)…").size(12.0).color(Color32::from_rgb(255, 226, 134)));
+            ui.label(RichText::new("Swapping launcher in-place & restarting (saves kept safe)...").size(12.0).color(Color32::from_rgb(255, 226, 134)));
         }
         UpdateStatus::Error(err) => {
             ui.label(RichText::new(format!("Update check failed: {err}")).size(11.5).color(Color32::from_rgb(255, 146, 146)));
-            if ui.button("Retry Check").clicked() {
+            ui.add_space(6.0);
+            if crate::controller_ui::secondary_button(ui, 116.0, 28.0, "Retry Check", true) {
                 actions.push(Action::CheckUpdates);
             }
         }

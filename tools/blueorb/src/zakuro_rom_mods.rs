@@ -1,0 +1,485 @@
+// BLUEORB_ROM_MODS_V1
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+pub const AS_TITLE_ID: u64 = 0x0004_0000_0011_C500;
+pub const OR_TITLE_ID: u64 = 0x0004_0000_0011_C400;
+
+const ENCDATA_ROMFS_PATH: &str = "a/0/1/3";
+const EVOLUTION_ROMFS_PATH: &str = "a/1/9/2";
+const MARKER_FILE: &str = ".blueorb_rom_mods";
+
+const EVOL_ENTRY_SIZE: usize = 6;
+const EVOL_ENTRY_COUNT: usize = 8;
+const EVOL_FILE_SIZE: usize = EVOL_ENTRY_SIZE * EVOL_ENTRY_COUNT;
+
+const ENCDATA_TABLE_LEN: usize = 0xF6;
+const ENCDATA_SLOT_COUNT: usize = 61;
+
+/// Alpha Sapphire exclusive -> Omega Ruby exclusive counterpart pairs (NatDex IDs).
+const AS_TO_OR_EXCLUSIVES: &[(u16, u16)] = &[
+    (270, 273), // Lotad -> Seedot
+    (271, 274), // Lombre -> Nuzleaf
+    (302, 303), // Sableye -> Mawile
+    (336, 335), // Seviper -> Zangoose
+    (337, 338), // Lunatone -> Solrock
+    (539, 538), // Throh -> Sawk
+    (692, 690), // Clauncher -> Skrelp
+    (693, 691), // Clawitzer -> Dragalge
+    (548, 546), // Petilil -> Cottonee
+    (549, 547), // Lilligant -> Whimsicott
+    (138, 140), // Omanyte -> Kabuto
+    (408, 410), // Cranidos -> Shieldon
+    (564, 566), // Tirtouga -> Archen
+];
+
+#[inline]
+fn read_u16(buf: &[u8], off: usize) -> Result<u16, String> {
+    let slice = buf
+        .get(off..off + 2)
+        .ok_or_else(|| format!("unexpected EOF reading u16 at {off:#x}"))?;
+    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+#[inline]
+fn read_u32(buf: &[u8], off: usize) -> Result<u32, String> {
+    let slice = buf
+        .get(off..off + 4)
+        .ok_or_else(|| format!("unexpected EOF reading u32 at {off:#x}"))?;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+#[derive(Debug, Clone)]
+struct GarcSubfile {
+    bit: u32,
+    data: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+struct GarcEntry {
+    subfiles: Vec<GarcSubfile>,
+}
+
+#[derive(Debug, Clone)]
+struct GarcArchive {
+    version: u16,
+    pad_to_nearest: u32,
+    entries: Vec<GarcEntry>,
+}
+
+fn parse_garc(bytes: &[u8]) -> Result<GarcArchive, String> {
+    if bytes.len() < 0x1C {
+        return Err("GARC too small".into());
+    }
+    if &bytes[0..4] != b"CRAG" {
+        return Err("invalid GARC magic".into());
+    }
+    let header_size = read_u32(bytes, 4)? as usize;
+    let version = read_u16(bytes, 10)?;
+    let data_offset = read_u32(bytes, 0x10)? as usize;
+    let pad_to_nearest = if version >= 0x0600 && header_size >= 0x24 {
+        read_u32(bytes, 0x20)?.max(4)
+    } else {
+        4
+    };
+
+    let fato_off = header_size;
+    if bytes.get(fato_off..fato_off + 4) != Some(b"OTAF") {
+        return Err("missing OTAF chunk".into());
+    }
+    let fato_size = read_u32(bytes, fato_off + 4)? as usize;
+    let entry_count = read_u16(bytes, fato_off + 8)? as usize;
+
+    let fatb_off = fato_off + fato_size;
+    if bytes.get(fatb_off..fatb_off + 4) != Some(b"BTAF") {
+        return Err("missing BTAF chunk".into());
+    }
+    let fatb_entries_base = fatb_off + 12;
+
+    let mut entries = Vec::with_capacity(entry_count);
+    for idx in 0..entry_count {
+        let rel = read_u32(bytes, fato_off + 12 + idx * 4)? as usize;
+        let mut cursor = fatb_entries_base + rel;
+        let bits = read_u32(bytes, cursor)?;
+        cursor += 4;
+
+        let mut subfiles = Vec::new();
+        for bit in 0..32u32 {
+            if (bits & (1 << bit)) == 0 {
+                continue;
+            }
+            let start = read_u32(bytes, cursor)? as usize;
+            let end = read_u32(bytes, cursor + 4)? as usize;
+            let len = read_u32(bytes, cursor + 8)? as usize;
+            cursor += 12;
+
+            let abs_start = data_offset + start;
+            let abs_end = abs_start + len.min(end.saturating_sub(start));
+            let slice = bytes
+                .get(abs_start..abs_end)
+                .ok_or_else(|| format!("GARC subfile {idx}:{bit} out of bounds"))?;
+            subfiles.push(GarcSubfile {
+                bit,
+                data: slice.to_vec(),
+            });
+        }
+        entries.push(GarcEntry { subfiles });
+    }
+
+    Ok(GarcArchive {
+        version,
+        pad_to_nearest,
+        entries,
+    })
+}
+
+fn pack_garc(archive: &GarcArchive) -> Vec<u8> {
+    let version: u16 = if archive.version >= 0x0600 { 0x0600 } else { 0x0400 };
+    let header_size: usize = if version >= 0x0600 { 0x24 } else { 0x1C };
+    let pad = archive.pad_to_nearest.max(4) as usize;
+    let entry_count = archive.entries.len();
+
+    let fato_size = 12 + entry_count * 4;
+    let mut fatb_body = Vec::new();
+    let mut fato_offsets = Vec::with_capacity(entry_count);
+
+    let mut payload = Vec::new();
+    let mut largest_unpadded: u32 = 0;
+    let mut largest_padded: u32 = 0;
+    let mut last_unpadded: u32 = 0;
+    let mut total_subfiles: u32 = 0;
+
+    for entry in &archive.entries {
+        fato_offsets.push(fatb_body.len() as u32);
+        let mut bits: u32 = 0;
+        for sf in &entry.subfiles {
+            bits |= 1 << sf.bit;
+        }
+        fatb_body.extend_from_slice(&bits.to_le_bytes());
+
+        for sf in &entry.subfiles {
+            total_subfiles += 1;
+            let start = payload.len() as u32;
+            let len = sf.data.len() as u32;
+            payload.extend_from_slice(&sf.data);
+            let rem = payload.len() % pad;
+            if rem != 0 {
+                payload.resize(payload.len() + (pad - rem), 0xFF);
+            }
+            let end = payload.len() as u32;
+            let padded_len = end - start;
+
+            last_unpadded = len;
+            largest_unpadded = largest_unpadded.max(len);
+            largest_padded = largest_padded.max(padded_len);
+
+            fatb_body.extend_from_slice(&start.to_le_bytes());
+            fatb_body.extend_from_slice(&end.to_le_bytes());
+            fatb_body.extend_from_slice(&len.to_le_bytes());
+        }
+    }
+
+    let fatb_size = 12 + fatb_body.len();
+    let fimb_size = 12usize;
+    let data_offset = header_size + fato_size + fatb_size + fimb_size;
+    let total_size = data_offset + payload.len();
+
+    let mut out = Vec::with_capacity(total_size);
+    // CRAG header
+    out.extend_from_slice(b"CRAG");
+    out.extend_from_slice(&(header_size as u32).to_le_bytes());
+    out.extend_from_slice(&0xFEFFu16.to_le_bytes());
+    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&4u32.to_le_bytes());
+    out.extend_from_slice(&(data_offset as u32).to_le_bytes());
+    out.extend_from_slice(&(total_size as u32).to_le_bytes());
+    if version >= 0x0600 {
+        out.extend_from_slice(&largest_padded.to_le_bytes());
+        out.extend_from_slice(&largest_unpadded.to_le_bytes());
+        out.extend_from_slice(&(pad as u32).to_le_bytes());
+    } else {
+        out.extend_from_slice(&last_unpadded.to_le_bytes());
+    }
+
+    // OTAF
+    out.extend_from_slice(b"OTAF");
+    out.extend_from_slice(&(fato_size as u32).to_le_bytes());
+    out.extend_from_slice(&(entry_count as u16).to_le_bytes());
+    out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    for off in fato_offsets {
+        out.extend_from_slice(&off.to_le_bytes());
+    }
+
+    // BTAF
+    out.extend_from_slice(b"BTAF");
+    out.extend_from_slice(&(fatb_size as u32).to_le_bytes());
+    out.extend_from_slice(&total_subfiles.to_le_bytes());
+    out.extend_from_slice(&fatb_body);
+
+    // BMIF
+    out.extend_from_slice(b"BMIF");
+    out.extend_from_slice(&(fimb_size as u32).to_le_bytes());
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(&payload);
+
+    out
+}
+
+fn maybe_decompress_lz11(data: &[u8]) -> Vec<u8> {
+    if data.first() == Some(&0x11) {
+        if let Ok(dec) = zakuro_fs::lz77::decompress(data) {
+            return dec;
+        }
+    }
+    data.to_vec()
+}
+
+/// Replace Gen 6 trade evolutions (method 5, 6, 7) with level-up evolutions (method 4).
+pub fn patch_evolutions_garc(garc_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut archive = parse_garc(garc_bytes)?;
+    for entry in &mut archive.entries {
+        for sf in &mut entry.subfiles {
+            let mut raw = if sf.data.len() == EVOL_FILE_SIZE {
+                sf.data.clone()
+            } else {
+                maybe_decompress_lz11(&sf.data)
+            };
+            if raw.len() < EVOL_FILE_SIZE {
+                continue;
+            }
+            for i in 0..EVOL_ENTRY_COUNT {
+                let off = i * EVOL_ENTRY_SIZE;
+                let method = u16::from_le_bytes([raw[off], raw[off + 1]]);
+                let species = u16::from_le_bytes([raw[off + 4], raw[off + 5]]);
+                if species == 0 {
+                    continue;
+                }
+                match method {
+                    5 | 6 => {
+                        // Trade / Trade with Held Item -> Level Up at Lv. 36
+                        raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
+                        raw[off + 2..off + 4].copy_from_slice(&36u16.to_le_bytes());
+                    }
+                    7 => {
+                        // Trade for opposite (Karrablast/Shelmet) -> Level Up at Lv. 30
+                        raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
+                        raw[off + 2..off + 4].copy_from_slice(&30u16.to_le_bytes());
+                    }
+                    _ => {}
+                }
+            }
+            sf.data = raw;
+        }
+    }
+    Ok(pack_garc(&archive))
+}
+
+/// Mix Omega Ruby (or Alpha Sapphire) exclusive wild encounters into `a/0/1/3`.
+pub fn patch_encounters_garc(garc_bytes: &[u8], is_omega_ruby_base: bool) -> Result<Vec<u8>, String> {
+    let mut archive = parse_garc(garc_bytes)?;
+    let mut swap_map: HashMap<u16, u16> = HashMap::new();
+    for &(as_sp, or_sp) in AS_TO_OR_EXCLUSIVES {
+        if is_omega_ruby_base {
+            swap_map.insert(or_sp, as_sp);
+        } else {
+            swap_map.insert(as_sp, or_sp);
+        }
+    }
+
+    let mut seen_counts: HashMap<u16, usize> = HashMap::new();
+    // Entries 0 and 1 in ORAS encdata are metadata; map encounter tables start at index 2.
+    for entry in archive.entries.iter_mut().skip(2) {
+        for sf in &mut entry.subfiles {
+            let mut raw = maybe_decompress_lz11(&sf.data);
+            if raw.len() < 0x14 {
+                continue;
+            }
+            let table_off = read_u32(&raw, 0x10)? as usize + 0xE;
+            if raw.len() < table_off + ENCDATA_TABLE_LEN {
+                continue;
+            }
+            for slot in 0..ENCDATA_SLOT_COUNT {
+                let off = table_off + slot * 4;
+                let val = u16::from_le_bytes([raw[off], raw[off + 1]]);
+                let species = val & 0x7FF;
+                let form = val & !0x7FF;
+                if let Some(&counterpart) = swap_map.get(&species) {
+                    let count = seen_counts.entry(species).or_insert(0);
+                    *count += 1;
+                    if *count % 2 == 0 {
+                        let new_val = (counterpart & 0x7FF) | form;
+                        raw[off..off + 2].copy_from_slice(&new_val.to_le_bytes());
+                    }
+                }
+            }
+            sf.data = raw;
+        }
+    }
+    Ok(pack_garc(&archive))
+}
+
+fn read_romfs_file(title: &zakuro_fs::Title, romfs_path: &str) -> Result<Vec<u8>, String> {
+    let romfs = title
+        .romfs
+        .as_ref()
+        .ok_or_else(|| "title has no RomFS".to_string())?;
+    let entry = romfs
+        .lookup(romfs_path)
+        .map_err(|e| format!("lookup {romfs_path} failed: {e:?}"))?;
+    let len = entry.data_size as usize;
+    let data = title
+        .read_romfs(&entry, 0, len)
+        .ok_or_else(|| format!("read {romfs_path} failed"))?;
+    Ok(data.to_vec())
+}
+
+/// Synchronize BlueOrb-managed ORAS RomFS mods in `<data_dir>/mods/<PID>/romfs/`.
+pub fn sync_oras_mods(
+    rom_path: &Path,
+    program_id: u64,
+    data_dir: Option<&Path>,
+    include_omega_ruby: bool,
+    level_trade_evos: bool,
+) -> Result<(), String> {
+    if program_id != AS_TITLE_ID && program_id != OR_TITLE_ID {
+        return Ok(());
+    }
+    let Some(data_dir) = data_dir else {
+        return Ok(());
+    };
+
+    let mod_root = zakuro_core::mods::dir(data_dir, program_id);
+    let romfs_dir = mod_root.join("romfs");
+    let enc_dest = romfs_dir.join(ENCDATA_ROMFS_PATH);
+    let evo_dest = romfs_dir.join(EVOLUTION_ROMFS_PATH);
+    let marker_path = mod_root.join(MARKER_FILE);
+
+    let desired_marker = format!(
+        "include_omega_ruby={include_omega_ruby}\nlevel_trade_evos={level_trade_evos}\n"
+    );
+
+    if !include_omega_ruby && !level_trade_evos {
+        if marker_path.exists() {
+            let _ = fs::remove_file(&enc_dest);
+            let _ = fs::remove_file(&evo_dest);
+            let _ = fs::remove_file(&marker_path);
+        }
+        return Ok(());
+    }
+
+    let enc_ready = !include_omega_ruby || enc_dest.is_file();
+    let evo_ready = !level_trade_evos || evo_dest.is_file();
+    if enc_ready && evo_ready {
+        if let Ok(existing) = fs::read_to_string(&marker_path) {
+            if existing == desired_marker {
+                return Ok(());
+            }
+        }
+    }
+
+    let title = zakuro_fs::Title::load(rom_path)
+        .map_err(|e| format!("failed to load ROM for mods: {e:?}"))?;
+
+    if include_omega_ruby {
+        let raw_enc = read_romfs_file(&title, ENCDATA_ROMFS_PATH)?;
+        let patched = patch_encounters_garc(&raw_enc, program_id == OR_TITLE_ID)?;
+        if let Some(parent) = enc_dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&enc_dest, patched).map_err(|e| e.to_string())?;
+    } else if marker_path.exists() {
+        let _ = fs::remove_file(&enc_dest);
+    }
+
+    if level_trade_evos {
+        let raw_evo = read_romfs_file(&title, EVOLUTION_ROMFS_PATH)?;
+        let patched = patch_evolutions_garc(&raw_evo)?;
+        if let Some(parent) = evo_dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&evo_dest, patched).map_err(|e| e.to_string())?;
+    } else if marker_path.exists() {
+        let _ = fs::remove_file(&evo_dest);
+    }
+
+    fs::create_dir_all(&mod_root).map_err(|e| e.to_string())?;
+    fs::write(&marker_path, desired_marker).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_test_garc(files: Vec<Vec<u8>>) -> Vec<u8> {
+        let entries = files
+            .into_iter()
+            .map(|data| GarcEntry {
+                subfiles: vec![GarcSubfile { bit: 0, data }],
+            })
+            .collect();
+        pack_garc(&GarcArchive {
+            version: 0x0400,
+            pad_to_nearest: 4,
+            entries,
+        })
+    }
+
+    #[test]
+    fn trade_evolutions_become_level_up() {
+        let mut evo_file = vec![0u8; EVOL_FILE_SIZE];
+        // Slot 0: Method 5 (Trade), Arg 0, Species 65 (Alakazam)
+        evo_file[0..2].copy_from_slice(&5u16.to_le_bytes());
+        evo_file[2..4].copy_from_slice(&0u16.to_le_bytes());
+        evo_file[4..6].copy_from_slice(&65u16.to_le_bytes());
+        // Slot 1: Method 6 (Trade w/ item), Arg 226, Species 212 (Scizor)
+        evo_file[6..8].copy_from_slice(&6u16.to_le_bytes());
+        evo_file[8..10].copy_from_slice(&226u16.to_le_bytes());
+        evo_file[10..12].copy_from_slice(&212u16.to_le_bytes());
+        // Slot 2: Method 4 (Level Up), Arg 16, Species 253 (Grovyle) -> unchanged
+        evo_file[12..14].copy_from_slice(&4u16.to_le_bytes());
+        evo_file[14..16].copy_from_slice(&16u16.to_le_bytes());
+        evo_file[16..18].copy_from_slice(&253u16.to_le_bytes());
+
+        let garc = build_test_garc(vec![evo_file]);
+        let patched = patch_evolutions_garc(&garc).unwrap();
+        let parsed = parse_garc(&patched).unwrap();
+        let out = &parsed.entries[0].subfiles[0].data;
+
+        assert_eq!(read_u16(out, 0).unwrap(), 4);
+        assert_eq!(read_u16(out, 2).unwrap(), 36);
+        assert_eq!(read_u16(out, 4).unwrap(), 65);
+
+        assert_eq!(read_u16(out, 6).unwrap(), 4);
+        assert_eq!(read_u16(out, 8).unwrap(), 36);
+        assert_eq!(read_u16(out, 10).unwrap(), 212);
+
+        assert_eq!(read_u16(out, 12).unwrap(), 4);
+        assert_eq!(read_u16(out, 14).unwrap(), 16);
+        assert_eq!(read_u16(out, 16).unwrap(), 253);
+    }
+
+    #[test]
+    fn encounters_mix_omega_ruby_exclusives() {
+        let mut map = vec![0u8; 0x20 + ENCDATA_TABLE_LEN];
+        // offset at 0x10 -> 0x12 => table_off = 0x12 + 0xE = 0x20
+        map[0x10..0x14].copy_from_slice(&0x12u32.to_le_bytes());
+        // Slot 0: Lotad (270) lv 3..5
+        map[0x20..0x22].copy_from_slice(&270u16.to_le_bytes());
+        map[0x22] = 3;
+        map[0x23] = 5;
+        // Slot 1: Lotad (270) lv 4..6 -> should become Seedot (273)
+        map[0x24..0x26].copy_from_slice(&270u16.to_le_bytes());
+        map[0x26] = 4;
+        map[0x27] = 6;
+
+        let garc = build_test_garc(vec![vec![0; 8], vec![0; 8], map]);
+        let patched = patch_encounters_garc(&garc, false).unwrap();
+        let parsed = parse_garc(&patched).unwrap();
+        let out = &parsed.entries[2].subfiles[0].data;
+
+        assert_eq!(read_u16(out, 0x20).unwrap(), 270);
+        assert_eq!(read_u16(out, 0x24).unwrap(), 273);
+    }
+}

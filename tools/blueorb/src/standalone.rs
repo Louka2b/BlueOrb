@@ -147,9 +147,9 @@ pub fn build_standalone_app(
     crate::enhancer::apply_sdk_enhancements(&recomp_repo, &zakuro_repo)?;
     
     // Écrire la version de patch après l'application réussie des patchs
-    let version_file = zakuro_repo.join("crates").join("zakuro").join("src").join("blueorb_version.txt");
-    fs::write(&version_file, BLUEORB_PATCH_VERSION.to_string())
-        .map_err(|e| format!("Écriture version patch: {}", e))?;
+    let version_file = zakuro_repo.join(".blueorb_patch_version");
+    let _ = fs::write(&version_file, BLUEORB_PATCH_VERSION.to_string());
+    let _ = fs::write(recomp_repo.join(".blueorb_patch_version"), BLUEORB_PATCH_VERSION.to_string());
     
     let _ = generate_clean_orb_icons(
         None,
@@ -370,23 +370,34 @@ pub fn launch_standalone_app(
 }
 
 fn ensure_git_repo(url: &str, dest: &Path, name: &str) -> Result<(), String> {
-    // Vérifier si la version de patch a changé (force le re-clonage)
-    let version_file = dest.join("crates").join("zakuro").join("src").join("blueorb_version.txt");
+    let version_file = dest.join(".blueorb_patch_version");
     let current_version = fs::read_to_string(&version_file)
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
         .unwrap_or(0);
-    
+
     if dest.join("Cargo.toml").exists() && current_version >= BLUEORB_PATCH_VERSION {
         return Ok(());
     }
-    
-    if current_version < BLUEORB_PATCH_VERSION && dest.join("Cargo.toml").exists() {
-        println!("  Version de patch obsolète ({} < {}), re-clonage de {}...", current_version, BLUEORB_PATCH_VERSION, name);
-    } else {
-        println!("  Clonage de {} ({})...", name, url);
+
+    if dest.join(".git").exists() && dest.join("Cargo.toml").exists() {
+        println!(
+            "  Mise à jour incrémentale de {} (patch {} -> {}, cache target/ conservé)...",
+            name, current_version, BLUEORB_PATCH_VERSION
+        );
+        run_checked(
+            Command::new("git").args(["-C"]).arg(dest).args(["reset", "--hard", "HEAD"]),
+            &format!("git reset {}", name),
+        )?;
+        run_checked(
+            Command::new("git").args(["-C"]).arg(dest).args(["clean", "-fd", "-e", "target"]),
+            &format!("git clean {}", name),
+        )?;
+        let _ = fs::remove_file(dest.join("rust-toolchain.toml"));
+        return Ok(());
     }
-    
+
+    println!("  Clonage de {} ({})...", name, url);
     if dest.exists() {
         let _ = fs::remove_dir_all(dest);
     }
@@ -396,7 +407,6 @@ fn ensure_git_repo(url: &str, dest: &Path, name: &str) -> Result<(), String> {
             .arg(dest),
         &format!("git clone {}", name),
     )?;
-    // Éviter que rustup exige des composants optionnels (clippy/rustfmt) sur les environnements CI minimaux
     let _ = fs::remove_file(dest.join("rust-toolchain.toml"));
     Ok(())
 }
