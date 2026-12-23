@@ -133,4 +133,4 @@ make test      # Run unit tests
 ## Feedback & License
 
 - **Bug reports & feature requests**: Open an issue on **[GitHub Issues](https://github.com/Louka2b/BlueOrb/issues)** or message **`louka2b`** on Discord.
-- **License**: Free to use, modify, and share for non-commercial purposes under **[CC BY-NC 4.0](LICENSE)** — **credit `Louka2b`** (with a link to this repository) and **do not sell or use commercially**.
+- **License**: Free to use, modify, and share for non-commercial purposes under **[CC BY-NC 4.0](LICENSE)** — **include a link to this repository** and **do not sell or use commercially**.
