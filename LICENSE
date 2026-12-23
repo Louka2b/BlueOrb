@@ -1,16 +1,25 @@
-MIT License
+BlueOrb Non-Commercial Attribution License (CC BY-NC 4.0)
 
-Copyright (c) 2026 Louka2b
+Copyright (c) 2026 Louka2b (https://github.com/Louka2b/BlueOrb)
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+You are free to:
+- Use, run, copy, modify, fork, and redistribute this software and its source
+  code for personal or non-commercial purposes.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Under the following terms:
+1. Attribution (Credit Required):
+   You must give clear and visible credit to Louka2b, provide a link to
+   https://github.com/Louka2b/BlueOrb, and indicate if changes were made.
+2. Non-Commercial (No Sale):
+   You may NOT sell this software, put it behind a paywall, bundle it inside a
+   paid product, or use it for any commercial purpose or monetary compensation.
+
+This license follows the terms of Creative Commons Attribution-NonCommercial
+4.0 International (CC BY-NC 4.0):
+https://creativecommons.org/licenses/by-nc/4.0/legalcode
+
+Third-party dependencies (such as zakuro and 3dsrecomp) remain subject to their
+own respective licenses.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

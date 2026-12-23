@@ -13,7 +13,7 @@ Compiles your own decrypted Nintendo 3DS `.3ds` copy into a native desktop execu
     <img src="https://img.shields.io/github/v/release/Louka2b/BlueOrb?label=Latest%20Release&color=0284C7&style=flat" alt="Latest Release">
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-0F172A?style=flat" alt="MIT License">
+    <img src="https://img.shields.io/badge/License-CC%20BY--NC%204.0-0F172A?style=flat" alt="CC BY-NC 4.0 License">
   </a>
   <a href="https://github.com/Louka2b/BlueOrb/releases/latest">
     <img src="https://img.shields.io/badge/Platforms-macOS%20ARM64%20%7C%20Windows%20x64%20%7C%20Linux%20x64-0E3B68?style=flat" alt="Platforms">
@@ -133,4 +133,4 @@ make test      # Run unit tests
 ## Feedback & License
 
 - **Bug reports & feature requests**: Open an issue on **[GitHub Issues](https://github.com/Louka2b/BlueOrb/issues)** or message **`louka2b`** on Discord.
-- **License**: Released under the **[MIT License](LICENSE)**.
+- **License**: Free to use, modify, and share for non-commercial purposes under **[CC BY-NC 4.0](LICENSE)** — **credit `Louka2b`** (with a link to this repository) and **do not sell or use commercially**.
