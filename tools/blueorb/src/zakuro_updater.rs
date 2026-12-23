@@ -17,6 +17,7 @@ use egui::{Color32, CornerRadius, RichText, Stroke};
 use sha2::{Digest, Sha256};
 
 use crate::menus::Action;
+use crate::prepare::managed_by_launcher;
 
 pub const CURRENT_BUILD_COMMIT: &str = "__BLUEORB_BUILD_COMMIT__";
 const MANIFEST_URL: &str = "https://github.com/Louka2b/BlueOrb/releases/latest/download/update-manifest.json";
@@ -101,6 +102,9 @@ impl UpdaterRuntime {
 
     /// Starts a background check against GitHub Releases `update-manifest.json`.
     pub fn start_check(&mut self, manual: bool) {
+        if managed_by_launcher() {
+            return;
+        }
         if self.busy.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -152,6 +156,9 @@ impl UpdaterRuntime {
 
     /// Downloads, SHA-256 verifies, stages, and schedules an in-place launcher swap + restart.
     pub fn start_install(&mut self, auto_triggered: bool) {
+        if managed_by_launcher() {
+            return;
+        }
         let (file, expected_sha) = match self.status() {
             UpdateStatus::Available { file, sha256, .. } => (file, sha256),
             _ => return,
@@ -608,6 +615,9 @@ fn install_and_spawn_relauncher(_work_dir: &Path, _archive_path: &Path) -> Resul
 
 /// Compact pill for the Launcher top header showing live update state + quick click action.
 pub fn draw_launcher_update_bar(ui: &mut egui::Ui, status: &UpdateStatus) -> Option<Action> {
+    if managed_by_launcher() {
+        return None;
+    }
     match status {
         UpdateStatus::Checking => {
             ui.label(RichText::new("Checking updates…").size(11.5).color(Color32::from_rgb(174, 218, 255)));
@@ -674,6 +684,10 @@ pub fn draw_pause_update_section(
         });
     });
     ui.add_space(6.0);
+    if managed_by_launcher() {
+        ui.label(RichText::new("RecompLauncher keeps BlueOrb up to date.").size(12.0).color(crate::controller_ui::TEXT_SECONDARY));
+        return actions;
+    }
     crate::controller_ui::toggle_row(
         ui,
         cw,

@@ -11,6 +11,7 @@ use std::path::Path;
 const LAUNCHER_BG_JPG: &[u8] = include_bytes!("launcher_bg.jpg");
 const ZAKURO_COOP_RS: &str = include_str!("zakuro_coop.rs");
 const ZAKURO_UPDATER_RS: &str = include_str!("zakuro_updater.rs");
+const ZAKURO_PREPARE_RS: &str = include_str!("zakuro_prepare.rs");
 const ZAKURO_DISCORD_RS: &str = include_str!("zakuro_discord.rs");
 const ZAKURO_STEAM_CONTROLLER_RS: &str = include_str!("zakuro_steam_controller.rs");
 const ZAKURO_MACOS_GC_RS: &str = include_str!("zakuro_macos_gc.rs");
@@ -31,7 +32,7 @@ fn read_lf(path: &Path) -> Result<String, String> {
 
 /// Version des patchs BlueOrb. Incrémenter cette valeur force le re-clonage
 /// du SDK lors de la prochaine reconstruction (utile après un correctif de patch).
-pub const BLUEORB_PATCH_VERSION: u32 = 22;
+pub const BLUEORB_PATCH_VERSION: u32 = 23;
 
 pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
     patch_recomp_incremental(recomp_repo)?;
@@ -41,7 +42,146 @@ pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<
     patch_zakuro_core_coop_room(zakuro_repo)?;
     patch_zakuro_gpu_ultrawide_upscaler_antiflicker_and_dual_vulkan(zakuro_repo)?;
     patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo)?;
+    patch_recomplauncher_support(recomp_repo, zakuro_repo)?;
     Ok(())
+}
+
+/// Replaces `needle` in a patched SDK file, and fails the build when it isn't there (once): a silent miss here would
+/// ship a build that writes outside the folder RecompLauncher gives it.
+fn patch_required(path: &Path, edits: &[(&str, &str)]) -> Result<(), String> {
+    let mut src = read_lf(path)?;
+    if src.contains("BLUEORB_RECOMPLAUNCHER_V1") {
+        return Ok(());
+    }
+    for (needle, replacement) in edits {
+        if src.matches(needle).count() != 1 {
+            return Err(format!(
+                "RecompLauncher support: expected this code once in {}:\n{}",
+                path.display(),
+                needle
+            ));
+        }
+        src = src.replacen(needle, replacement, 1);
+    }
+    src.push_str("\n// BLUEORB_RECOMPLAUNCHER_V1\n");
+    fs::write(path, src).map_err(|e| e.to_string())
+}
+
+/// RecompLauncher support: `--prepare`, `--game`, `--update`, and everything BlueOrb writes kept in
+/// `RECOMPLAUNCHER_DATA` when it is set. Without that variable every folder stays where it was.
+fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
+    let zakuro_src = zakuro_repo.join("crates").join("zakuro").join("src");
+    if !zakuro_src.is_dir() || !recomp_repo.join("Cargo.toml").exists() {
+        return Ok(());
+    }
+    fs::write(zakuro_src.join("prepare.rs"), ZAKURO_PREPARE_RS).map_err(|e| e.to_string())?;
+
+    // Compiled game, C build folder and zig's own caches
+    patch_required(
+        &recomp_repo.join("abi").join("src").join("lib.rs"),
+        &[(
+            "pub fn library_dir() -> Option<PathBuf> {\n",
+            "pub fn library_dir() -> Option<PathBuf> {\n    if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()) {\n        return Some(PathBuf::from(data).join(\"build\"));\n    }\n",
+        )],
+    )?;
+    patch_required(
+        &recomp_repo.join("src").join("build.rs"),
+        &[(
+            "pub fn cache_dir(program_id: u64) -> PathBuf {\n",
+            "pub fn cache_dir(program_id: u64) -> PathBuf {\n    if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()) {\n        return PathBuf::from(data).join(\"cache\").join(\"3dsrecomp\").join(format!(\"{program_id:016X}\"));\n    }\n",
+        )],
+    )?;
+    patch_required(
+        &recomp_repo.join("src").join("compile.rs"),
+        &[(
+            "        command.args(&self.leading);\n        command\n",
+            "        command.args(&self.leading);\n        if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()) {\n            let zig = Path::new(&data).join(\"cache\").join(\"zig\");\n            command.env(\"ZIG_GLOBAL_CACHE_DIR\", &zig).env(\"ZIG_LOCAL_CACHE_DIR\", &zig);\n        }\n        command\n",
+        )],
+    )?;
+
+    // Compiled GPU pipelines
+    patch_required(
+        &zakuro_repo.join("crates").join("zakuro-gpu").join("src").join("raster").join("hardware.rs"),
+        &[(
+            "    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(std::path::PathBuf::from);\n    let dir = if cfg!(windows) {\n        var(\"LOCALAPPDATA\")",
+            "    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(std::path::PathBuf::from);\n    if let Some(data) = var(\"RECOMPLAUNCHER_DATA\") {\n        return Some(data.join(\"cache\").join(\"pipelines\").join(format!(\"{title:016X}.bin\")));\n    }\n    let dir = if cfg!(windows) {\n        var(\"LOCALAPPDATA\")",
+        )],
+    )?;
+
+    // Settings, and the downloaded compiler
+    patch_required(
+        &zakuro_src.join("settings.rs"),
+        &[(
+            "        return Some(PathBuf::from(custom));\n    }\n",
+            "        return Some(PathBuf::from(custom));\n    }\n    if let Some(data) = crate::prepare::launcher_data_dir() {\n        return Some(data.join(\"settings.toml\"));\n    }\n",
+        )],
+    )?;
+    patch_required(
+        &zakuro_src.join("zig.rs"),
+        &[(
+            "pub fn tools_dir(data_dir: Option<&Path>) -> Option<PathBuf> {\n",
+            "pub fn tools_dir(data_dir: Option<&Path>) -> Option<PathBuf> {\n    if let Some(data) = crate::prepare::launcher_data_dir() {\n        return Some(data.join(\"cache\").join(\"tools\"));\n    }\n",
+        )],
+    )?;
+
+    // Command line
+    patch_required(
+        &zakuro_src.join("cli.rs"),
+        &[
+            (
+                "    pub state_load: Option<String>,\n}",
+                "    pub state_load: Option<String>,\n    /// the game to open like one picked in the launcher, straight into it when it's compiled already\n    pub game: Option<String>,\n    /// the game's update to build and play it with\n    pub update: Option<String>,\n    /// compile the game without a window, then exit\n    pub prepare: bool,\n    pub omega_ruby_exclusives: bool,\n    pub level_trade_evolutions: bool,\n}",
+            ),
+            (
+                "        state_load: None,\n    };",
+                "        state_load: None,\n        game: None,\n        update: None,\n        prepare: false,\n        omega_ruby_exclusives: false,\n        level_trade_evolutions: false,\n    };",
+            ),
+            (
+                "            \"--profile\" => options.profile = true,",
+                "            \"--game\" => options.game = Some(args.next().ok_or(\"--game needs a path\")?),\n            \"--update\" => options.update = Some(args.next().ok_or(\"--update needs a path\")?),\n            \"--prepare\" => options.prepare = true,\n            \"--omega-ruby-exclusives\" => options.omega_ruby_exclusives = true,\n            \"--level-trade-evolutions\" => options.level_trade_evolutions = true,\n            other if other.starts_with(\"--game=\") => options.game = Some(other[\"--game=\".len()..].to_owned()),\n            other if other.starts_with(\"--update=\") => options.update = Some(other[\"--update=\".len()..].to_owned()),\n            \"--profile\" => options.profile = true,",
+            ),
+            (
+                "  -h, --help                       show this message",
+                "  --game <path>                    open this game (.3ds, .cci, .cxi), compiling it\n                                   first when it isn't compiled yet\n  --update <path>                  the game's decrypted update (.cia)\n  --prepare                        compile the game given with --game without a\n                                   window, print progress, and exit\n  --omega-ruby-exclusives          with --prepare, add Omega Ruby's exclusive Pokémon\n  --level-trade-evolutions         with --prepare, trade evolutions happen by level\n  -h, --help                       show this message",
+            ),
+        ],
+    )?;
+
+    // Start, setup step, and the build's record
+    patch_required(
+        &zakuro_src.join("lib.rs"),
+        &[
+            ("mod updater;\n", "mod updater;\nmod prepare;\n"),
+            (
+                "    let mut settings = Settings::load();\n",
+                "    let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);\n    if options.prepare {\n        std::process::exit(prepare::run(&options, data_dir.as_deref()));\n    }\n    let mut settings = Settings::load();\n    // the launcher names the update on every start, none when the player has none\n    if options.update.is_some() || (options.game.is_some() && prepare::launcher_data_dir().is_some()) {\n        settings.blueorb_update = options.update.clone().map(PathBuf::from);\n    }\n",
+            ),
+            (
+                "    let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);\n    if let Some(dir) = &data_dir {\n        report::to_file(dir);\n        bring_saves(dir);\n    }\n",
+                "    if let Some(dir) = &data_dir {\n        report::to_file(dir);\n        if prepare::launcher_data_dir().is_none() {\n            bring_saves(dir);\n        }\n    }\n",
+            ),
+            (
+                "fn default_data_dir() -> Option<PathBuf> {\n",
+                "fn default_data_dir() -> Option<PathBuf> {\n    if let Some(data) = prepare::launcher_data_dir() {\n        return Some(data);\n    }\n",
+            ),
+            (
+                "        } else if let Some(rom) = self.options.rom.clone() {\n",
+                "        } else if let Some(rom) = self.options.game.clone() {\n            self.accept_rom_file(PathBuf::from(rom));\n        } else if let Some(rom) = self.options.rom.clone() {\n",
+            ),
+            (
+                "        for id in ids {\n            if let Some(lib)",
+                "        for id in ids {\n            prepare::forget_build(id);\n            if let Some(lib)",
+            ),
+            (
+                "                    if let Some(old_lib) = zakuro_core::recompiled::installed(pid) {",
+                "                    prepare::forget_build(pid);\n                    if let Some(old_lib) = zakuro_core::recompiled::installed(pid) {",
+            ),
+            (
+                "                    self.settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;\n                    self.settings.save();\n                    self.library.recompiled(program_id);",
+                "                    self.settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;\n                    self.settings.save();\n                    prepare::remember_build(&self.settings);\n                    self.library.recompiled(program_id);",
+            ),
+        ],
+    )
 }
 
 /// Ensures `zakuro/Cargo.toml` compiles against our locally patched `../3dsrecomp` (incremental + no Windows cmd popups).
@@ -5102,7 +5242,7 @@ fn friendly_control_name(raw: &str) -> &str {
 fn can_install_to_applications() -> bool {
     #[cfg(target_os = "macos")]
     {
-        if std::env::var_os("CI").is_some() {
+        if std::env::var_os("CI").is_some() || crate::prepare::managed_by_launcher() {
             return false;
         }
         let Ok(exe) = std::env::current_exe() else { return false };
@@ -5734,7 +5874,10 @@ const MOVE_TO_APPLICATIONS_RS: &str = r#"
 fn blueorb_offer_move_to_applications() {
     use std::path::{Path, PathBuf};
 
-    if std::env::var_os("CI").is_some() || std::env::args().skip(1).any(|a| a.starts_with('-')) {
+    if std::env::var_os("CI").is_some()
+        || std::env::var_os("RECOMPLAUNCHER").is_some()
+        || std::env::args().skip(1).any(|a| a.starts_with('-'))
+    {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
@@ -6005,6 +6148,10 @@ fn blueorb_encode_png(size: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 
 /// Replaces the bundle's placeholder icon on disk with the user's official ROM SMDH icon once recompiled.
 fn blueorb_persist_official_bundle_icon(icon48: &[u8], game_title: &str) {
+    // RecompLauncher replaces the program's own files on every update, nothing is written next to it
+    if prepare::managed_by_launcher() {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     let Some(exe_dir) = exe.parent() else { return };
 

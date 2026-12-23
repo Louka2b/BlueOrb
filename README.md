@@ -4,6 +4,8 @@
 [![Latest Release](https://img.shields.io/github/v/release/Louka2b/BlueOrb?label=Latest%20Release&color=38BDF8)](https://github.com/Louka2b/BlueOrb/releases/latest)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20ARM64%20%7C%20Windows%20x64%20%7C%20Linux%20x64-0E3B68)](https://github.com/Louka2b/BlueOrb/releases/latest)
 
+<a href="https://recomplauncher.com/game/blueorb"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 **Pokémon Alpha Sapphire** native PC remake & static AOT port (**BlueOrb**) — compiles your own decrypted Nintendo 3DS `.3ds` copy (*CTR-P-ECLA*, Rev 2 / Update 1.4) into a **native desktop game** for **macOS Apple Silicon (`ARM64`)**, **Windows (`x86_64`)**, and **Linux (`x86_64` / Steam Deck)** with HD 3D graphics, true Ultrawide, modern controller support, and zero emulator or terminal required.
 
 > **100% Legal Distribution** — This repository and its Releases contain **zero** ROM bytes, game code, sprites, music, or copyrighted Nintendo / Pokémon / Game Freak assets. You supply your own legally dumped, decrypted `.3ds` ROM on first launch.
@@ -13,7 +15,7 @@
 ## Quick Start
 
 1. **Download the latest build** from **[GitHub Releases](https://github.com/Louka2b/BlueOrb/releases/latest)**:
-   - **Windows (`x64`)**: `BlueOrb-Windows-x64.exe` — portable single-file executable; download and run directly.
+   - **Windows (`x64`)**: `BlueOrb-Windows-x64.exe` — portable single-file executable; download and run directly (or `BlueOrb-Windows-x64.zip`, the same program in a zip).
    - **macOS (`ARM64` M1–M5)**: `BlueOrb-macOS-AppleSilicon.dmg` — open the DMG and **drag `BlueOrb` into `Applications` first**. On first launch from `Applications`, if macOS shows *"BlueOrb Not Opened"*, click **Done** (do **not** click *Move to Trash*), then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
    - **Linux (`x64` / Steam Deck)**: `BlueOrb-Linux-x86_64.AppImage` — run `chmod +x BlueOrb-Linux-x86_64.AppImage && ./BlueOrb-Linux-x86_64.AppImage`.
 2. **First Launch**:
