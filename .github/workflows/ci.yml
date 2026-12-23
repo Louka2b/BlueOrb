@@ -2,6 +2,10 @@ name: Cross-Platform Build & Legal GUI Auto-Release (macOS ARM64, Linux, Windows
 
 on:
   push:
+    branches:
+      - main
+    tags:
+      - 'v*'
   pull_request:
   workflow_dispatch:
 
@@ -201,26 +205,31 @@ jobs:
             fi
           done
 
-      - name: Generate Auto-Update Manifest (update-manifest.json)
+      - name: Generate Auto-Update Manifest & Release Tag
+        id: release_meta
         env:
           GH_REF: ${{ github.ref }}
           GH_REF_NAME: ${{ github.ref_name }}
           GH_SHA: ${{ github.sha }}
+          GH_RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           WIN_SHA=$(sha256sum release-files/BlueOrb-Windows-x64.exe | awk '{print $1}')
           MAC_SHA=$(sha256sum release-files/BlueOrb-macOS-AppleSilicon.zip | awk '{print $1}')
           LIN_SHA=$(sha256sum release-files/BlueOrb-Linux-x86_64.AppImage | awk '{print $1}')
           PUB_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          SHORT_SHA="${GH_SHA:0:7}"
           if [[ "${GH_REF}" == refs/tags/v* ]]; then
-            MANIFEST_TAG="${GH_REF_NAME}"
+            RELEASE_TAG="${GH_REF_NAME}"
           else
-            MANIFEST_TAG="latest"
+            RELEASE_TAG="v0.1.${GH_RUN_NUMBER}"
           fi
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           cat > release-files/update-manifest.json << EOF
           {
             "commit": "${GH_SHA}",
-            "tag": "${MANIFEST_TAG}",
+            "tag": "${RELEASE_TAG}",
             "published_at": "${PUB_AT}",
             "assets": {
               "windows-x64": {
@@ -240,49 +249,29 @@ jobs:
           EOF
           cat release-files/update-manifest.json
 
-      - name: Delete Old Releases & Publish Clean GitHub Release
+      - name: Publish New GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+          SHORT_SHA: ${{ steps.release_meta.outputs.short_sha }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-            TITLE="BlueOrb ${GITHUB_REF_NAME} — Native Standalone Launcher (Windows, macOS, Linux)"
-            gh release delete "${TAG}" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes || true
-          else
-            TAG="latest"
-            TITLE="BlueOrb — Native Standalone Launcher (Windows, macOS Apple Silicon, Linux)"
-            while IFS=$'\t' read -r _ old_tag _; do
-              [[ -z "${old_tag}" ]] && continue
-              if [[ "${old_tag}" != v* ]]; then
-                gh release delete "${old_tag}" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes || true
-              fi
-            done < <(gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 || true)
-            gh release delete "${TAG}" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes || true
-            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ":refs/tags/latest" 2>/dev/null || true
-          fi
+          TAG="${RELEASE_TAG}"
+          TITLE="BlueOrb ${TAG} (${SHORT_SHA})"
+          gh release delete "${TAG}" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes 2>/dev/null || true
 
           cat > release-notes.md << 'EOF'
-          ## BlueOrb — Native AOT Recompiler & HD / Ultrawide Runtime (Zero Terminal)
+          ## BlueOrb — Native AOT Recompiler & HD / Ultrawide Runtime
 
           Download the build for your system:
-          - **Windows (x64)** : `BlueOrb-Windows-x64.exe` — download and run **`BlueOrb-Windows-x64.exe`** directly (portable single-file executable, no extraction needed)
-          - **macOS (Apple Silicon M1–M5)** : `BlueOrb-macOS-AppleSilicon.dmg` (open the DMG and **drag `BlueOrb` to `Applications` first**; on first launch from `Applications`, click **Done** — do *not* click *Move to Trash* — then go to **System Settings -> Privacy & Security -> Open Anyway**) or `BlueOrb-macOS-AppleSilicon.zip`
-          - **Linux (x64 / Steam Deck)** : `BlueOrb-Linux-x86_64.AppImage` — `chmod +x` and run **`./BlueOrb-Linux-x86_64.AppImage`** directly
+          - **Windows (x64)**: `BlueOrb-Windows-x64.exe` — portable single-file executable (download and run directly)
+          - **macOS (Apple Silicon M1–M5)**: `BlueOrb-macOS-AppleSilicon.dmg` (open the DMG and **drag `BlueOrb` to `Applications` first**; on first launch, click **Done** — do *not* click *Move to Trash* — then open **System Settings → Privacy & Security → Open Anyway**) or `BlueOrb-macOS-AppleSilicon.zip`
+          - **Linux (x64 / Steam Deck)**: `BlueOrb-Linux-x86_64.AppImage` — `chmod +x` and run directly
 
-          ### How It Works
-          1. **First launch**: drop or select your own **decrypted `.3ds` ROM** in the launcher window.
-          2. **Automatic native build**: BlueOrb recompiles the game into native machine code for your CPU (downloads a portable `zig cc` compiler automatically if none is installed), upgrades the app/window icon to your ROM's official game icon once built, and auto-launches the game.
-          3. **Every launch after**: opening **`BlueOrb`** boots straight into your game.
-          4. **Clean Cache**: use **`Clean Cache`** in the launcher bar (or **System & Cheats -> Clean Residual Build Files…** inside `Esc`) anytime to remove temporary build caches while preserving saves.
-
-          ### Hotkeys
-          - **`Esc`** : Open settings & save states overlay
-          - **`F6`** : Cycle top screen aspect ratio (`5:3` -> `16:9` -> `21:9 Ultrawide` -> `32:9`)
-          - **`F7`** : Toggle detached dual-window touch screen
-          - **`F11`** : Fullscreen
-
-          > **Legal Notice**: BlueOrb contains **zero** copyrighted Pokémon / Nintendo / Game Freak code, ROM bytes, icons, or assets. You must provide your own legally dumped, decrypted Nintendo 3DS `.3ds` ROM.
+          ### Quick Notes
+          - **100% Legal**: Contains zero ROM bytes, game code, or copyrighted assets. Supply your own decrypted `.3ds` ROM on first launch.
+          - **Saves Preserved**: Upgrading BlueOrb never touches your save files.
+          - **Hotkeys**: `F1` / `Esc` Settings • `F5`/`F8` Save/Load State • `F6` Ultrawide (`5:3` → `16:9` → `21:9` → `32:9`) • `F7` Dual Screen • `F11` Fullscreen
           EOF
 
           gh release create "${TAG}" \
@@ -295,4 +284,5 @@ jobs:
             --target "${GITHUB_SHA}" \
             --title "${TITLE}" \
             --notes-file release-notes.md \
+            --generate-notes \
             --latest
