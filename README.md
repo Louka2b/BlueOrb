@@ -39,6 +39,7 @@
 - **Full Key & Button Remapping**: Remap every keyboard key, gamepad button, stick deadzone, vibration intensity, and shortcut directly from the pre-launch launcher or in-game **Settings** menu.
 
 ### Optional ROM Enhancements & QoL
+- **Official Game Update 1.4 (`.cia`) Support**: Attach your decrypted Nintendo 3DS Update 1.4 `.cia` directly from the launcher (`+ Update .cia (1.4)` or drag-and-drop) before compiling — includes `No Outlines (HD)` and Ultrawide frustum-culling support for both Rev 2 and Update 1.4. *(Note: Nintendo discontinued the official 3DS online servers — GTS, Wonder Trade, Game Sync, Mystery Gift — in April 2024.)*
 - **Compile-Time ROM Mods**: Optionally include **Omega Ruby exclusive Pokémon** and/or **replace trade evolutions with level-up evolutions** before recompiling (saves stay 100% compatible).
 - **Automatic In-Place Updates**: Checks GitHub Releases (`update-manifest.json`) on startup, verifies SHA-256 checksums, swaps only the launcher binary/bundle automatically, and preserves your saves and ROM configuration.
 - **Discord Rich Presence**: Zero-setup Discord status showing Pokémon Alpha Sapphire artwork and live activity, with a direct link to this repository.

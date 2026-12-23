@@ -31,7 +31,7 @@ fn read_lf(path: &Path) -> Result<String, String> {
 
 /// Version des patchs BlueOrb. Incrémenter cette valeur force le re-clonage
 /// du SDK lors de la prochaine reconstruction (utile après un correctif de patch).
-pub const BLUEORB_PATCH_VERSION: u32 = 21;
+pub const BLUEORB_PATCH_VERSION: u32 = 22;
 
 pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
     patch_recomp_incremental(recomp_repo)?;
@@ -287,6 +287,21 @@ fn patch_zakuro_oras_enhancements(zakuro_repo: &Path) -> Result<(), String> {
         return Ok(());
     }
 
+    let target_or = "= 000400000011C400 Pokémon Omega Ruby (USA)\n60 FPS | rev3 | Reshiban | The whole game runs twice as fast with it.\n28C650C1 00000000";
+    let updated_or = "= 000400000011C400 Pokémon Omega Ruby (USA)\n\
+No Outlines (HD) | rev3 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
+D3000000 00000000\n\
+00379EB4 00000000\n\
+00379EB8 00000000\n\
+D2000000 00000000\n\
+No Outlines (HD) | update 1.4 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.4).\n\
+D3000000 00000000\n\
+0037A140 00000000\n\
+0037A144 00000000\n\
+D2000000 00000000\n\
+60 FPS | rev3 | Reshiban | The whole game runs twice as fast with it.\n\
+28C650C1 00000000";
+
     let target = "= 000400000011C500 Pokémon Alpha Sapphire (USA)\n60 FPS | rev3 | Reshiban | The whole game runs twice as fast with it.\n28C650C1 00000000";
     let updated = "= 000400000011C500 Pokémon Alpha Sapphire (USA)\n\
 No Outlines (HD) | rev3 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
@@ -294,12 +309,22 @@ D3000000 00000000\n\
 00379EB4 00000000\n\
 00379EB8 00000000\n\
 D2000000 00000000\n\
+No Outlines (HD) | update 1.4 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.4).\n\
+D3000000 00000000\n\
+0037A140 00000000\n\
+0037A144 00000000\n\
+D2000000 00000000\n\
 60 FPS | rev3 | Reshiban | Runs game logic at 2x speed.\n\
 28C650C1 00000000";
 
-    if src.contains(target) {
-        fs::write(&enh_path, src.replace(target, updated)).map_err(|e| e.to_string())?;
+    let mut next = src;
+    if next.contains(target_or) {
+        next = next.replace(target_or, updated_or);
     }
+    if next.contains(target) {
+        next = next.replace(target, updated);
+    }
+    fs::write(&enh_path, next).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -993,11 +1018,11 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
         if !src.contains("blueorb_rom") {
             src = src.replace(
                 "    pub games: Option<PathBuf>,",
-                "    pub games: Option<PathBuf>,\n    pub blueorb_rom: Option<PathBuf>,",
+                "    pub games: Option<PathBuf>,\n    pub blueorb_rom: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_update: Option<PathBuf>,",
             );
             src = src.replace(
                 "            games: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 3,",
-                "            games: None,\n            blueorb_rom: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 5,",
+                "            games: None,\n            blueorb_rom: None,\n            blueorb_update: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 5,",
             );
             src = src.replace(
                 "            filter: Filter::Smooth,",
@@ -1374,7 +1399,7 @@ impl Hotkeys {
         if !src.contains("BLUEORB_WIDE_CONSOLE_MENU") {
             src = src.replace(
                 "    CheatsFolder,\n}",
-                "    CheatsFolder,\n    PickRomFile,\n    CleanResiduals,\n    InstallToApplications,\n    ToggleDualWindows,\n    SetLayout(Screens),\n    SetTopShape(TopShape),\n    OpenMultiplayer,\n    JoinLanRoom(String),\n    ToggleCoopPreview,\n}",
+                "    CheatsFolder,\n    PickRomFile,\n    PickUpdateFile,\n    ClearUpdateFile,\n    CleanResiduals,\n    InstallToApplications,\n    ToggleDualWindows,\n    SetLayout(Screens),\n    SetTopShape(TopShape),\n    OpenMultiplayer,\n    JoinLanRoom(String),\n    ToggleCoopPreview,\n}",
             );
             src = src.replace(
                 "    pub menu_open: bool,",
@@ -2232,6 +2257,40 @@ impl Hotkeys {
         }
     }
 
+    fn accept_update_file(&mut self, path: PathBuf) {
+        let upd = match zakuro_fs::Update::load(&path) {
+            Ok(u) => u,
+            Err(err) => {
+                self.menus.message = Some(format!(
+                    "Could not open game update ({err}).\n\nPlease select a decrypted Nintendo 3DS Update (.cia), such as Pokémon Alpha Sapphire Update 1.4."
+                ));
+                return;
+            }
+        };
+        if let Some(rom) = self.settings.blueorb_rom.as_ref().filter(|p| p.is_file()) {
+            if let Ok(title) = zakuro_fs::Title::load(rom) {
+                if (upd.title_id & 0xFFFF_FFFF) != (title.program_id() & 0xFFFF_FFFF) {
+                    self.menus.message = Some(format!(
+                        "This update ({:016X}) does not match the selected ROM ({:016X}).",
+                        upd.title_id,
+                        title.program_id()
+                    ));
+                    return;
+                }
+            }
+        }
+        let ver = zakuro_fs::version_name(upd.version);
+        let fname = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "update.cia".to_owned());
+        self.settings.blueorb_update = Some(path);
+        self.settings.save();
+        self.menus.message = Some(format!(
+            "Game update v{ver} ({fname}) attached.\n\nIf the game was already compiled, click Recompile to apply the update (your saves stay untouched)."
+        ));
+    }
+
     fn apply_official_rom_icon(&self, rom_path: &Path) {
         let Ok(title) = zakuro_fs::Title::load(rom_path) else { return };
         let Some(smdh) = title.exefs_file("icon").and_then(library::Smdh::parse) else { return };
@@ -2359,16 +2418,25 @@ impl Hotkeys {
         }"#;
             src = src.replace(set_layout_needle, set_layout_rep);
 
+            // Allow `start_game` to use explicitly selected `.cia` game update (e.g. Update 1.4)
+            let start_upd_needle = r#"        // a recording starts the clock at a known time, for playing it back"#;
+            let start_upd_rep = r#"        if let Some(explicit_update) = self.active.blueorb_update.clone().filter(|p| p.is_file()) {
+            config.update = Some(explicit_update);
+        }
+        // a recording starts the clock at a known time, for playing it back"#;
+            src = src.replace(start_upd_needle, start_upd_rep);
+
             // Allow `next_recompile` to compile a single `.3ds` file directly without folder scanning
             let next_recomp_needle = r#"        if let Some(game) = self.library.games.iter().find(|game| game.path == wanted.path) {
             let update = game.update.as_ref().map(|update| update.path.as_path());
             self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain));
         }"#;
-            let next_recomp_rep = r#"        if let Some(game) = self.library.games.iter().find(|game| game.path == wanted.path) {
-            let update = game.update.as_ref().map(|update| update.path.as_path());
+            let next_recomp_rep = r#"        let explicit_upd = self.settings.blueorb_update.clone().filter(|p| p.is_file());
+        if let Some(game) = self.library.games.iter().find(|game| game.path == wanted.path) {
+            let update = explicit_upd.as_deref().or_else(|| game.update.as_ref().map(|update| update.path.as_path()));
             self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain));
         } else if wanted.path.is_file() {
-            let addon_upd = library::addons_beside(&wanted.path).and_then(|(u, _, _)| u.map(|x| x.path));
+            let addon_upd = explicit_upd.or_else(|| library::addons_beside(&wanted.path).and_then(|(u, _, _)| u.map(|x| x.path)));
             let gname = wanted
                 .path
                 .file_stem()
@@ -2434,10 +2502,10 @@ impl Hotkeys {
         }"#;
             src = src.replace(win_ev_needle, win_ev_rep);
 
-            // Glisser-déposer direct d'un fichier .3ds sur la fenêtre principale !
+            // Glisser-déposer direct d'un fichier .3ds ou Update .cia sur la fenêtre principale !
             src = src.replace(
                 "            WindowEvent::RedrawRequested => self.step(event_loop),",
-                "            WindowEvent::DroppedFile(path) => {\n                if self.game.is_none() || self.menus.menu_open {\n                    self.accept_rom_file(path);\n                }\n            }\n            WindowEvent::RedrawRequested => self.step(event_loop),",
+                "            WindowEvent::DroppedFile(path) => {\n                if self.game.is_none() || self.menus.menu_open {\n                    let is_cia = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(\"cia\"));\n                    if is_cia {\n                        self.accept_update_file(path);\n                    } else {\n                        self.accept_rom_file(path);\n                    }\n                }\n            }\n            WindowEvent::RedrawRequested => self.step(event_loop),",
             );
 
             let key_needle = "                KeyCode::F9 => self.set_layout(self.active.layout.next()),";
@@ -2506,6 +2574,19 @@ impl Hotkeys {
                 if let Some(file) = picked {
                     self.accept_rom_file(file);
                 }
+            }
+            Action::PickUpdateFile => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Select Decrypted 3DS Game Update (.cia)")
+                    .add_filter("Nintendo 3DS Update (.cia)", &["cia"])
+                    .pick_file();
+                if let Some(file) = picked {
+                    self.accept_update_file(file);
+                }
+            }
+            Action::ClearUpdateFile => {
+                self.settings.blueorb_update = None;
+                self.settings.save();
             }
             Action::CleanResiduals => self.clean_residual_files(),
             Action::InstallToApplications => {
@@ -4217,6 +4298,47 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                                 );
                                 if changed {
                                     actions.push(Action::Settings);
+                                }
+                                let active_upd = settings.blueorb_update.as_ref().filter(|p| p.is_file());
+                                if let Some(upd_path) = active_upd {
+                                    let short_name = upd_path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| "Update.cia".to_owned());
+                                    let lbl = if short_name.chars().count() > 26 {
+                                        let cut: String = short_name.chars().take(23).collect();
+                                        format!("Update: {cut}…")
+                                    } else {
+                                        format!("Update: {short_name}")
+                                    };
+                                    let btn = egui::Button::new(
+                                        RichText::new(lbl).size(11.5).strong().color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(24, 92, 178))
+                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(102, 174, 248)))
+                                    .corner_radius(egui::CornerRadius::same(7));
+                                    if ui.add_sized(Vec2::new(0.0, 26.0), btn).clicked() {
+                                        actions.push(Action::PickUpdateFile);
+                                    }
+                                    let clr = egui::Button::new(
+                                        RichText::new("x").size(11.5).strong().color(Color32::from_rgb(220, 232, 248)),
+                                    )
+                                    .fill(Color32::from_rgba_unmultiplied(24, 42, 68, 220))
+                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 160, 210, 96)))
+                                    .corner_radius(egui::CornerRadius::same(7));
+                                    if ui.add_sized(Vec2::new(24.0, 26.0), clr).on_hover_text("Remove game update (.cia)").clicked() {
+                                        actions.push(Action::ClearUpdateFile);
+                                    }
+                                } else {
+                                    let btn = egui::Button::new(
+                                        RichText::new("+ Update .cia (1.4)").size(11.5).color(Color32::from_rgb(208, 224, 244)),
+                                    )
+                                    .fill(Color32::from_rgba_unmultiplied(16, 30, 52, 224))
+                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(116, 156, 206, 86)))
+                                    .corner_radius(egui::CornerRadius::same(7));
+                                    if ui.add_sized(Vec2::new(0.0, 26.0), btn).on_hover_text("Attach decrypted 3DS Update 1.4 (.cia)").clicked() {
+                                        actions.push(Action::PickUpdateFile);
+                                    }
                                 }
                             });
                         }
