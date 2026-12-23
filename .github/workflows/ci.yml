@@ -4,8 +4,10 @@ on:
   push:
     branches:
       - main
-    tags:
-      - 'v*'
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'docs/**'
   pull_request:
   workflow_dispatch:
 
@@ -26,7 +28,7 @@ jobs:
           - os: macos-latest    # Apple Silicon (ARM64)
             target: aarch64-apple-darwin
             artifact_name: release-macos-arm64
-          - os: ubuntu-latest   # Linux (x86_64)
+          - os: ubuntu-22.04    # Linux (x86_64, glibc 2.35 for Steam Deck compatibility)
             target: x86_64-unknown-linux-gnu
             artifact_name: release-linux-x86_64
           - os: windows-latest  # Windows (x86_64)
