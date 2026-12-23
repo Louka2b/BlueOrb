@@ -98,11 +98,13 @@ jobs:
       - name: Package Archive & Smoke-Test Binary (macOS ARM64)
         if: runner.os == 'macOS'
         run: |
-          mkdir -p release-assets dmg-stage
+          mkdir -p release-assets dmg-stage zip-stage
           xattr -cr "dist/BlueOrb.app"
           codesign --verify --deep --strict "dist/BlueOrb.app"
           "dist/BlueOrb.app/Contents/MacOS/BlueOrb" --test-pattern --headless 1 --mute
-          ditto -c -k --keepParent "dist/BlueOrb.app" "release-assets/BlueOrb-macOS-AppleSilicon.zip"
+          ditto "dist/BlueOrb.app" "zip-stage/BlueOrb.app"
+          cp recomplauncher.json zip-stage/recomplauncher.json
+          ditto -c -k "zip-stage" "release-assets/BlueOrb-macOS-AppleSilicon.zip"
           ditto "dist/BlueOrb.app" "dmg-stage/BlueOrb.app"
           ln -s /Applications "dmg-stage/Applications"
           cat > "dmg-stage/HOW TO OPEN ON MACOS.txt" << 'EOF'
@@ -123,6 +125,7 @@ jobs:
           cp dist/BlueOrb/BlueOrb BlueOrb.AppDir/usr/bin/BlueOrb
           chmod +x BlueOrb.AppDir/usr/bin/BlueOrb
           cp dist/BlueOrb/AppIcon.png BlueOrb.AppDir/blueorb.png
+          cp recomplauncher.json BlueOrb.AppDir/recomplauncher.json
           ln -sf blueorb.png BlueOrb.AppDir/.DirIcon
           cat > BlueOrb.AppDir/BlueOrb.desktop << 'EOF'
           [Desktop Entry]
@@ -167,7 +170,8 @@ jobs:
           if (-not (Test-Path "release-assets\BlueOrb-Windows-x64.exe")) {
             throw "release-assets\BlueOrb-Windows-x64.exe missing after copy!"
           }
-          Get-Item "release-assets\BlueOrb-Windows-x64.exe" | Format-List Name, Length
+          Compress-Archive -Path ".\dist\BlueOrb\BlueOrb.exe", ".\recomplauncher.json" -DestinationPath "release-assets\BlueOrb-Windows-x64.zip" -Force
+          Get-Item "release-assets\BlueOrb-Windows-x64.*" | Format-List Name, Length
 
       - name: Upload Legal Standalone App Artifact
         uses: actions/upload-artifact@v4
@@ -196,6 +200,7 @@ jobs:
           ls -lh release-files/
           for f in \
             "release-files/BlueOrb-Windows-x64.exe" \
+            "release-files/BlueOrb-Windows-x64.zip" \
             "release-files/BlueOrb-macOS-AppleSilicon.dmg" \
             "release-files/BlueOrb-macOS-AppleSilicon.zip" \
             "release-files/BlueOrb-Linux-x86_64.AppImage"; do
@@ -264,7 +269,7 @@ jobs:
           ## BlueOrb — Native AOT Recompiler & HD / Ultrawide Runtime
 
           Download the build for your system:
-          - **Windows (x64)**: `BlueOrb-Windows-x64.exe` — portable single-file executable (download and run directly)
+          - **Windows (x64)**: `BlueOrb-Windows-x64.exe` — portable single-file executable (download and run directly), or `BlueOrb-Windows-x64.zip` with the same program inside
           - **macOS (Apple Silicon M1–M5)**: `BlueOrb-macOS-AppleSilicon.dmg` (open the DMG and **drag `BlueOrb` to `Applications` first**; on first launch, click **Done** — do *not* click *Move to Trash* — then open **System Settings → Privacy & Security → Open Anyway**) or `BlueOrb-macOS-AppleSilicon.zip`
           - **Linux (x64 / Steam Deck)**: `BlueOrb-Linux-x86_64.AppImage` — `chmod +x` and run directly
 
@@ -276,6 +281,7 @@ jobs:
 
           gh release create "${TAG}" \
             release-files/BlueOrb-Windows-x64.exe \
+            release-files/BlueOrb-Windows-x64.zip \
             release-files/BlueOrb-macOS-AppleSilicon.dmg \
             release-files/BlueOrb-macOS-AppleSilicon.zip \
             release-files/BlueOrb-Linux-x86_64.AppImage \
