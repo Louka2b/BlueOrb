@@ -31,12 +31,13 @@ fn read_lf(path: &Path) -> Result<String, String> {
 
 /// Version des patchs BlueOrb. Incrémenter cette valeur force le re-clonage
 /// du SDK lors de la prochaine reconstruction (utile après un correctif de patch).
-pub const BLUEORB_PATCH_VERSION: u32 = 17;
+pub const BLUEORB_PATCH_VERSION: u32 = 21;
 
 pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
     patch_recomp_incremental(recomp_repo)?;
     patch_zakuro_workspace_local_recomp(zakuro_repo, recomp_repo)?;
     patch_zakuro_oras_enhancements(zakuro_repo)?;
+    patch_zakuro_core_ultrawide_culling(zakuro_repo)?;
     patch_zakuro_core_coop_room(zakuro_repo)?;
     patch_zakuro_gpu_ultrawide_upscaler_antiflicker_and_dual_vulkan(zakuro_repo)?;
     patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo)?;
@@ -302,6 +303,142 @@ D2000000 00000000\n\
     Ok(())
 }
 
+/// 2b. Désactive automatiquement le frustum culling 5:3 de Pokémon Saphir Alpha / Rubis Oméga
+/// (`Frustum::IsCulled(AABB)` à `0x004C9C50` sur Rev 2 / scanné par signature sur v1.4)
+/// dès que le mode Ultrawide (16:9, 21:9, 32:9) est actif, pour empêcher les portes et PNJ
+/// de disparaître sur les bords de l'écran. Restaure le code natif en mode 5:3.
+fn patch_zakuro_core_ultrawide_culling(zakuro_repo: &Path) -> Result<(), String> {
+    let cheats_rs = zakuro_repo.join("crates").join("zakuro-core").join("src").join("cheats.rs");
+    if !cheats_rs.exists() {
+        return Ok(());
+    }
+    let mut src = read_lf(&cheats_rs).map_err(|e| e.to_string())?;
+    if src.contains("BLUEORB_UW_FRUSTUM_CULL_V1") {
+        return Ok(());
+    }
+
+    let needle = "pub fn run(system: &mut System) {\n    if !system.cheats.iter().any(|cheat| cheat.enabled || !cheat.overwrote.is_empty()) {\n        return;\n    }";
+    let replacement = r#"// BLUEORB_UW_FRUSTUM_CULL_V1
+fn sync_ultrawide_frustum_culling(system: &mut System) {
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    const ORAS_AS: u64 = 0x0004_0000_0011_C500;
+    const ORAS_OR: u64 = 0x0004_0000_0011_C400;
+    const ORIG_W0: u32 = 0xEC91_0A03; // vldmia r1, {s0-s2}
+    const ORIG_W1: u32 = 0xE3A0_2000; // mov r2, #0
+    const SIG_W2: u32 = 0xEDD1_2A03;  // vldr s5, [r1, #12]
+    const SIG_W3: u32 = 0xED91_2A04;  // vldr s4, [r1, #16]
+    const PATCH_W0: u32 = 0xE3A0_0000; // mov r0, #0 (visible / not culled)
+    const PATCH_W1: u32 = 0xE12F_FF1E; // bx lr
+    const FAST_ADDR: u32 = 0x004C_9C50;
+
+    let Some(title) = system.title.as_ref() else {
+        return;
+    };
+    let program_id = title.program_id();
+    if program_id != ORAS_AS && program_id != ORAS_OR {
+        return;
+    }
+    let text_start = title.exheader.text.address;
+    let text_end = text_start.saturating_add(title.exheader.text.num_pages * PAGE_SIZE);
+    if text_end <= text_start + 16 {
+        return;
+    }
+
+    static CACHED_TITLE: AtomicU64 = AtomicU64::new(0);
+    static CACHED_ADDR: AtomicU32 = AtomicU32::new(0);
+
+    let mut addr = if CACHED_TITLE.load(Ordering::Relaxed) == program_id {
+        CACHED_ADDR.load(Ordering::Relaxed)
+    } else {
+        0
+    };
+
+    if addr == u32::MAX {
+        return;
+    }
+    if addr == 0 {
+        let matches_at = |sys: &mut System, a: u32| -> bool {
+            if a < text_start || a + 16 > text_end || !mapped(sys, a, 16) {
+                return false;
+            }
+            let w0 = sys.memory.read32(a);
+            let w1 = sys.memory.read32(a + 4);
+            let w2 = sys.memory.read32(a + 8);
+            let w3 = sys.memory.read32(a + 12);
+            w2 == SIG_W2 && w3 == SIG_W3 && ((w0 == ORIG_W0 && w1 == ORIG_W1) || (w0 == PATCH_W0 && w1 == PATCH_W1))
+        };
+        let found = if matches_at(system, FAST_ADDR) {
+            Some(FAST_ADDR)
+        } else {
+            let mut cur = text_start;
+            let mut hit = None;
+            while cur + 16 <= text_end {
+                if matches_at(system, cur) {
+                    hit = Some(cur);
+                    break;
+                }
+                cur += 4;
+            }
+            hit
+        };
+        addr = found.unwrap_or(u32::MAX);
+        CACHED_TITLE.store(program_id, Ordering::Relaxed);
+        CACHED_ADDR.store(addr, Ordering::Relaxed);
+        if addr == u32::MAX {
+            return;
+        }
+    }
+
+    if !mapped(system, addr, 16) {
+        return;
+    }
+    let want_patch = zakuro_gpu::top_aspect_scale() < 0.999;
+    let w0 = system.memory.read32(addr);
+    let w1 = system.memory.read32(addr + 4);
+    let w2 = system.memory.read32(addr + 8);
+    let w3 = system.memory.read32(addr + 12);
+    if w2 != SIG_W2 || w3 != SIG_W3 {
+        return;
+    }
+
+    if want_patch && w0 == ORIG_W0 && w1 == ORIG_W1 {
+        system.memory.write32(addr, PATCH_W0);
+        system.memory.write32(addr + 4, PATCH_W1);
+        if let Some(library) = system.recompiled.as_mut() {
+            if library.checks_itself() {
+                let stale = library.check(&mut system.memory);
+                log::info!(
+                    "BlueOrb: disabled ORAS 5:3 frustum culling at {addr:#010X} for Ultrawide ({stale} functions in interpreter)"
+                );
+            }
+        }
+    } else if !want_patch && w0 == PATCH_W0 && w1 == PATCH_W1 {
+        system.memory.write32(addr, ORIG_W0);
+        system.memory.write32(addr + 4, ORIG_W1);
+        if let Some(library) = system.recompiled.as_mut() {
+            if library.checks_itself() {
+                let stale = library.check(&mut system.memory);
+                log::info!(
+                    "BlueOrb: restored native ORAS frustum culling at {addr:#010X} for 5:3 ({stale} functions in interpreter)"
+                );
+            }
+        }
+    }
+}
+
+pub fn run(system: &mut System) {
+    sync_ultrawide_frustum_culling(system);
+    if !system.cheats.iter().any(|cheat| cheat.enabled || !cheat.overwrote.is_empty()) {
+        return;
+    }"#;
+
+    if !src.contains(needle) {
+        return Err("Failed to locate cheats::run in zakuro-core/src/cheats.rs".to_string());
+    }
+    src = src.replace(needle, replacement);
+    fs::write(&cheats_rs, src).map_err(|e| e.to_string())
+}
+
 /// 3. Patchs `zakuro-gpu` :
 ///    - Correction anti-clignotement 60 FPS dans `interpolation.rs` (ne jamais interpoler les uniformes d'atlas UV yeux/bouches/eau)
 ///    - Projection 3D Hor+ Ultra-Wide (`16:9`, `21:9`, `32:9`) sans étirement
@@ -313,10 +450,18 @@ fn patch_zakuro_gpu_ultrawide_upscaler_antiflicker_and_dual_vulkan(zakuro_repo: 
     if interp_rs.exists() {
         let mut src = read_lf(&interp_rs).map_err(|e| e.to_string())?;
         if !src.contains("BLUEORB_ANTIFLICKER_60HZ") {
-            // Détecter aussi les pas d'atlas 1/3, 1/6, 1/12, 1/24 (yeux, bouches et sprites Pokémon 3DS) en plus des 1/64 !
+            // Détecter tous les pas d'atlas UV (yeux, bouches, expressions NPC/Pokémon 3DS) et protéger les textures multi-unités
             src = src.replace(
                 "fn steps(before: f32, now: f32) -> bool {\n    let round = |value: f32| (value * 64.0).fract() == 0.0;\n    round(before) && round(now)\n}",
-                "// BLUEORB_ANTIFLICKER_60HZ\nfn steps(before: f32, now: f32) -> bool {\n    let round = |value: f32| {\n        let s64 = value * 64.0;\n        let s24 = value * 24.0;\n        (s64 - s64.round()).abs() < 1e-5 || (s24 - s24.round()).abs() < 1e-5\n    };\n    round(before) && round(now)\n}",
+                "// BLUEORB_ANTIFLICKER_60HZ\nfn steps(before: f32, now: f32) -> bool {\n    let round = |value: f32| {\n        if !value.is_finite() || value.abs() > 8.0 {\n            return false;\n        }\n        for denom in [16.0f32, 24.0, 32.0, 64.0, 128.0, 256.0] {\n            let s = value * denom;\n            if (s - s.round()).abs() < 1e-4 {\n                return true;\n            }\n        }\n        false\n    };\n    round(before) && round(now)\n}",
+            );
+            src = src.replace(
+                "                if !block_moves {\n                    *out = *now;\n                    continue;\n                }",
+                "                // Only lerp a jumping shared uniform if it looks like a 3x4 bone matrix row\n                // (2+ non-trivial components), never a 1-component UV atlas offset.\n                let nontrivial = now.iter().filter(|&&v| v.abs() > 1e-4 && (v.abs() - 1.0).abs() > 1e-4).count();\n                if !block_moves || nontrivial < 2 {\n                    *out = *now;\n                    continue;\n                }",
+            );
+            src = src.replace(
+                "        REG_COLOR_BUFFER_ADDRESS,\n        REG_DEPTH_BUFFER_ADDRESS,\n        REG_TEXTURE0_ADDRESS,\n    ];",
+                "        REG_COLOR_BUFFER_ADDRESS,\n        REG_DEPTH_BUFFER_ADDRESS,\n        REG_TEXTURE_CONFIG,\n        REG_TEXTURE0_ADDRESS,\n        REG_TEXTURE0_DIMENSIONS,\n        REG_TEXTURE0_FORMAT,\n        0x0095,\n        0x009D,\n    ];",
             );
             src = src.replace(
                 "        self.moved > 0 && self.matched * 2 >= self.draws && self.jumped * 4 <= self.matched",
@@ -360,7 +505,7 @@ pub fn top_aspect_scale() -> f32 {
     let uw_storage: Vec<Vertex>;
     let shaded: &[Vertex] = if aspect_scale < 0.999 && (viewport.2 - 240.0).abs() < 1.0 && (viewport.3 - 400.0).abs() < 1.0 {
         let is_fullscreen_2d_quad = shaded_in.len() <= 6
-            && shaded_in.iter().all(|v| (v.clip[3] - 1.0).abs() < 1e-3 && v.clip[1].abs() >= 0.98);
+            && shaded_in.iter().all(|v| (v.clip[3] - 1.0).abs() < 1e-3 && v.clip[0].abs() >= 0.99 && v.clip[1].abs() >= 0.99);
         if is_fullscreen_2d_quad {
             shaded_in
         } else {
@@ -392,7 +537,7 @@ pub fn top_aspect_scale() -> f32 {
             let replacement = r#"const EPILOGUE: &str = r#"    // BLUEORB_GLSL_ULTRAWIDE
     float aspect_scale = uintBitsToFloat(pad[0]);
     if (aspect_scale > 0.1 && aspect_scale < 0.999 && abs(viewport.z - 240.0) < 1.0 && abs(viewport.w - 400.0) < 1.0) {
-        if (!(abs(position.w - 1.0) < 1e-3 && abs(position.y) >= 0.98)) {
+        if (!(abs(position.w - 1.0) < 1e-3 && abs(position.x) >= 0.99 && abs(position.y) >= 0.99)) {
             position.y *= aspect_scale;
         }
     }
