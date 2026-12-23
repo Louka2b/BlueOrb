@@ -1,10 +1,10 @@
-# BlueOrb — Native PC Remake / Port of Pokémon Alpha Sapphire
+# Pokémon Alpha Sapphire — Native PC Remake (BlueOrb)
 
 [![Build & Release](https://github.com/Louka2b/BlueOrb/actions/workflows/ci.yml/badge.svg)](https://github.com/Louka2b/BlueOrb/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Louka2b/BlueOrb?label=Latest%20Release&color=38BDF8)](https://github.com/Louka2b/BlueOrb/releases/latest)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20ARM64%20%7C%20Windows%20x64%20%7C%20Linux%20x64-0E3B68)](https://github.com/Louka2b/BlueOrb/releases/latest)
 
-**BlueOrb is a native PC remake / static AOT port of Pokémon Alpha Sapphire** — it compiles your own decrypted Nintendo 3DS `.3ds` copy (*CTR-P-ECLA*, Rev 2 / Update 1.4) into a **native desktop game** for **macOS Apple Silicon (`ARM64`)**, **Windows (`x86_64`)**, and **Linux (`x86_64` / Steam Deck)** with HD 3D graphics, true Ultrawide, modern controller support, and zero emulator or terminal required.
+**Pokémon Alpha Sapphire** native PC remake & static AOT port (**BlueOrb**) — compiles your own decrypted Nintendo 3DS `.3ds` copy (*CTR-P-ECLA*, Rev 2 / Update 1.4) into a **native desktop game** for **macOS Apple Silicon (`ARM64`)**, **Windows (`x86_64`)**, and **Linux (`x86_64` / Steam Deck)** with HD 3D graphics, true Ultrawide, modern controller support, and zero emulator or terminal required.
 
 > **100% Legal Distribution** — This repository and its Releases contain **zero** ROM bytes, game code, sprites, music, or copyrighted Nintendo / Pokémon / Game Freak assets. You supply your own legally dumped, decrypted `.3ds` ROM on first launch.
 
