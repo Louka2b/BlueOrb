@@ -23,6 +23,7 @@ fast:
 	cp tools/blueorb/src/zakuro_macos_gc.rs $(ZAKURO_SRC)/macos_gc.rs
 	cp tools/blueorb/src/zakuro_discord.rs $(ZAKURO_SRC)/discord.rs
 	cp tools/blueorb/src/zakuro_updater.rs $(ZAKURO_SRC)/updater.rs
+	cp tools/blueorb/src/zakuro_prepare.rs $(ZAKURO_SRC)/prepare.rs
 	cargo build --release --manifest-path $(ZAKURO_DIR)/Cargo.toml --bin zakuro
 	cp $(ZAKURO_DIR)/target/release/zakuro $(APP_DIST)/Contents/MacOS/BlueOrb
 	xattr -cr $(APP_DIST)
