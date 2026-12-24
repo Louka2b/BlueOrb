@@ -161,6 +161,104 @@ fn json_escape(input: &str) -> String {
     out
 }
 
+/// Mapping des IDs de zones Hoenn vers leurs noms
+fn zone_name(zone_id: u16) -> &'static str {
+    match zone_id {
+        0 => "Unknown",
+        1 => "Littleroot Town",
+        2 => "Oldale Town",
+        3 => "Dewford Town",
+        4 => "Mauville City",
+        5 => "Rustboro City",
+        6 => "Fortree City",
+        7 => "Lavaridge Town",
+        8 => "Fallarbor Town",
+        9 => "Verdanturf Town",
+        10 => "Petalburg City",
+        11 => "Slateport City",
+        12 => "Lilycove City",
+        13 => "Mossdeep City",
+        14 => "Ever Grande City",
+        15 => "Sootopolis City",
+        16 => "Route 101",
+        17 => "Route 102",
+        18 => "Route 103",
+        19 => "Route 104",
+        20 => "Route 105",
+        21 => "Route 106",
+        22 => "Route 107",
+        23 => "Route 108",
+        24 => "Route 109",
+        25 => "Route 110",
+        26 => "Route 111",
+        27 => "Route 112",
+        28 => "Route 113",
+        29 => "Route 114",
+        30 => "Route 115",
+        31 => "Route 116",
+        32 => "Route 117",
+        33 => "Route 118",
+        34 => "Route 119",
+        35 => "Route 120",
+        36 => "Route 121",
+        37 => "Route 122",
+        38 => "Route 123",
+        39 => "Route 124",
+        40 => "Route 125",
+        41 => "Route 126",
+        42 => "Route 127",
+        43 => "Route 128",
+        44 => "Route 129",
+        45 => "Route 130",
+        46 => "Route 131",
+        47 => "Route 132",
+        48 => "Route 133",
+        49 => "Route 134",
+        50 => "Route 135",
+        51 => "Route 136",
+        52 => "Route 137",
+        53 => "Route 138",
+        54 => "Route 139",
+        55 => "Route 140",
+        56 => "Route 141",
+        57 => "Route 142",
+        58 => "Route 143",
+        100 => "Petburg Woods",
+        101 => "Granite Cave",
+        102 => "Cave of Origin",
+        103 => "Mt. Chimney",
+        104 => "Fiery Path",
+        105 => "Jagged Pass",
+        106 => "Meteor Falls",
+        107 => "Shoal Cave",
+        108 => "Island Cave",
+        109 => "Atop of Volcano",
+        110 => "Sky Pillar",
+        111 => "Seafloor Cavern",
+        112 => "Sealed Chamber",
+        113 => "Altering Cave",
+        114 => "Marine Cave",
+        115 => "New Mauville",
+        116 => "Artifact Chamber",
+        117 => "Cave of Woe",
+        118 => "Team Magma Base",
+        119 => "Team Aqua Base",
+        120 => "Magma Hideout",
+        121 => "Aqua Hideout",
+        122 => "Mossdeep Space Center",
+        123 => "Meteorite Site",
+        124 => "Southern Island",
+        125 => "Trainer Tower",
+        126 => "Battle Tower",
+        127 => "Battle Dome",
+        128 => "Seafloor Trench",
+        129 => "Underwater",
+        130 => "Deep Sea",
+        131 => "Distortion World",
+        _ => "Hoenn",
+    }
+}
+
 pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) -> String {
     let details = if !snap.in_game {
         "In BlueOrb Launcher".to_owned()
@@ -169,7 +267,12 @@ pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) ->
     } else if snap.in_cutscene {
         "Story Cutscene — Hoenn".to_owned()
     } else if let Some(z) = snap.zone_id {
-        format!("Exploring Hoenn (Zone {z})")
+        let name = zone_name(z);
+        if name == "Hoenn" || name == "Unknown" {
+            format!("Exploring Hoenn (Zone {z})")
+        } else {
+            format!("Exploring {name}")
+        }
     } else {
         "Playing Pokémon Alpha Sapphire".to_owned()
     };
@@ -473,7 +576,7 @@ mod tests {
         assert!(payload.contains(ALPHA_SAPPHIRE_LOGO_URL));
         assert!(payload.contains(GITHUB_REPO_URL));
         assert!(payload.contains("BlueOrb on GitHub"));
-        assert!(payload.contains("Exploring Hoenn (Zone 102)"));
+        assert!(payload.contains("Exploring Cave of Origin"));
         assert!(payload.contains("Chef · 3 Party Pokémon"));
     }
 }
