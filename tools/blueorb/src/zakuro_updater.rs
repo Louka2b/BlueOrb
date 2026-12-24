@@ -207,7 +207,12 @@ pub fn is_update_available(current_commit: &str, remote_commit: &str) -> bool {
     if cur.len() < 7 {
         return true;
     }
-    !rem.starts_with(&cur) && !cur.starts_with(&rem)
+    // If commits are different, allow update
+    if !rem.starts_with(&cur) && !cur.starts_with(&rem) {
+        return true;
+    }
+    // If commits match or are related, no update needed
+    false
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
