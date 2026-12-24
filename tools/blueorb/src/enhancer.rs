@@ -4141,6 +4141,16 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
+                        
+                        // Version du build
+                        let short_commit = crate::updater::UpdaterRuntime::short_commit();
+                        ui.label(
+                            RichText::new(format!("build {short_commit}"))
+                                .size(10.5)
+                                .monospace()
+                                .color(Color32::from_rgba_unmultiplied(140, 160, 190)),
+                        );
+                        
                         let rom_btn_lbl = if saved_rom.is_some() { "Change ROM…" } else { "Open ROM…" };
                         if launcher_glass_button(ui, rom_btn_lbl, active_job.is_none()) {
                             actions.push(Action::PickRomFile);
