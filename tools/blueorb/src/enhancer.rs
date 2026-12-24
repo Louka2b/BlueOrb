@@ -1864,7 +1864,7 @@ impl Hotkeys {
             src = format!("#![allow(dead_code, unused_imports)]\n{src}");
             src = src.replace(
                 "    pub discord_state: crate::discord::RpcConnectionState,",
-                "    // BLUEORB_CONTROLLER_UI_V2\n    pub discord_state: crate::discord::RpcConnectionState,\n    pub settings_tab: u8,\n    pub feedback_open: bool,\n    pub feedback_copied_at: Option<std::time::Instant>,\n    pub recompile_prompt: Option<(u64, PathBuf)>,\n    pub connected_controllers: Vec<crate::controller_ui::ConnectedController>,\n    pub controller_ui: crate::controller_ui::ControllerUiState,",
+                "    // BLUEORB_CONTROLLER_UI_V2\n    pub discord_state: crate::discord::RpcConnectionState,\n    pub settings_tab: u8,\n    pub feedback_open: bool,\n    pub feedback_copied_at: Option<std::time::Instant>,\n    pub mods_open: bool,\n    pub recompile_prompt: Option<(u64, PathBuf)>,\n    pub connected_controllers: Vec<crate::controller_ui::ConnectedController>,\n    pub controller_ui: crate::controller_ui::ControllerUiState,",
             );
             if let (Some(gstart), Some(gend)) = (
                 src.find("    pub fn game(\n"),
@@ -3963,66 +3963,77 @@ fn apply_blueorb_console_theme(ctx: &egui::Context) {
     use egui::{Color32, CornerRadius, CursorIcon, FontFamily, FontId, Shadow, Stroke, TextStyle, Theme};
     ctx.set_theme(Theme::Dark);
     ctx.all_styles_mut(|style| {
-        style.text_styles.insert(TextStyle::Small, FontId::new(12.0, FontFamily::Proportional));
-        style.text_styles.insert(TextStyle::Body, FontId::new(13.5, FontFamily::Proportional));
+        // Apple-style typography: SF Pro-like, clean and modern
+        style.text_styles.insert(TextStyle::Small, FontId::new(11.5, FontFamily::Proportional));
+        style.text_styles.insert(TextStyle::Body, FontId::new(13.0, FontFamily::Proportional));
         style.text_styles.insert(TextStyle::Button, FontId::new(13.0, FontFamily::Proportional));
-        style.text_styles.insert(TextStyle::Heading, FontId::new(17.5, FontFamily::Proportional));
-        style.text_styles.insert(TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace));
+        style.text_styles.insert(TextStyle::Heading, FontId::new(18.0, FontFamily::Proportional));
+        style.text_styles.insert(TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace));
 
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(12.0, 6.0);
-        style.spacing.window_margin = egui::Margin::same(14);
+        // Generous spacing for Apple's clean aesthetic
+        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+        style.spacing.button_padding = egui::vec2(16.0, 8.0);
+        style.spacing.window_margin = egui::Margin::same(16);
 
         let v = &mut style.visuals;
         v.dark_mode = true;
-        v.window_fill = Color32::from_rgb(24, 24, 27);
-        v.panel_fill = Color32::from_rgb(24, 24, 27);
-        v.faint_bg_color = Color32::from_rgb(31, 31, 35);
-        v.extreme_bg_color = Color32::from_rgb(17, 17, 20);
-        v.code_bg_color = Color32::from_rgb(17, 17, 20);
-        v.window_corner_radius = CornerRadius::same(5);
-        v.menu_corner_radius = CornerRadius::same(4);
-        v.window_stroke = Stroke::new(1.0, Color32::from_rgb(54, 54, 61));
+        // Apple's dark mode: deep blacks with subtle warmth
+        v.window_fill = Color32::from_rgb(28, 28, 30);
+        v.panel_fill = Color32::from_rgb(28, 28, 30);
+        v.faint_bg_color = Color32::from_rgb(36, 36, 38);
+        v.extreme_bg_color = Color32::from_rgb(18, 18, 20);
+        v.code_bg_color = Color32::from_rgb(18, 18, 20);
+        // Larger corner radius for Apple's rounded aesthetic
+        v.window_corner_radius = CornerRadius::same(12);
+        v.menu_corner_radius = CornerRadius::same(10);
+        // Subtle borders
+        v.window_stroke = Stroke::new(0.5, Color32::from_rgb(60, 60, 64));
+        // Soft, diffused shadows like macOS
         v.window_shadow = Shadow {
-            offset: [0, 8],
-            blur: 20,
+            offset: [0, 12],
+            blur: 32,
             spread: 0,
-            color: Color32::from_black_alpha(140),
+            color: Color32::from_black_alpha(100),
         };
         v.popup_shadow = Shadow {
-            offset: [0, 4],
-            blur: 12,
+            offset: [0, 6],
+            blur: 20,
             spread: 0,
-            color: Color32::from_black_alpha(120),
+            color: Color32::from_black_alpha(80),
         };
         v.slider_trailing_fill = true;
         v.interact_cursor = Some(CursorIcon::PointingHand);
-        v.selection.bg_fill = Color32::from_rgb(56, 98, 154);
+        // Apple's system blue accent
+        v.selection.bg_fill = Color32::from_rgb(10, 132, 255);
         v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
 
-        v.widgets.noninteractive.bg_fill = Color32::from_rgb(30, 30, 34);
-        v.widgets.noninteractive.weak_bg_fill = Color32::from_rgb(30, 30, 34);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(50, 50, 57));
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(228, 228, 232));
-        v.widgets.noninteractive.corner_radius = CornerRadius::same(4);
+        // Non-interactive elements: subtle, elevated
+        v.widgets.noninteractive.bg_fill = Color32::from_rgb(36, 36, 38);
+        v.widgets.noninteractive.weak_bg_fill = Color32::from_rgb(36, 36, 38);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(0.5, Color32::from_rgb(56, 56, 60));
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(235, 235, 240));
+        v.widgets.noninteractive.corner_radius = CornerRadius::same(10);
 
-        v.widgets.inactive.bg_fill = Color32::from_rgb(38, 38, 43);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(38, 38, 43);
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(60, 60, 68));
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(228, 228, 232));
-        v.widgets.inactive.corner_radius = CornerRadius::same(4);
+        // Inactive buttons: clean, minimal
+        v.widgets.inactive.bg_fill = Color32::from_rgb(44, 44, 46);
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(44, 44, 46);
+        v.widgets.inactive.bg_stroke = Stroke::new(0.5, Color32::from_rgb(64, 64, 68));
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(235, 235, 240));
+        v.widgets.inactive.corner_radius = CornerRadius::same(8);
 
-        v.widgets.hovered.bg_fill = Color32::from_rgb(48, 48, 55);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(48, 48, 55);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(82, 82, 92));
+        // Hovered: subtle lift with Apple's signature brightness
+        v.widgets.hovered.bg_fill = Color32::from_rgb(54, 54, 58);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(54, 54, 58);
+        v.widgets.hovered.bg_stroke = Stroke::new(0.5, Color32::from_rgb(74, 74, 80));
         v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-        v.widgets.hovered.corner_radius = CornerRadius::same(4);
+        v.widgets.hovered.corner_radius = CornerRadius::same(8);
 
-        v.widgets.active.bg_fill = Color32::from_rgb(56, 98, 154);
-        v.widgets.active.weak_bg_fill = Color32::from_rgb(56, 98, 154);
-        v.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(88, 134, 196));
+        // Active: Apple's system blue
+        v.widgets.active.bg_fill = Color32::from_rgb(10, 132, 255);
+        v.widgets.active.weak_bg_fill = Color32::from_rgb(10, 132, 255);
+        v.widgets.active.bg_stroke = Stroke::new(0.5, Color32::from_rgb(64, 156, 255));
         v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-        v.widgets.active.corner_radius = CornerRadius::same(4);
+        v.widgets.active.corner_radius = CornerRadius::same(8);
 
         v.widgets.open = v.widgets.hovered;
     });
@@ -4148,7 +4159,7 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                             RichText::new(format!("build {short_commit}"))
                                 .size(10.5)
                                 .monospace()
-                                .color(Color32::from_rgba_unmultiplied(140, 160, 190)),
+                                .color(Color32::from_rgb(140, 160, 190)),
                         );
                         
                         let rom_btn_lbl = if saved_rom.is_some() { "Change ROM…" } else { "Open ROM…" };
@@ -4157,6 +4168,9 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                         }
                         if launcher_glass_button(ui, "Clean Cache", active_job.is_none()) {
                             actions.push(Action::CleanResiduals);
+                        }
+                        if launcher_glass_button(ui, "Mods", true) {
+                            self.mods_open = true;
                         }
                         if launcher_glass_button(ui, "Settings", true) {
                             self.settings_open = true;
@@ -5378,37 +5392,39 @@ fn paint_horizontal_progress_bar(painter: &egui::Painter, rect: egui::Rect, frac
 }
 
 fn launcher_glass_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
-    let font = egui::FontId::proportional(12.5);
+    // Apple-style button: clean, elevated, with subtle depth
+    let font = egui::FontId::proportional(13.0);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE);
-    let w = (galley.size().x + 28.0).max(78.0);
+    let w = (galley.size().x + 32.0).max(84.0);
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 31.0), sense);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), sense);
     if ui.is_rect_visible(rect) {
-        let rounding = egui::CornerRadius::same(7);
+        let rounding = egui::CornerRadius::same(8);
         let down = enabled && resp.is_pointer_button_down_on();
         let face = if down {
-            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 2.0), rect.max)
+            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 1.0), rect.max)
         } else {
-            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 2.0))
+            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 1.0))
         };
         let (fill, stroke) = if !enabled {
-            (Color32::from_rgb(15, 28, 44), Color32::from_rgb(36, 58, 86))
+            (Color32::from_rgb(28, 28, 30), Color32::from_rgb(48, 48, 52))
         } else if down {
-            (Color32::from_rgb(24, 44, 68), Color32::from_rgb(92, 164, 242))
+            (Color32::from_rgb(8, 104, 216), Color32::from_rgb(64, 156, 255))
         } else if resp.hovered() {
-            (Color32::from_rgb(42, 74, 112), Color32::from_rgb(92, 164, 242))
+            (Color32::from_rgb(32, 120, 232), Color32::from_rgb(64, 156, 255))
         } else {
-            (Color32::from_rgb(28, 50, 78), Color32::from_rgb(60, 98, 144))
+            (Color32::from_rgb(10, 132, 255), Color32::from_rgb(10, 132, 255))
         };
         if !down && enabled {
-            ui.painter().rect_filled(rect, rounding, Color32::from_rgb(11, 22, 36));
+            // Subtle shadow for depth
+            ui.painter().rect_filled(rect, rounding, Color32::from_rgb(8, 100, 200));
         }
         ui.painter().rect_filled(face, rounding, fill);
-        ui.painter().rect_stroke(face, rounding, egui::Stroke::new(1.2, stroke), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(face, rounding, egui::Stroke::new(0.5, stroke), egui::StrokeKind::Inside);
         let text_col = if enabled {
-            Color32::from_rgb(240, 246, 252)
+            Color32::WHITE
         } else {
-            Color32::from_rgb(112, 136, 166)
+            Color32::from_rgb(120, 120, 128)
         };
         ui.painter().text(face.center(), egui::Align2::CENTER_CENTER, label, font, text_col);
     }
@@ -5522,33 +5538,35 @@ fn launcher_key_hint(ui: &mut egui::Ui, key: &str, desc: &str) {
 }
 
 fn console_nav_button(ui: &mut egui::Ui, width: f32, label: &str, active: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
+    // Apple-style navigation button
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 36.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = resp.hovered();
         let bg = if active {
-            Color32::from_rgb(36, 36, 42)
+            Color32::from_rgb(44, 44, 46)
         } else if hovered {
-            Color32::from_rgb(28, 28, 33)
+            Color32::from_rgb(36, 36, 38)
         } else {
             Color32::TRANSPARENT
         };
         if bg != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(4), bg);
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(8), bg);
         }
         if active {
+            // Apple-style accent bar
             let bar = egui::Rect::from_min_size(
-                egui::pos2(rect.left() + 2.0, rect.top() + 7.0),
-                Vec2::new(2.5, rect.height() - 14.0),
+                egui::pos2(rect.left() + 3.0, rect.top() + 8.0),
+                Vec2::new(3.0, rect.height() - 16.0),
             );
-            ui.painter().rect_filled(bar, egui::CornerRadius::same(1), Color32::from_rgb(82, 138, 212));
+            ui.painter().rect_filled(bar, egui::CornerRadius::same(2), Color32::from_rgb(10, 132, 255));
         }
         let text_col = if active || hovered {
-            Color32::from_rgb(242, 242, 246)
+            Color32::from_rgb(240, 240, 245)
         } else {
-            Color32::from_rgb(164, 164, 174)
+            Color32::from_rgb(152, 152, 160)
         };
         ui.painter().text(
-            egui::pos2(rect.left() + 12.0, rect.center().y),
+            egui::pos2(rect.left() + 14.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
             egui::FontId::proportional(13.0),
@@ -5559,20 +5577,22 @@ fn console_nav_button(ui: &mut egui::Ui, width: f32, label: &str, active: bool) 
 }
 
 fn console_primary_button(ui: &mut egui::Ui, width: f32, height: f32, label: &str) -> bool {
+    // Apple-style primary button
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
     if ui.is_rect_visible(rect) {
-        let fill = if resp.is_pointer_button_down_on() {
-            Color32::from_rgb(46, 82, 132)
+        let down = resp.is_pointer_button_down_on();
+        let fill = if down {
+            Color32::from_rgb(8, 104, 216)
         } else if resp.hovered() {
-            Color32::from_rgb(66, 112, 174)
+            Color32::from_rgb(32, 120, 232)
         } else {
-            Color32::from_rgb(56, 98, 154)
+            Color32::from_rgb(10, 132, 255)
         };
-        ui.painter().rect_filled(rect, egui::CornerRadius::same(4), fill);
+        ui.painter().rect_filled(rect, egui::CornerRadius::same(8), fill);
         ui.painter().rect_stroke(
             rect,
-            egui::CornerRadius::same(4),
-            egui::Stroke::new(1.0, Color32::from_rgb(86, 134, 198)),
+            egui::CornerRadius::same(8),
+            egui::Stroke::new(0.5, Color32::from_rgb(64, 156, 255)),
             egui::StrokeKind::Inside,
         );
         ui.painter().text(
@@ -5649,13 +5669,14 @@ fn console_danger_button(ui: &mut egui::Ui, width: f32, height: f32, label: &str
 }
 
 fn console_card(ui: &mut egui::Ui, width: f32, body: impl FnOnce(&mut egui::Ui, f32)) {
+    // Apple-style card: elevated, rounded, subtle border
     egui::Frame::NONE
-        .fill(Color32::from_rgb(30, 30, 34))
-        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(50, 50, 57)))
-        .corner_radius(egui::CornerRadius::same(5))
-        .inner_margin(egui::Margin::same(14))
+        .fill(Color32::from_rgb(36, 36, 38))
+        .stroke(egui::Stroke::new(0.5, Color32::from_rgb(56, 56, 60)))
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
-            let cw = (width - 30.0).max(160.0);
+            let cw = (width - 34.0).max(160.0);
             ui.set_min_width(cw);
             ui.set_max_width(cw);
             body(ui, cw);
@@ -5670,20 +5691,22 @@ fn console_segmented<T: Copy + PartialEq>(
     options: &[(T, &str)],
     id_salt: &str,
 ) -> Option<T> {
+    // Apple-style segmented control: pill-shaped, clean
     let mut picked = None;
     let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
     if ui.is_rect_visible(outer_rect) {
-        ui.painter().rect_filled(outer_rect, egui::CornerRadius::same(4), Color32::from_rgb(20, 20, 23));
+        // Subtle background container
+        ui.painter().rect_filled(outer_rect, egui::CornerRadius::same(8), Color32::from_rgb(28, 28, 30));
         ui.painter().rect_stroke(
             outer_rect,
-            egui::CornerRadius::same(4),
-            egui::Stroke::new(1.0, Color32::from_rgb(48, 48, 55)),
+            egui::CornerRadius::same(8),
+            egui::Stroke::new(0.5, Color32::from_rgb(56, 56, 60)),
             egui::StrokeKind::Inside,
         );
     }
-    let inner = outer_rect.shrink(3.0);
+    let inner = outer_rect.shrink(4.0);
     let n = options.len().max(1) as f32;
-    let gap = 3.0;
+    let gap = 4.0;
     let item_w = ((inner.width() - gap * (n - 1.0)) / n).max(12.0);
 
     for (idx, &(val, label)) in options.iter().enumerate() {
@@ -5693,20 +5716,21 @@ fn console_segmented<T: Copy + PartialEq>(
         let selected = val == current;
         if ui.is_rect_visible(item_rect) {
             if selected {
-                ui.painter().rect_filled(item_rect, egui::CornerRadius::same(3), Color32::from_rgb(56, 98, 154));
+                // Apple's system blue for selected segment
+                ui.painter().rect_filled(item_rect, egui::CornerRadius::same(6), Color32::from_rgb(10, 132, 255));
             } else if resp.hovered() {
-                ui.painter().rect_filled(item_rect, egui::CornerRadius::same(3), Color32::from_rgb(34, 34, 40));
+                ui.painter().rect_filled(item_rect, egui::CornerRadius::same(6), Color32::from_rgb(44, 44, 46));
             }
             let col = if selected || resp.hovered() {
                 Color32::WHITE
             } else {
-                Color32::from_rgb(168, 168, 178)
+                Color32::from_rgb(152, 152, 160)
             };
             ui.painter().text(
                 item_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 label,
-                egui::FontId::proportional(12.5),
+                egui::FontId::proportional(12.0),
                 col,
             );
         }
@@ -5718,7 +5742,8 @@ fn console_segmented<T: Copy + PartialEq>(
 }
 
 fn console_toggle_row(ui: &mut egui::Ui, width: f32, title: &str, subtitle: &str, value: &mut bool) -> bool {
-    let row_h = if subtitle.is_empty() { 28.0 } else { 40.0 };
+    // Apple-style toggle row: clean, iOS-like switch
+    let row_h = if subtitle.is_empty() { 32.0 } else { 44.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, row_h), egui::Sense::click());
     let mut changed = false;
     if resp.clicked() {
@@ -5726,24 +5751,26 @@ fn console_toggle_row(ui: &mut egui::Ui, width: f32, title: &str, subtitle: &str
         changed = true;
     }
     if ui.is_rect_visible(rect) {
-        let switch_w = 40.0;
-        let switch_h = 22.0;
+        // iOS-style switch: larger, more rounded
+        let switch_w = 51.0;
+        let switch_h = 31.0;
         let switch_rect = egui::Rect::from_min_size(
             egui::pos2(rect.right() - switch_w, rect.center().y - switch_h * 0.5),
             Vec2::new(switch_w, switch_h),
         );
         let track = if *value {
-            Color32::from_rgb(56, 98, 154)
+            Color32::from_rgb(48, 209, 88) // iOS green
         } else if resp.hovered() {
-            Color32::from_rgb(56, 56, 64)
+            Color32::from_rgb(88, 88, 92)
         } else {
-            Color32::from_rgb(42, 42, 49)
+            Color32::from_rgb(68, 68, 72)
         };
-        ui.painter().rect_filled(switch_rect, egui::CornerRadius::same(11), track);
-        let knob_x = if *value { switch_rect.right() - 11.0 } else { switch_rect.left() + 11.0 };
-        ui.painter().circle_filled(egui::pos2(knob_x, switch_rect.center().y), 8.0, Color32::WHITE);
+        ui.painter().rect_filled(switch_rect, egui::CornerRadius::same(16), track);
+        // White knob with subtle shadow
+        let knob_x = if *value { switch_rect.right() - 15.5 } else { switch_rect.left() + 15.5 };
+        ui.painter().circle_filled(egui::pos2(knob_x, switch_rect.center().y), 13.5, Color32::WHITE);
 
-        let text_clip = egui::Rect::from_min_max(rect.min, egui::pos2(switch_rect.left() - 12.0, rect.bottom()));
+        let text_clip = egui::Rect::from_min_max(rect.min, egui::pos2(switch_rect.left() - 16.0, rect.bottom()));
         let tp = ui.painter().with_clip_rect(text_clip);
         if subtitle.is_empty() {
             tp.text(
@@ -5751,22 +5778,22 @@ fn console_toggle_row(ui: &mut egui::Ui, width: f32, title: &str, subtitle: &str
                 egui::Align2::LEFT_CENTER,
                 title,
                 egui::FontId::proportional(13.0),
-                Color32::from_rgb(232, 232, 238),
+                Color32::from_rgb(235, 235, 240),
             );
         } else {
             tp.text(
-                egui::pos2(rect.left(), rect.top() + 10.0),
+                egui::pos2(rect.left(), rect.top() + 12.0),
                 egui::Align2::LEFT_CENTER,
                 title,
                 egui::FontId::proportional(13.0),
-                Color32::from_rgb(232, 232, 238),
+                Color32::from_rgb(235, 235, 240),
             );
             tp.text(
-                egui::pos2(rect.left(), rect.top() + 28.0),
+                egui::pos2(rect.left(), rect.top() + 30.0),
                 egui::Align2::LEFT_CENTER,
                 subtitle,
                 egui::FontId::proportional(11.5),
-                Color32::from_rgb(138, 138, 148),
+                Color32::from_rgb(142, 142, 150),
             );
         }
     }
@@ -5774,39 +5801,40 @@ fn console_toggle_row(ui: &mut egui::Ui, width: f32, title: &str, subtitle: &str
 }
 
 fn console_binding_row(ui: &mut egui::Ui, width: f32, label: &str, badge: &str, active: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), egui::Sense::click());
+    // Apple-style binding row
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 34.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         if resp.hovered() {
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(4), Color32::from_rgb(36, 36, 42));
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(8), Color32::from_rgb(44, 44, 46));
         }
         ui.painter().text(
-            egui::pos2(rect.left() + 4.0, rect.center().y),
+            egui::pos2(rect.left() + 6.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
             egui::FontId::proportional(13.0),
-            Color32::from_rgb(224, 224, 232),
+            Color32::from_rgb(235, 235, 240),
         );
         let badge_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 120.0, rect.center().y - 12.0),
-            Vec2::new(116.0, 24.0),
+            egui::pos2(rect.right() - 124.0, rect.center().y - 13.0),
+            Vec2::new(120.0, 26.0),
         );
         let fill = if active {
-            Color32::from_rgb(56, 98, 154)
+            Color32::from_rgb(10, 132, 255) // Apple system blue
         } else {
-            Color32::from_rgb(20, 20, 23)
+            Color32::from_rgb(28, 28, 30)
         };
-        ui.painter().rect_filled(badge_rect, egui::CornerRadius::same(4), fill);
+        ui.painter().rect_filled(badge_rect, egui::CornerRadius::same(6), fill);
         ui.painter().rect_stroke(
             badge_rect,
-            egui::CornerRadius::same(4),
-            egui::Stroke::new(1.0, Color32::from_rgb(52, 52, 60)),
+            egui::CornerRadius::same(6),
+            egui::Stroke::new(0.5, Color32::from_rgb(64, 64, 68)),
             egui::StrokeKind::Inside,
         );
         ui.painter().text(
             badge_rect.center(),
             egui::Align2::CENTER_CENTER,
             badge,
-            egui::FontId::monospace(12.0),
+            egui::FontId::monospace(11.5),
             Color32::WHITE,
         );
     }
@@ -5821,84 +5849,85 @@ fn console_screen_layout_card(
     kind: u8,
     selected: bool,
 ) -> bool {
+    // Apple-style layout card: clean, elevated
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let bg = if selected {
-            Color32::from_rgb(30, 40, 56)
+            Color32::from_rgb(36, 48, 64) // Subtle blue tint for selected
         } else if resp.hovered() {
-            Color32::from_rgb(36, 36, 42)
+            Color32::from_rgb(44, 44, 46)
         } else {
-            Color32::from_rgb(30, 30, 34)
+            Color32::from_rgb(36, 36, 38)
         };
         let border = if selected {
-            egui::Stroke::new(1.5, Color32::from_rgb(82, 138, 212))
+            egui::Stroke::new(1.5, Color32::from_rgb(10, 132, 255)) // Apple blue
         } else if resp.hovered() {
-            egui::Stroke::new(1.0, Color32::from_rgb(74, 74, 84))
+            egui::Stroke::new(0.5, Color32::from_rgb(74, 74, 80))
         } else {
-            egui::Stroke::new(1.0, Color32::from_rgb(50, 50, 57))
+            egui::Stroke::new(0.5, Color32::from_rgb(56, 56, 60))
         };
-        ui.painter().rect_filled(rect, egui::CornerRadius::same(5), bg);
-        ui.painter().rect_stroke(rect, egui::CornerRadius::same(5), border, egui::StrokeKind::Inside);
+        ui.painter().rect_filled(rect, egui::CornerRadius::same(12), bg);
+        ui.painter().rect_stroke(rect, egui::CornerRadius::same(12), border, egui::StrokeKind::Inside);
 
-        let cx = rect.left() + 32.0;
+        let cx = rect.left() + 36.0;
         let cy = rect.center().y;
         let top_fill = if selected {
-            Color32::from_rgb(104, 168, 248)
+            Color32::from_rgb(10, 132, 255) // Apple blue
         } else {
-            Color32::from_rgb(142, 142, 154)
+            Color32::from_rgb(142, 142, 150)
         };
         let bot_fill = if selected {
-            Color32::from_rgba_unmultiplied(104, 168, 248, 165)
+            Color32::from_rgba_unmultiplied(10, 132, 255, 165)
         } else {
-            Color32::from_rgba_unmultiplied(142, 142, 154, 140)
+            Color32::from_rgba_unmultiplied(142, 142, 150, 140)
         };
 
         match kind {
             0 => {
-                let r_top = egui::Rect::from_center_size(egui::pos2(cx, cy - 9.0), Vec2::new(30.0, 15.0));
-                let r_bot = egui::Rect::from_center_size(egui::pos2(cx, cy + 9.0), Vec2::new(23.0, 13.0));
-                ui.painter().rect_filled(r_top, egui::CornerRadius::same(2), top_fill);
-                ui.painter().rect_filled(r_bot, egui::CornerRadius::same(2), bot_fill);
+                let r_top = egui::Rect::from_center_size(egui::pos2(cx, cy - 10.0), Vec2::new(32.0, 16.0));
+                let r_bot = egui::Rect::from_center_size(egui::pos2(cx, cy + 10.0), Vec2::new(24.0, 14.0));
+                ui.painter().rect_filled(r_top, egui::CornerRadius::same(3), top_fill);
+                ui.painter().rect_filled(r_bot, egui::CornerRadius::same(3), bot_fill);
             }
             1 => {
-                let r_top = egui::Rect::from_center_size(egui::pos2(cx - 7.0, cy), Vec2::new(28.0, 19.0));
-                let r_bot = egui::Rect::from_center_size(egui::pos2(cx + 14.0, cy + 4.0), Vec2::new(13.0, 11.0));
-                ui.painter().rect_filled(r_top, egui::CornerRadius::same(2), top_fill);
-                ui.painter().rect_filled(r_bot, egui::CornerRadius::same(2), bot_fill);
+                let r_top = egui::Rect::from_center_size(egui::pos2(cx - 8.0, cy), Vec2::new(30.0, 20.0));
+                let r_bot = egui::Rect::from_center_size(egui::pos2(cx + 15.0, cy + 4.0), Vec2::new(14.0, 12.0));
+                ui.painter().rect_filled(r_top, egui::CornerRadius::same(3), top_fill);
+                ui.painter().rect_filled(r_bot, egui::CornerRadius::same(3), bot_fill);
             }
             2 => {
-                let r_top = egui::Rect::from_center_size(egui::pos2(cx - 11.0, cy), Vec2::new(21.0, 14.0));
-                let r_bot = egui::Rect::from_center_size(egui::pos2(cx + 11.0, cy), Vec2::new(18.0, 14.0));
-                ui.painter().rect_filled(r_top, egui::CornerRadius::same(2), top_fill);
-                ui.painter().rect_filled(r_bot, egui::CornerRadius::same(2), bot_fill);
+                let r_top = egui::Rect::from_center_size(egui::pos2(cx - 12.0, cy), Vec2::new(22.0, 15.0));
+                let r_bot = egui::Rect::from_center_size(egui::pos2(cx + 12.0, cy), Vec2::new(19.0, 15.0));
+                ui.painter().rect_filled(r_top, egui::CornerRadius::same(3), top_fill);
+                ui.painter().rect_filled(r_bot, egui::CornerRadius::same(3), bot_fill);
             }
             _ => {
-                let w1 = egui::Rect::from_center_size(egui::pos2(cx - 7.0, cy - 4.0), Vec2::new(27.0, 17.0));
-                let w2 = egui::Rect::from_center_size(egui::pos2(cx + 9.0, cy + 5.0), Vec2::new(22.0, 15.0));
-                ui.painter().rect_filled(w1, egui::CornerRadius::same(2), top_fill);
-                ui.painter().rect_filled(w2.expand(2.0), egui::CornerRadius::same(3), bg);
-                ui.painter().rect_filled(w2, egui::CornerRadius::same(2), bot_fill);
+                let w1 = egui::Rect::from_center_size(egui::pos2(cx - 8.0, cy - 4.0), Vec2::new(28.0, 18.0));
+                let w2 = egui::Rect::from_center_size(egui::pos2(cx + 10.0, cy + 5.0), Vec2::new(23.0, 16.0));
+                ui.painter().rect_filled(w1, egui::CornerRadius::same(3), top_fill);
+                ui.painter().rect_filled(w2.expand(2.0), egui::CornerRadius::same(4), bg);
+                ui.painter().rect_filled(w2, egui::CornerRadius::same(3), bot_fill);
             }
         }
 
         let text_clip = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 64.0, rect.top() + 4.0),
-            egui::pos2(rect.right() - 8.0, rect.bottom() - 4.0),
+            egui::pos2(rect.left() + 68.0, rect.top() + 6.0),
+            egui::pos2(rect.right() - 10.0, rect.bottom() - 6.0),
         );
         let tp = ui.painter().with_clip_rect(text_clip);
         tp.text(
-            egui::pos2(rect.left() + 64.0, rect.center().y - 8.0),
+            egui::pos2(rect.left() + 68.0, rect.center().y - 9.0),
             egui::Align2::LEFT_CENTER,
             title,
             egui::FontId::proportional(13.0),
-            Color32::from_rgb(236, 236, 240),
+            Color32::from_rgb(235, 235, 240),
         );
         tp.text(
-            egui::pos2(rect.left() + 64.0, rect.center().y + 10.0),
+            egui::pos2(rect.left() + 68.0, rect.center().y + 10.0),
             egui::Align2::LEFT_CENTER,
             subtitle,
             egui::FontId::proportional(11.5),
-            Color32::from_rgb(138, 138, 148),
+            Color32::from_rgb(142, 142, 150),
         );
     }
     resp.clicked()
