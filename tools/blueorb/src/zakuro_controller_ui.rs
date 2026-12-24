@@ -2308,6 +2308,10 @@ pub fn draw_mods_modal(
                         let _ = std::fs::create_dir_all(mods_dir);
                         open_folder(mods_dir);
                     }
+                    if ui.button("📁 Open Installation Directory").clicked() {
+                        let _ = std::fs::create_dir_all(mods_dir);
+                        open_folder(mods_dir);
+                    }
                     if ui.button("➕ Import Mod").clicked() {
                         if let Some(path) = rfd::FileDialog::new()
                             .set_title("Select Mod File")
