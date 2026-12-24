@@ -2736,6 +2736,10 @@ impl Hotkeys {
             Action::ToggleDualWindows => self.toggle_dual_windows(),
             Action::SetLayout(layout) => self.set_layout(layout),
             Action::SetTopShape(shape) => self.set_top_shape(shape),
+            Action::Settings => {
+                self.settings.save();
+                self.apply_settings();
+            }
             Action::Quit => event_loop.exit(),"#,
             );
 
@@ -4966,6 +4970,7 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                     let scales = [(1u32, "1x"), (2, "2x"), (3, "3x"), (4, "4x")];
                     if let Some(s) = console_segmented(ui, cw, 32.0, settings.scale.clamp(1, 4), &scales, "scale_seg") {
                         settings.scale = s;
+                        actions.push(Action::Settings);
                     }
 
                     ui.add_space(12.0);
@@ -4978,6 +4983,7 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                     ];
                     if let Some(f) = console_segmented(ui, cw, 32.0, settings.filter, &filters, "filter_seg") {
                         settings.filter = f;
+                        actions.push(Action::Settings);
                     }
                 });
             }
@@ -5006,6 +5012,7 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                     };
                     if let Some(r) = console_segmented(ui, cw, 32.0, current_preset, &res_opts, "res_seg") {
                         settings.resolution = r;
+                        actions.push(Action::Settings);
                     }
 
                     if let Some(cheat_list) = cheats {
@@ -5033,24 +5040,32 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                     ui.add_space(8.0);
                     ui.separator();
                     ui.add_space(6.0);
-                    console_toggle_row(
+                    let mut fi = settings.frame_interpolation;
+                    if console_toggle_row(
                         ui,
                         cw,
                         "Frame Interpolation (60 Hz)",
                         "Interpolates slow camera motion between 30 FPS frames.",
-                        &mut settings.frame_interpolation,
-                    );
+                        &mut fi,
+                    ) {
+                        settings.frame_interpolation = fi;
+                        actions.push(Action::Settings);
+                    }
 
                     ui.add_space(8.0);
                     ui.separator();
                     ui.add_space(6.0);
-                    console_toggle_row(
+                    let mut tp = settings.texture_packs;
+                    if console_toggle_row(
                         ui,
                         cw,
                         "Custom Texture Packs",
                         "Loads replacement PNG textures from the Mods folder.",
-                        &mut settings.texture_packs,
-                    );
+                        &mut tp,
+                    ) {
+                        settings.texture_packs = tp;
+                        actions.push(Action::Settings);
+                    }
                 });
 
                 ui.add_space(12.0);
@@ -5060,17 +5075,29 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                     ui.label(RichText::new(format!("Master Volume ({pct}%)")).size(13.5).strong().color(Color32::from_rgb(232, 232, 238)));
                     ui.add_space(4.0);
                     ui.spacing_mut().slider_width = cw;
+                    let old_vol = settings.volume;
                     ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).show_value(false));
+                    if (settings.volume - old_vol).abs() > 0.001 {
+                        actions.push(Action::Settings);
+                    }
 
                     ui.add_space(6.0);
                     ui.separator();
                     ui.add_space(6.0);
-                    console_toggle_row(ui, cw, "Mute Audio", "", &mut settings.mute);
+                    let mut mute = settings.mute;
+                    if console_toggle_row(ui, cw, "Mute Audio", "", &mut mute) {
+                        settings.mute = mute;
+                        actions.push(Action::Settings);
+                    }
 
                     ui.add_space(6.0);
                     ui.separator();
                     ui.add_space(6.0);
-                    console_toggle_row(ui, cw, "Show FPS Counter", "", &mut settings.show_fps);
+                    let mut sfps = settings.show_fps;
+                    if console_toggle_row(ui, cw, "Show FPS Counter", "", &mut sfps) {
+                        settings.show_fps = sfps;
+                        actions.push(Action::Settings);
+                    }
 
                     ui.add_space(8.0);
                     ui.separator();
@@ -5087,6 +5114,7 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                     ];
                     if let Some(l) = console_segmented(ui, cw, 32.0, settings.language, &lang_opts, "lang_seg") {
                         settings.language = l;
+                        actions.push(Action::Settings);
                     }
                 });
             }
