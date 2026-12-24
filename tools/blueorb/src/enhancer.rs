@@ -2085,8 +2085,8 @@ impl Hotkeys {
             actions.push(Action::Settings);
         }
         crate::controller_ui::draw_feedback_modal(&ctx, &mut self.feedback_open, &mut self.feedback_copied_at);
-        // Draw mods modal
-        let mods_dir = self.data_dir.as_deref().map(|d| d.join("mods")).unwrap_or_else(|| std::path::PathBuf::from("mods"));
+        // Draw mods modal (use default mods directory)
+        let mods_dir = std::path::PathBuf::from("mods");
         crate::controller_ui::draw_mods_modal(&ctx, &mut self.mods_open, &mut self.mods, &mods_dir);
         actions
     }
