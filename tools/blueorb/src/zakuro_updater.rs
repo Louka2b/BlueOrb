@@ -197,11 +197,15 @@ impl UpdaterRuntime {
 pub fn is_update_available(current_commit: &str, remote_commit: &str) -> bool {
     let cur = current_commit.trim().to_ascii_lowercase();
     let rem = remote_commit.trim().to_ascii_lowercase();
-    if rem.len() < 7 || cur.len() < 7 {
+    if rem.len() < 7 {
         return false;
     }
-    if cur == "dev" || cur == "__blueorb_build_commit__" {
-        return false;
+    // If current commit is unknown (dev build or placeholder), always allow updates
+    if cur.is_empty() || cur == "dev" || cur == "__blueorb_build_commit__" {
+        return true;
+    }
+    if cur.len() < 7 {
+        return true;
     }
     !rem.starts_with(&cur) && !cur.starts_with(&rem)
 }
@@ -776,13 +780,18 @@ mod tests {
     }
 
     #[test]
-    fn version_comparison_detects_new_commit_and_ignores_same_or_dev() {
+    fn version_comparison_detects_new_commit_and_allows_dev_builds() {
         let sha_a = "abcdef1234567890abcdef1234567890abcdef12";
         let sha_b = "9999991234567890abcdef1234567890abcdef12";
-        assert!(!is_update_available("dev", sha_a));
-        assert!(!is_update_available("__BLUEORB_BUILD_COMMIT__", sha_a));
+        // Dev builds should always allow updates
+        assert!(is_update_available("dev", sha_a));
+        assert!(is_update_available("__BLUEORB_BUILD_COMMIT__", sha_a));
+        assert!(is_update_available("", sha_a));
+        // Same commit should not trigger update
         assert!(!is_update_available(sha_a, sha_a));
+        // Short commit (7 chars) that matches prefix should not trigger update
         assert!(!is_update_available("abcdef1", sha_a));
+        // Different commits should trigger update
         assert!(is_update_available(sha_a, sha_b));
     }
 
