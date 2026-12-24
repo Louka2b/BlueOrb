@@ -1864,7 +1864,7 @@ impl Hotkeys {
             src = format!("#![allow(dead_code, unused_imports)]\n{src}");
             src = src.replace(
                 "    pub discord_state: crate::discord::RpcConnectionState,",
-                "    // BLUEORB_CONTROLLER_UI_V2\n    pub discord_state: crate::discord::RpcConnectionState,\n    pub settings_tab: u8,\n    pub feedback_open: bool,\n    pub feedback_copied_at: Option<std::time::Instant>,\n    pub mods_open: bool,\n    pub recompile_prompt: Option<(u64, PathBuf)>,\n    pub connected_controllers: Vec<crate::controller_ui::ConnectedController>,\n    pub controller_ui: crate::controller_ui::ControllerUiState,",
+                "    // BLUEORB_CONTROLLER_UI_V2\n    pub discord_state: crate::discord::RpcConnectionState,\n    pub settings_tab: u8,\n    pub feedback_open: bool,\n    pub feedback_copied_at: Option<std::time::Instant>,\n    pub mods_open: bool,\n    pub mods: Vec<crate::mods::ModInfo>,\n    pub recompile_prompt: Option<(u64, PathBuf)>,\n    pub connected_controllers: Vec<crate::controller_ui::ConnectedController>,\n    pub controller_ui: crate::controller_ui::ControllerUiState,",
             );
             if let (Some(gstart), Some(gend)) = (
                 src.find("    pub fn game(\n"),
@@ -2083,6 +2083,9 @@ impl Hotkeys {
             actions.push(Action::Settings);
         }
         crate::controller_ui::draw_feedback_modal(&ctx, &mut self.feedback_open, &mut self.feedback_copied_at);
+        // Draw mods modal
+        let mods_dir = self.data_dir.as_deref().map(|d| d.join("mods")).unwrap_or_else(|| std::path::PathBuf::from("mods"));
+        crate::controller_ui::draw_mods_modal(&ctx, &mut self.mods_open, &mut self.mods, &mods_dir);
         actions
     }
 

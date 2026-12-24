@@ -16,3 +16,5 @@ tools/installer/target/
 
 # OS files
 .DS_Store
+.cargo/
+.rustup/

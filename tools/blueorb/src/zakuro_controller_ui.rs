@@ -2207,6 +2207,142 @@ fn draw_controller_schematic(
     clicked_action
 }
 
+/// Draws the Mods modal window
+pub fn draw_mods_modal(
+    ctx: &egui::Context,
+    open: &mut bool,
+    mods: &mut Vec<crate::mods::ModInfo>,
+    mods_dir: &std::path::Path,
+) {
+    if !*open {
+        return;
+    }
+    let screen = ctx.content_rect();
+    let mut close = false;
+    egui::Area::new(egui::Id::new("mods_scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::ZERO, SCRIM);
+            if resp.clicked() {
+                close = true;
+            }
+        });
+    if close {
+        *open = false;
+        return;
+    }
+
+    let win_w = 500.0f32.min((screen.width() - 32.0).max(350.0));
+    let win_h = 400.0f32.min((screen.height() - 32.0).max(300.0));
+
+    egui::Area::new(egui::Id::new("blueorb_mods_modal"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_min_size(Vec2::new(win_w, win_h));
+            ui.set_max_size(Vec2::new(win_w, win_h));
+            let rect = Rect::from_min_size(ui.max_rect().min, Vec2::new(win_w, win_h));
+            paint_sapphire_backdrop(ui.painter(), rect, 10);
+
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: 16 }).show(ui, |ui| {
+                let cw = (win_w - 40.0).max(280.0);
+                ui.set_min_width(cw);
+                ui.set_max_width(cw);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("📦 Mods").size(17.0).strong().color(Color32::WHITE));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("✕").clicked() {
+                            *open = false;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                // Mods directory path
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Mods folder:").size(12.0).color(Color32::from_rgb(150, 150, 160)));
+                    ui.label(RichText::new(mods_dir.display().to_string()).size(11.0).color(Color32::from_rgb(100, 150, 255)));
+                });
+                ui.add_space(12.0);
+
+                // List of installed mods
+                ui.group(|ui| {
+                    ui.set_min_height(200.0);
+                    if mods.is_empty() {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(40.0);
+                            ui.label(RichText::new("No mods installed").size(14.0).color(Color32::from_rgb(120, 120, 130)));
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Drop mod files here or use the button below").size(11.0).color(Color32::from_rgb(90, 90, 100)));
+                        });
+                    } else {
+                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                            for m in mods.iter_mut() {
+                                ui.horizontal(|ui| {
+                                    let toggle_text = if m.enabled { "✅" } else { "⬜" };
+                                    if ui.button(toggle_text).clicked() {
+                                        m.enabled = !m.enabled;
+                                    }
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new(&m.name).size(13.0).strong());
+                                        ui.label(RichText::new(format!("v{} by {}", m.version, m.author)).size(10.0).color(Color32::from_rgb(120, 120, 130)));
+                                    });
+                                });
+                                ui.separator();
+                            }
+                        });
+                    }
+                });
+
+                ui.add_space(12.0);
+
+                // Buttons row
+                ui.horizontal(|ui| {
+                    if ui.button("📂 Open Mods Folder").clicked() {
+                        let _ = std::fs::create_dir_all(mods_dir);
+                        open_folder(mods_dir);
+                    }
+                    if ui.button("➕ Import Mod").clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Select Mod File")
+                            .add_filter("Mod files", &["zip", "7z", "mod"])
+                            .pick_file()
+                        {
+                            // TODO: Install mod from file
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("🔄 Refresh").clicked() {
+                            // TODO: Reload mods
+                        }
+                    });
+                });
+            });
+        });
+}
+
+/// Opens a folder in the system file manager
+fn open_folder(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
