@@ -5205,14 +5205,18 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if let Some(pid) = program_id {
-                        if console_secondary_button(ui, half, 32.0, "Open Mods Folder", true) {
-                            actions.push(Action::Mods(pid));
-                        }
-                    } else if console_secondary_button(ui, half, 32.0, "Open Cheats Folder", true) {
+                    // Always show Mods button - use program_id if available, otherwise 0 for generic mods folder
+                    let pid = program_id.unwrap_or(0);
+                    if console_secondary_button(ui, half, 32.0, "Open Mods Folder", true) {
+                        actions.push(Action::Mods(pid));
+                    }
+                    if console_secondary_button(ui, half, 32.0, "Open Cheats Folder", true) {
                         actions.push(Action::CheatsFolder);
                     }
-                    if console_secondary_button(ui, half, 32.0, "Back to Launcher", true) {
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if console_secondary_button(ui, width, 32.0, "Back to Launcher", true) {
                         actions.push(Action::Library);
                     }
                 });
