@@ -17,6 +17,7 @@ const ZAKURO_STEAM_CONTROLLER_RS: &str = include_str!("zakuro_steam_controller.r
 const ZAKURO_MACOS_GC_RS: &str = include_str!("zakuro_macos_gc.rs");
 const ZAKURO_ROM_MODS_RS: &str = include_str!("zakuro_rom_mods.rs");
 const ZAKURO_CONTROLLER_UI_RS: &str = include_str!("zakuro_controller_ui.rs");
+const ZAKURO_MODS_RS: &str = include_str!("mods.rs");
 const CTRL_STEAM_DECK_PNG: &[u8] = include_bytes!("controllers/steam_deck.png");
 const CTRL_STEAM_CONTROLLER_PNG: &[u8] = include_bytes!("controllers/steam_controller.png");
 const CTRL_PLAYSTATION_PNG: &[u8] = include_bytes!("controllers/playstation.png");
@@ -1402,6 +1403,7 @@ impl Hotkeys {
     fs::write(ctrl_dir.join("switch_pro.png"), CTRL_SWITCH_PRO_PNG).map_err(|e| e.to_string())?;
     fs::write(ctrl_dir.join("generic.png"), CTRL_GENERIC_PNG).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("controller_ui.rs"), ZAKURO_CONTROLLER_UI_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("mods.rs"), ZAKURO_MODS_RS).map_err(|e| e.to_string())?;
 
     let zakuro_pkg_toml = zakuro_repo.join("crates").join("zakuro").join("Cargo.toml");
     if zakuro_pkg_toml.exists() {
@@ -3826,7 +3828,7 @@ impl Hotkeys {
             fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
         }
         if !src.contains("mod controller_ui;") {
-            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;");
+            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod mods;");
             src = src.replace(
                 "        self.gamepads.set_buttons(self.settings.pad.clone());",
                 "        self.gamepads.set_buttons(self.settings.pad.clone());\n        self.gamepads.set_deadzone(self.settings.stick_deadzone);\n        self.gamepads.set_active_device(self.settings.active_controller_id.clone());",
