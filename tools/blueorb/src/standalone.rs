@@ -18,6 +18,7 @@ const RECOMP3DS_GIT: &str = "https://github.com/fearkov/3dsrecomp.git";
 const ZAKURO_GIT: &str = "https://github.com/fearkov/zakuro.git";
 const MOLTENVK_URL: &str =
     "https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar";
+// MoltenVK v1.4.2 est la dernière version stable (juillet 2026)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetPlatform {
@@ -931,6 +932,17 @@ pub fn build_clean_legal_app(project_root: &Path, launch: bool) -> Result<PathBu
     <string>Used by in-game camera features.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Used by in-game microphone features.</string>
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS</key>
+        <string>1</string>
+        <key>MVK_CONFIG_SIMULATE_METAL_BUFFER_LENGTHS</key>
+        <string>0</string>
+        <key>MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS</key>
+        <string>1</string>
+        <key>MVK_CONFIG_FULL_HOST_SIDE_DISPLAY_SYNC</key>
+        <string>0</string>
+    </dict>
 </dict>
 </plist>
 "#;
