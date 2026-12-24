@@ -4648,6 +4648,10 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                         );
                     });
             }
+            
+            // Draw mods modal
+            let mods_dir = std::path::PathBuf::from("mods");
+            crate::controller_ui::draw_mods_modal(ui.ctx(), &mut self.mods_open, &mut self.mods, &mods_dir);
         });
         actions
     }
