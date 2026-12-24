@@ -2740,6 +2740,30 @@ impl Hotkeys {
                 self.settings.save();
                 self.apply_settings();
             }
+            Action::Mods(program_id) => {
+                if let Some(data_dir) = &self.data_dir {
+                    let folder = zakuro_core::mods::dir(data_dir, program_id);
+                    let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
+                    match made {
+                        Ok(()) => show_folder(&folder),
+                        Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
+                    }
+                }
+            }
+            Action::CheatsFolder => {
+                if let Some(data_dir) = &self.data_dir {
+                    if let Some(game) = &self.game {
+                        if let Some(title) = &game.system.title {
+                            let folder = zakuro_core::cheats::path(data_dir, title.program_id());
+                            if let Some(parent) = folder.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            show_folder(&folder);
+                        }
+                    }
+                }
+            }
+            Action::Library => self.back_to_library(),
             Action::Quit => event_loop.exit(),"#,
             );
 
