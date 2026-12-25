@@ -1512,25 +1512,47 @@ pub fn draw_game_pause_tab(
     });
 }
 
-/// Dedicated Cheats tab inside the in-game Pause menu (built-in enhancements + Action Replay cheats).
+/// Dedicated Cheats tab inside the in-game Pause menu (built-in enhancements + inline Action Replay editor).
 pub fn draw_cheats_tab(
     ui: &mut Ui,
     width: f32,
     cheats: Option<&[(String, bool, String, bool)]>,
-    cheats_open: &mut bool,
+    cheat_name: &mut String,
+    cheat_code: &mut String,
     actions: &mut Vec<Action>,
 ) {
     frosted_card(ui, width, |ui, cw| {
         section_title(
             ui,
-            "Action Replay Cheats",
-            Some("Manage built-in enhancements and custom 3DS Gateway / Action Replay codes."),
+            "Add Action Replay Cheat",
+            Some("Enter a name and 3DS Gateway / Action Replay code (e.g. 00000000 00000000), or drop .txt files in the Cheats Folder."),
         );
+        ui.add_sized(
+            Vec2::new(cw, 28.0),
+            egui::TextEdit::singleline(cheat_name).hint_text("Cheat name (e.g. Infinite Money)"),
+        );
+        ui.add_space(6.0);
+        ui.add_sized(
+            Vec2::new(cw, 78.0),
+            egui::TextEdit::multiline(cheat_code)
+                .hint_text("00000000 00000000")
+                .desired_rows(4)
+                .font(egui::TextStyle::Monospace),
+        );
+        ui.add_space(10.0);
         let third = ((cw - 16.0) / 3.0).floor();
+        let can_add = !cheat_code.trim().is_empty();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if primary_button(ui, third, 32.0, "Add / Edit Cheats...") {
-                *cheats_open = true;
+            if can_add {
+                if primary_button(ui, third, 32.0, "Add Cheat") {
+                    actions.push(Action::AddCheat(
+                        std::mem::take(cheat_name),
+                        std::mem::take(cheat_code),
+                    ));
+                }
+            } else {
+                let _ = secondary_button(ui, third, 32.0, "Add Cheat", false);
             }
             if secondary_button(ui, third, 32.0, "Reload Cheats", true) {
                 actions.push(Action::ReloadCheats);
@@ -1570,14 +1592,10 @@ pub fn draw_cheats_tab(
 
         ui.add_space(12.0);
         frosted_card(ui, width, |ui, cw| {
-            section_title(
-                ui,
-                "Custom Cheats",
-                Some("Click 'Add / Edit Cheats...' or drop .txt cheat files in the Cheats Folder."),
-            );
+            section_title(ui, "Custom Cheats", None);
             if customs.is_empty() {
                 ui.label(
-                    RichText::new("No custom cheats loaded yet. Click 'Add / Edit Cheats...' above to add Gateway / Action Replay codes.")
+                    RichText::new("No custom cheats loaded yet. Add one above or place Citra/Azahar .txt cheat files in the Cheats Folder.")
                         .size(12.0)
                         .color(TEXT_SECONDARY),
                 );

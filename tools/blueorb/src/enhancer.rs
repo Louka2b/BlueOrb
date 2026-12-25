@@ -2062,13 +2062,17 @@ impl Hotkeys {
                                     &mut self.rebinding_hotkey,
                                     key_name,
                                 ),
-                                4 => crate::controller_ui::draw_cheats_tab(
-                                    ui,
-                                    body_w,
-                                    cheats,
-                                    &mut self.cheats_open,
-                                    &mut actions,
-                                ),
+                                4 => {
+                                    self.cheats_open = false;
+                                    crate::controller_ui::draw_cheats_tab(
+                                        ui,
+                                        body_w,
+                                        cheats,
+                                        &mut self.cheat_name,
+                                        &mut self.cheat_code,
+                                        &mut actions,
+                                    );
+                                }
                                 _ => crate::controller_ui::draw_general_tab(
                                     ui,
                                     body_w,
