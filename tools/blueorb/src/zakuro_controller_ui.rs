@@ -1315,7 +1315,7 @@ pub fn draw_video_tab(
         toggle_row(ui, cw, "Custom Texture Packs", "Loads replacement PNG textures from the Mods folder.", &mut settings.texture_packs);
 
         ui.add_space(10.0);
-        ui.label(RichText::new("Fast Forward Max Speed (Tab)").size(12.5).color(TEXT_SECONDARY));
+        ui.label(RichText::new("Fast Forward Max Speed (Tab — Toggle)").size(12.5).color(TEXT_SECONDARY));
         ui.add_space(5.0);
         let ff_opts = [(2u32, "2x"), (3, "3x Default"), (4, "4x"), (6, "6x")];
         if let Some(ff) = segmented_pill(ui, cw, 28.0, settings.fast_forward_speed.clamp(2, 6), &ff_opts, "vid_ff") {
@@ -1481,20 +1481,23 @@ pub fn draw_game_pause_tab(
     ui.add_space(12.0);
     frosted_card(ui, width, |ui, cw| {
         section_title(ui, "Folders & ROM", None);
-        let third = ((cw - 16.0) / 3.0).floor();
+        let q_w = ((cw - 24.0) / 4.0).floor();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if secondary_button(ui, third, 32.0, "Change ROM...", true) {
+            if secondary_button(ui, q_w, 32.0, "Change ROM...", true) {
                 actions.push(Action::PickRomFile);
             }
             if let Some(pid) = program_id {
-                if secondary_button(ui, third, 32.0, "Mods Folder", true) {
+                if secondary_button(ui, q_w, 32.0, "Mods Folder", true) {
                     actions.push(Action::Mods(pid));
                 }
-            } else if secondary_button(ui, third, 32.0, "Cheats Folder", true) {
+            } else {
+                let _ = secondary_button(ui, q_w, 32.0, "Mods Folder", false);
+            }
+            if secondary_button(ui, q_w, 32.0, "Cheats Folder", true) {
                 actions.push(Action::CheatsFolder);
             }
-            if danger_button(ui, third, 32.0, "Quit BlueOrb") {
+            if danger_button(ui, q_w, 32.0, "Quit BlueOrb") {
                 actions.push(Action::Quit);
             }
         });
@@ -1507,6 +1510,88 @@ pub fn draw_game_pause_tab(
             ui.label(RichText::new(format!("{waiting} build(s) queued")).size(11.5).color(TEXT_SECONDARY));
         }
     });
+}
+
+/// Dedicated Cheats tab inside the in-game Pause menu (built-in enhancements + Action Replay cheats).
+pub fn draw_cheats_tab(
+    ui: &mut Ui,
+    width: f32,
+    cheats: Option<&[(String, bool, String, bool)]>,
+    cheats_open: &mut bool,
+    actions: &mut Vec<Action>,
+) {
+    frosted_card(ui, width, |ui, cw| {
+        section_title(
+            ui,
+            "Action Replay Cheats",
+            Some("Manage built-in enhancements and custom 3DS Gateway / Action Replay codes."),
+        );
+        let third = ((cw - 16.0) / 3.0).floor();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if primary_button(ui, third, 32.0, "Add / Edit Cheats...") {
+                *cheats_open = true;
+            }
+            if secondary_button(ui, third, 32.0, "Reload Cheats", true) {
+                actions.push(Action::ReloadCheats);
+            }
+            if secondary_button(ui, third, 32.0, "Open Cheats Folder", true) {
+                actions.push(Action::CheatsFolder);
+            }
+        });
+    });
+
+    if let Some(cheat_list) = cheats {
+        let builtins: Vec<(usize, &(String, bool, String, bool))> =
+            cheat_list.iter().enumerate().filter(|(_, (_, _, _, b))| *b).collect();
+        let customs: Vec<(usize, &(String, bool, String, bool))> =
+            cheat_list.iter().enumerate().filter(|(_, (_, _, _, b))| !*b).collect();
+
+        if !builtins.is_empty() {
+            ui.add_space(12.0);
+            frosted_card(ui, width, |ui, cw| {
+                section_title(ui, "Built-in Enhancements", None);
+                for (idx, (cname, enabled, notes, _)) in builtins {
+                    let mut cur = *enabled;
+                    let title = if cname.contains("No Outlines") {
+                        "No Outlines (HD)"
+                    } else if cname == "60 FPS" {
+                        "60 FPS Speedup (2x)"
+                    } else {
+                        cname.as_str()
+                    };
+                    if toggle_row(ui, cw, title, notes.as_str(), &mut cur) {
+                        actions.push(Action::Cheat(idx, cur));
+                    }
+                    ui.add_space(2.0);
+                }
+            });
+        }
+
+        ui.add_space(12.0);
+        frosted_card(ui, width, |ui, cw| {
+            section_title(
+                ui,
+                "Custom Cheats",
+                Some("Click 'Add / Edit Cheats...' or drop .txt cheat files in the Cheats Folder."),
+            );
+            if customs.is_empty() {
+                ui.label(
+                    RichText::new("No custom cheats loaded yet. Click 'Add / Edit Cheats...' above to add Gateway / Action Replay codes.")
+                        .size(12.0)
+                        .color(TEXT_SECONDARY),
+                );
+            } else {
+                for (idx, (cname, enabled, notes, _)) in customs {
+                    let mut cur = *enabled;
+                    if toggle_row(ui, cw, cname.as_str(), notes.as_str(), &mut cur) {
+                        actions.push(Action::Cheat(idx, cur));
+                    }
+                    ui.add_space(2.0);
+                }
+            }
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

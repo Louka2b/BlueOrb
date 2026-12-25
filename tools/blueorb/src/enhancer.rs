@@ -194,6 +194,10 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
                 "                    self.settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;\n                    self.settings.save();\n                    prepare::remember_build(&self.settings);\n                    self.library.recompiled(program_id);",
             ),
             (
+                "        if code == KeyCode::Tab && !event.repeat && !self.settings.keys.binds(KeyCode::Tab) {\n            // fast forward while it's held\n            self.fast_forward_key = pressed && self.game.is_some();\n        }",
+                "        if code == KeyCode::Tab && !event.repeat && !self.settings.keys.binds(KeyCode::Tab) {\n            // Toggle fast forward on Tab press\n            if pressed && self.game.is_some() {\n                self.fast_forward_key = !self.fast_forward_key;\n                self.menus.toast = Some((\n                    if self.fast_forward_key {\n                        format!(\"Fast Forward: ON ({}x)\", self.active.fast_forward_speed.clamp(2, 6))\n                    } else {\n                        \"Fast Forward: OFF\".to_owned()\n                    },\n                    Instant::now(),\n                ));\n            }\n        }",
+            ),
+            (
                 "        self.active = self.settings.for_game(program_id);\n        let started = self.start_game(path);",
                 "        self.active = self.settings.for_game(program_id);\n        if let Some(dir) = self.data_dir.as_deref() {\n            if let Err(err) = mods::sync_active_mods(dir) {\n                log::warn!(\"mods sync skipped: {err}\");\n            }\n        }\n        if let Some(pid) = program_id {\n            if let Err(err) = rom_mods::sync_oras_save_language(self.data_dir.as_deref(), pid, self.active.language.code()) {\n                log::warn!(\"ORAS save language sync skipped: {err}\");\n            }\n        }\n        let started = self.start_game(path);",
             ),
@@ -2009,7 +2013,7 @@ impl Hotkeys {
                         });
                     });
                     ui.add_space(20.0);
-                    let tabs = [(0u8, "Game"), (1, "Video"), (2, "Audio"), (3, "Controllers"), (4, "General")];
+                    let tabs = [(0u8, "Game"), (1, "Video"), (2, "Audio"), (3, "Controllers"), (4, "Cheats"), (5, "General")];
                     if let Some(t) = crate::controller_ui::segmented_pill(ui, inner_w, 32.0, self.tab, &tabs, "pause_nav_tabs") {
                         self.tab = t;
                     }
@@ -2057,6 +2061,13 @@ impl Hotkeys {
                                     &mut self.rebinding_pad,
                                     &mut self.rebinding_hotkey,
                                     key_name,
+                                ),
+                                4 => crate::controller_ui::draw_cheats_tab(
+                                    ui,
+                                    body_w,
+                                    cheats,
+                                    &mut self.cheats_open,
+                                    &mut actions,
                                 ),
                                 _ => crate::controller_ui::draw_general_tab(
                                     ui,
@@ -3708,7 +3719,7 @@ impl Hotkeys {
             );
             src = src.replace(
                 "                WindowEvent::Focused(false) => {\n                    self.bottom_mouse_down = false;\n                    self.fast_forward_key = false;\n                    self.keyboard.release();\n                }",
-                "                WindowEvent::Focused(false) => {\n                    self.bottom_mouse_down = false;\n                    self.fast_forward_key = false;\n                    self.modifiers = winit::keyboard::ModifiersState::empty();\n                    self.keyboard.release();\n                }",
+                "                WindowEvent::Focused(false) => {\n                    self.bottom_mouse_down = false;\n                    self.modifiers = winit::keyboard::ModifiersState::empty();\n                    self.keyboard.release();\n                }",
             );
             src = src.replace(
                 "                WindowEvent::KeyboardInput { event, .. } => self.key(event, false),",
@@ -3716,7 +3727,7 @@ impl Hotkeys {
             );
             src = src.replace(
                 "            WindowEvent::Focused(false) => {\n                self.fast_forward_key = false;\n                self.blow(false);\n                self.keyboard.release();\n            }",
-                "            WindowEvent::Focused(false) => {\n                self.fast_forward_key = false;\n                self.modifiers = winit::keyboard::ModifiersState::empty();\n                self.blow(false);\n                self.keyboard.release();\n            }",
+                "            WindowEvent::Focused(false) => {\n                self.modifiers = winit::keyboard::ModifiersState::empty();\n                self.blow(false);\n                self.keyboard.release();\n            }",
             );
             src = src.replace(
                 "            WindowEvent::KeyboardInput { event, .. } => self.key(event, consumed),",
