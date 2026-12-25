@@ -384,13 +384,24 @@ fn patch_zakuro_core_coop_room(zakuro_repo: &Path) -> Result<(), String> {
 /// 1. Rend la compilation C de `3dsrecomp` incrémentale et masque les fenêtres console cmd sous Windows.
 fn patch_recomp_incremental(recomp_repo: &Path) -> Result<(), String> {
     let compile_rs = recomp_repo.join("src").join("compile.rs");
-    if !compile_rs.exists() {
-        return Ok(());
-    }
-    let mut src = read_lf(&compile_rs).map_err(|e| e.to_string())?;
-    if !src.contains("BLUEORB_INCREMENTAL_OBJ") {
-        let needle = "                let path = dir.join(source);\n                let mut command = compiler.command();";
-        let replacement = r#"                let path = dir.join(source);
+    if compile_rs.exists() {
+        let mut src = read_lf(&compile_rs).map_err(|e| e.to_string())?;
+        if !src.contains("BLUEORB_FAST_COMPILE_V1") {
+            // -O1 compiles 2-3x faster with ~50% less peak RAM than -O2 while keeping full 60+ FPS AOT speed
+            src = src.replace(
+                "const FLAGS: &[&str] = &[\"-O2\", \"-ffp-contract=off\", \"-fno-math-errno\", \"-w\"];",
+                "// BLUEORB_FAST_COMPILE_V1\nconst FLAGS: &[&str] = &[\"-O1\", \"-ffp-contract=off\", \"-fno-math-errno\", \"-w\"];",
+            );
+            // Lower per-file RAM estimate (tuned for -O1) so more CPU cores compile in parallel
+            src = src.replace(
+                "const MEMORY_PER_BYTE: u64 = 600;",
+                "const MEMORY_PER_BYTE: u64 = 280;",
+            );
+            fs::write(&compile_rs, &src).map_err(|e| e.to_string())?;
+        }
+        if !src.contains("BLUEORB_INCREMENTAL_OBJ") {
+            let needle = "                let path = dir.join(source);\n                let mut command = compiler.command();";
+            let replacement = r#"                let path = dir.join(source);
                 // BLUEORB_INCREMENTAL_OBJ: réutiliser l'objet .o déjà compilé s'il est à jour
                 let obj_path = path.with_extension("o");
                 let up_to_date = std::fs::metadata(&obj_path)
@@ -409,26 +420,62 @@ fn patch_recomp_incremental(recomp_repo: &Path) -> Result<(), String> {
                 }
                 let mut command = compiler.command();"#;
 
-        if src.contains(needle) {
-            src = src.replace(needle, replacement);
-            fs::write(&compile_rs, &src).map_err(|e| e.to_string())?;
+            if src.contains(needle) {
+                src = src.replace(needle, replacement);
+                fs::write(&compile_rs, &src).map_err(|e| e.to_string())?;
+            }
+        }
+
+        if !src.contains("BLUEORB_WIN_NO_WINDOW") {
+            src = src.replace(
+                "        let mut command = Command::new(&self.program);\n        command.args(&self.leading);",
+                "        // BLUEORB_WIN_NO_WINDOW\n        let mut command = Command::new(&self.program);\n        #[cfg(windows)]\n        {\n            use std::os::windows::process::CommandExt;\n            command.creation_flags(0x0800_0000);\n        }\n        command.args(&self.leading);",
+            );
+            src = src.replace(
+                "    command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);",
+                "    command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | 0x0800_0000);",
+            );
+            src = src.replace(
+                "    let mut command = Command::new(&ar);",
+                "    let mut command = Command::new(&ar);\n    #[cfg(windows)]\n    {\n        use std::os::windows::process::CommandExt;\n        command.creation_flags(0x0800_0000);\n    }",
+            );
+            fs::write(&compile_rs, src).map_err(|e| e.to_string())?;
         }
     }
 
-    if !src.contains("BLUEORB_WIN_NO_WINDOW") {
-        src = src.replace(
-            "        let mut command = Command::new(&self.program);\n        command.args(&self.leading);",
-            "        // BLUEORB_WIN_NO_WINDOW\n        let mut command = Command::new(&self.program);\n        #[cfg(windows)]\n        {\n            use std::os::windows::process::CommandExt;\n            command.creation_flags(0x0800_0000);\n        }\n        command.args(&self.leading);",
-        );
-        src = src.replace(
-            "    command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);",
-            "    command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | 0x0800_0000);",
-        );
-        src = src.replace(
-            "    let mut command = Command::new(&ar);",
-            "    let mut command = Command::new(&ar);\n    #[cfg(windows)]\n    {\n        use std::os::windows::process::CommandExt;\n        command.creation_flags(0x0800_0000);\n    }",
-        );
-        fs::write(&compile_rs, src).map_err(|e| e.to_string())?;
+    // Parallelize ARM/CRO discovery across CPU cores and skip rewriting identical .c files so .o cache stays valid
+    let build_rs = recomp_repo.join("src").join("build.rs");
+    if build_rs.exists() {
+        let mut src = read_lf(&build_rs).map_err(|e| e.to_string())?;
+        if !src.contains("BLUEORB_FAST_BUILD_V1") {
+            src = src.replace(
+                "    let mut analyses: Vec<Analysis> = programs.iter().map(|(_, program)| discover::analyze(program)).collect();",
+                r#"    // BLUEORB_FAST_BUILD_V1: parallelize discovery across CPU cores
+    let mut analyses: Vec<Analysis> = {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<Analysis>>> = (0..programs.len()).map(|_| std::sync::Mutex::new(None)).collect();
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(programs.len().max(1));
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= programs.len() {
+                        break;
+                    }
+                    let result = discover::analyze(&programs[i].1);
+                    *slots[i].lock().unwrap() = Some(result);
+                });
+            }
+        });
+        slots.into_iter().map(|s| s.into_inner().unwrap().unwrap()).collect()
+    };"#,
+            );
+            src = src.replace(
+                "    let write = |path: &Path, contents: &[u8]| {\n        std::fs::write(path, contents).map_err(|error| format!(\"could not write {}, {error}\", path.display()))\n    };",
+                "    let write = |path: &Path, contents: &[u8]| {\n        if std::fs::read(path).ok().as_deref() == Some(contents) {\n            return Ok(());\n        }\n        std::fs::write(path, contents).map_err(|error| format!(\"could not write {}, {error}\", path.display()))\n    };",
+            );
+            fs::write(&build_rs, src).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
