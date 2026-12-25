@@ -84,11 +84,12 @@ fn prepare(options: &cli::Options, data_dir: Option<&Path>) -> Result<(), Failur
     }
 
     progress(0.0, "Checking your copy");
-    check_rom(&rom)?;
+    let program_id = check_rom(&rom)?;
+    let game_name = game_name_for(program_id);
     let explicit_update = match options.update.as_deref() {
         Some(path) => {
             let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-            check_update(&path)?;
+            check_update(&path, program_id)?;
             Some(path)
         }
         None => None,
@@ -97,7 +98,7 @@ fn prepare(options: &cli::Options, data_dir: Option<&Path>) -> Result<(), Failur
 
     rom_mods::sync_oras_mods(
         &rom,
-        rom_mods::AS_TITLE_ID,
+        program_id,
         Some(data_dir),
         options.omega_ruby_exclusives,
         options.level_trade_evolutions,
@@ -106,33 +107,46 @@ fn prepare(options: &cli::Options, data_dir: Option<&Path>) -> Result<(), Failur
 
     let mut settings = Settings::load();
     settings.blueorb_rom = Some(rom.clone());
+    if program_id == rom_mods::AS_TITLE_ID {
+        settings.blueorb_rom_as = Some(rom.clone());
+    } else if program_id == rom_mods::OR_TITLE_ID {
+        settings.blueorb_rom_or = Some(rom.clone());
+    }
     settings.blueorb_update = explicit_update;
     settings.oras_include_omega_ruby = options.omega_ruby_exclusives;
     settings.oras_level_trade_evos = options.level_trade_evolutions;
 
     let wanted = build_stamp(&rom, update.as_deref())?;
-    if is_built(&wanted) {
+    if is_built(program_id, &wanted) {
         settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;
         settings.save();
+        let _ = write_stamp(program_id, &wanted);
         progress(1.0, "Already built");
         return Ok(());
     }
 
-    forget_build(rom_mods::AS_TITLE_ID);
-    let work_dir = recomp3ds::build::cache_dir(rom_mods::AS_TITLE_ID);
+    forget_build(program_id);
+    let work_dir = recomp3ds::build::cache_dir(program_id);
     // What a cancelled run left behind.
     let _ = fs::remove_dir_all(&work_dir);
-    build(&rom, update.as_deref(), data_dir)?;
+    build(&rom, update.as_deref(), program_id, game_name, data_dir)?;
     let _ = fs::remove_dir_all(&work_dir);
 
     settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;
     settings.save();
-    write_stamp(&wanted)?;
+    write_stamp(program_id, &wanted)?;
     progress(1.0, "Ready to play");
     Ok(())
 }
 
-fn build(rom: &Path, update: Option<&Path>, data_dir: &Path) -> Result<(), Failure> {
+fn game_name_for(program_id: u64) -> &'static str {
+    match program_id {
+        rom_mods::OR_TITLE_ID => "Pokémon Omega Ruby",
+        _ => "Pokémon Alpha Sapphire",
+    }
+}
+
+fn build(rom: &Path, update: Option<&Path>, program_id: u64, game_name: &str, data_dir: &Path) -> Result<(), Failure> {
     let tools = zig::tools_dir(Some(data_dir));
     let toolchain = match recomp3ds::compile::check(None) {
         Ok(compiler) => Toolchain::Ready(compiler),
@@ -143,7 +157,7 @@ fn build(rom: &Path, update: Option<&Path>, data_dir: &Path) -> Result<(), Failu
         },
     };
 
-    let job = Job::start(rom, update, rom_mods::AS_TITLE_ID, "Pokémon Alpha Sapphire", Some(data_dir), toolchain);
+    let job = Job::start(rom, update, program_id, game_name, Some(data_dir), toolchain);
     let mut last_line = String::new();
     let mut last_said = Instant::now();
     loop {
@@ -181,22 +195,23 @@ fn load<T>(loader: impl FnOnce() -> Result<T, zakuro_fs::FsError>) -> Result<T, 
     }
 }
 
-fn check_rom(rom: &Path) -> Result<(), Failure> {
+fn check_rom(rom: &Path) -> Result<u64, Failure> {
     let wrong = |reason: String| Failure::WrongInput("game", reason);
     let title = load(|| zakuro_fs::Title::load(rom))
-        .map_err(|reason| wrong(format!("{reason} Choose your decrypted Pokémon Alpha Sapphire dump (.3ds, .cci or .cxi).")))?;
+        .map_err(|reason| wrong(format!("{reason} Choose your decrypted Pokémon Alpha Sapphire or Omega Ruby dump (.3ds, .cci or .cxi).")))?;
     match title.program_id() {
-        rom_mods::AS_TITLE_ID => Ok(()),
-        rom_mods::OR_TITLE_ID => Err(wrong("This is Pokémon Omega Ruby. BlueOrb needs Pokémon Alpha Sapphire.".to_owned())),
-        other => Err(wrong(format!("This is another game (title ID {other:016X}). BlueOrb needs Pokémon Alpha Sapphire."))),
+        rom_mods::AS_TITLE_ID => Ok(rom_mods::AS_TITLE_ID),
+        rom_mods::OR_TITLE_ID => Ok(rom_mods::OR_TITLE_ID),
+        other => Err(wrong(format!("This is another game (title ID {other:016X}). BlueOrb needs Pokémon Alpha Sapphire or Omega Ruby."))),
     }
 }
 
-fn check_update(path: &Path) -> Result<(), Failure> {
+fn check_update(path: &Path, expected_program_id: u64) -> Result<(), Failure> {
     let wrong = |reason: String| Failure::WrongInput("update", reason);
     let update = load(|| zakuro_fs::Update::load(path))
-        .map_err(|reason| wrong(format!("{reason} Choose the decrypted Pokémon Alpha Sapphire update (.cia).")))?;
-    if update.title_id & 0xFFFF_FFFF != rom_mods::AS_TITLE_ID & 0xFFFF_FFFF {
+        .map_err(|reason| wrong(format!("{reason} Choose the decrypted Pokémon Alpha Sapphire or Omega Ruby update (.cia).")))?;
+    let low = update.title_id & 0xFFFF_FFFF;
+    if low != (expected_program_id & 0xFFFF_FFFF) {
         return Err(wrong(format!("This update is for another game (title ID {:016X}).", update.title_id)));
     }
     Ok(())
@@ -228,26 +243,41 @@ fn build_stamp(rom: &Path, update: Option<&Path>) -> Result<String, String> {
     ))
 }
 
-fn stamp_path() -> Option<PathBuf> {
+fn stamp_path(program_id: u64) -> Option<PathBuf> {
+    Some(recomp3ds::abi::library_dir()?.join(format!("prepared_{program_id:016X}.txt")))
+}
+
+fn generic_stamp_path() -> Option<PathBuf> {
     Some(recomp3ds::abi::library_dir()?.join("prepared.txt"))
 }
 
-fn is_built(wanted: &str) -> bool {
-    recomp3ds::abi::installed(rom_mods::AS_TITLE_ID).is_some()
-        && stamp_path().and_then(|path| fs::read_to_string(path).ok()).is_some_and(|stamp| stamp == wanted)
+fn is_built(program_id: u64, wanted: &str) -> bool {
+    recomp3ds::abi::installed(program_id).is_some()
+        && (stamp_path(program_id).and_then(|path| fs::read_to_string(path).ok()).is_some_and(|stamp| stamp == wanted)
+            || generic_stamp_path().and_then(|path| fs::read_to_string(path).ok()).is_some_and(|stamp| stamp == wanted))
 }
 
-fn write_stamp(stamp: &str) -> Result<(), String> {
-    let path = stamp_path().ok_or("There is no folder to keep the build in.")?;
-    fs::write(&path, stamp).map_err(|e| format!("Could not write {}: {e}", path.display()))
+fn write_stamp(program_id: u64, stamp: &str) -> Result<(), String> {
+    let path = stamp_path(program_id).ok_or("There is no folder to keep the build in.")?;
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(&path, stamp).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    if let Some(generic) = generic_stamp_path() {
+        let _ = fs::write(&generic, stamp);
+    }
+    Ok(())
 }
 
 /// Call before a build is replaced or removed, so one cut short never looks finished.
 pub fn forget_build(program_id: u64) {
-    if program_id != rom_mods::AS_TITLE_ID {
+    if program_id != rom_mods::AS_TITLE_ID && program_id != rom_mods::OR_TITLE_ID {
         return;
     }
-    if let Some(path) = stamp_path() {
+    if let Some(path) = stamp_path(program_id) {
+        let _ = fs::remove_file(path);
+    }
+    if let Some(path) = generic_stamp_path() {
         let _ = fs::remove_file(path);
     }
 }
@@ -255,8 +285,9 @@ pub fn forget_build(program_id: u64) {
 /// Records a build made in the window under RecompLauncher, so the setup step doesn't make it again.
 pub fn remember_build(settings: &Settings) {
     let Some(rom) = settings.blueorb_rom.as_deref().filter(|_| launcher_data_dir().is_some()) else { return };
+    let Ok(program_id) = check_rom(rom) else { return };
     let update = update_for(rom, settings.blueorb_update.as_deref().filter(|p| p.is_file()));
-    if let Err(error) = build_stamp(rom, update.as_deref()).and_then(|stamp| write_stamp(&stamp)) {
+    if let Err(error) = build_stamp(rom, update.as_deref()).and_then(|stamp| write_stamp(program_id, &stamp)) {
         log::warn!("could not record the build, {error}");
     }
 }
@@ -270,7 +301,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("blueorb-prepare-{}.3ds", std::process::id()));
         fs::write(&path, vec![0u8; 0x4000]).unwrap();
         assert!(matches!(check_rom(&path), Err(Failure::WrongInput("game", reason)) if reason.contains("isn't a Nintendo 3DS")));
-        assert!(matches!(check_update(&path), Err(Failure::WrongInput("update", _))));
+        assert!(matches!(check_update(&path, rom_mods::AS_TITLE_ID), Err(Failure::WrongInput("update", _))));
 
         // An NCCH header without the "not encrypted" flag, then nothing a decrypted dump would have.
         let mut encrypted = vec![0xA5u8; 0x4000];

@@ -916,8 +916,8 @@ pub fn draw_general_tab(
         toggle_row(
             ui,
             cw,
-            "Include Omega Ruby Pokemon",
-            "Mixes Omega Ruby exclusives (Seedot, Mawile, Zangoose, Solrock, etc.) into Alpha Sapphire encounters.",
+            "Include Version Exclusives (AS + OR)",
+            "Mixes Omega Ruby & Alpha Sapphire version exclusives into wild encounters.",
             &mut settings.oras_include_omega_ruby,
         );
         ui.add_space(4.0);
@@ -1132,8 +1132,8 @@ pub fn draw_recompile_prompt_modal(
                         toggle_row(
                             ui,
                             icw,
-                            "Include Omega Ruby Pokemon",
-                            "Mixes Omega Ruby exclusives into wild encounters.",
+                            "Include Version Exclusives (AS + OR)",
+                            "Mixes Omega Ruby & Alpha Sapphire exclusives into wild encounters.",
                             &mut settings.oras_include_omega_ruby,
                         );
                         ui.add_space(4.0);

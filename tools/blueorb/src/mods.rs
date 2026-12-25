@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 pub const AS_TITLE_ID: u64 = 0x0004_0000_0011_C500;
+pub const OR_TITLE_ID: u64 = 0x0004_0000_0011_C400;
 const GAMEBANANA_GAME_ID: u64 = 5877; // Pokemon Omega Ruby and Alpha Sapphire
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,37 +403,39 @@ pub fn remove_installed_mod(data_dir: &Path, info: &ModInfo) -> Result<(), Strin
     sync_active_mods(data_dir)
 }
 
-/// Synchronizes all enabled mods from `mods/library/*` into the active title mods folder
-/// (`mods/000400000011C500/`), keeping track of managed files so disabling a mod cleans them up
-/// without deleting manual user files or built-in ORAS recompilation mods.
+/// Synchronizes all enabled mods from `mods/library/*` into BOTH Alpha Sapphire (`000400000011C500`)
+/// and Omega Ruby (`000400000011C400`) active title mods folders, keeping track of managed files
+/// so disabling a mod cleans them up without deleting manual user files or built-in ORAS mods.
 pub fn sync_active_mods(data_dir: &Path) -> Result<(), String> {
-    let active_dir = active_mods_dir(data_dir);
-    fs::create_dir_all(active_dir.join("romfs")).map_err(|e| e.to_string())?;
-    fs::create_dir_all(active_dir.join("textures")).map_err(|e| e.to_string())?;
+    let mods = load_installed_mods(data_dir);
+    for title_id in [AS_TITLE_ID, OR_TITLE_ID] {
+        let active_dir = zakuro_core::mods::dir(data_dir, title_id);
+        fs::create_dir_all(active_dir.join("romfs")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(active_dir.join("textures")).map_err(|e| e.to_string())?;
 
-    let manifest_path = active_dir.join(".blueorb_managed_mods.txt");
-    if let Ok(prev) = fs::read_to_string(&manifest_path) {
-        for rel in prev.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let target = active_dir.join(rel);
-            if target.is_file() {
-                let _ = fs::remove_file(&target);
+        let manifest_path = active_dir.join(".blueorb_managed_mods.txt");
+        if let Ok(prev) = fs::read_to_string(&manifest_path) {
+            for rel in prev.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                let target = active_dir.join(rel);
+                if target.is_file() {
+                    let _ = fs::remove_file(&target);
+                }
             }
         }
-    }
 
-    let mods = load_installed_mods(data_dir);
-    let mut written_files: Vec<String> = Vec::new();
-    for m in mods.iter().filter(|m| m.enabled) {
-        let payload = m.install_path.join("payload");
-        let src_root = if payload.is_dir() { payload } else { m.install_path.clone() };
-        copy_mod_payload(&src_root, &active_dir, &active_dir, &mut written_files)
-            .map_err(|e| format!("Failed syncing mod '{}': {e}", m.name))?;
-    }
+        let mut written_files: Vec<String> = Vec::new();
+        for m in mods.iter().filter(|m| m.enabled) {
+            let payload = m.install_path.join("payload");
+            let src_root = if payload.is_dir() { payload } else { m.install_path.clone() };
+            copy_mod_payload(&src_root, &active_dir, &active_dir, &mut written_files)
+                .map_err(|e| format!("Failed syncing mod '{}': {e}", m.name))?;
+        }
 
-    written_files.sort();
-    written_files.dedup();
-    fs::write(&manifest_path, written_files.join("\n"))
-        .map_err(|e| format!("Failed writing managed mods manifest: {e}"))?;
+        written_files.sort();
+        written_files.dedup();
+        fs::write(&manifest_path, written_files.join("\n"))
+            .map_err(|e| format!("Failed writing managed mods manifest: {e}"))?;
+    }
     Ok(())
 }
 
@@ -835,7 +838,9 @@ fn extract_zip_archive(zip_path: &Path, dest: &Path) -> Result<(), String> {
 /// Detects common 3DS / Luma3DS / Citra mod archive structures and normalizes them into
 /// `<payload_dir>/{romfs,exefs,textures,code.ips,...}`.
 pub fn normalize_extracted_mod(extracted: &Path, payload_dir: &Path) -> Result<(), String> {
-    if let Some(title_root) = find_named_dir(extracted, "000400000011c500", 5) {
+    if let Some(title_root) = find_named_dir(extracted, "000400000011c500", 5)
+        .or_else(|| find_named_dir(extracted, "000400000011c400", 5))
+    {
         return copy_dir_all(&title_root, payload_dir).map_err(|e| e.to_string());
     }
     if let Some(mod_root) = find_mod_structure_root(extracted, 4) {

@@ -1175,11 +1175,11 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
         if !src.contains("blueorb_rom") {
             src = src.replace(
                 "    pub games: Option<PathBuf>,",
-                "    pub games: Option<PathBuf>,\n    pub blueorb_rom: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_update: Option<PathBuf>,",
+                "    pub games: Option<PathBuf>,\n    pub blueorb_rom: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_rom_as: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_rom_or: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_update: Option<PathBuf>,",
             );
             src = src.replace(
                 "            games: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 3,",
-                "            games: None,\n            blueorb_rom: None,\n            blueorb_update: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 5,",
+                "            games: None,\n            blueorb_rom: None,\n            blueorb_rom_as: None,\n            blueorb_rom_or: None,\n            blueorb_update: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 5,",
             );
             src = src.replace(
                 "            filter: Filter::Smooth,",
@@ -1187,7 +1187,7 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
             );
             src = src.replace(
                 "            enhancements: std::collections::BTreeMap::new(),",
-                "            enhancements: std::collections::BTreeMap::from([(\"000400000011C500\".to_owned(), vec![\"No Outlines (HD)\".to_owned()])]),",
+                "            enhancements: std::collections::BTreeMap::from([\n                (\"000400000011C500\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"000400000011C400\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n            ]),",
             );
         }
         if !src.contains("SeparateWindows") {
@@ -2227,34 +2227,36 @@ impl Hotkeys {
             self.rebinding_hotkey = None;
         }
         if *settings != before {
-            // Keep Alpha Sapphire per-game overrides in sync when user changes main Settings
-            if let Some(own) = settings.per_game.get_mut(&game_key(crate::rom_mods::AS_TITLE_ID)) {
-                if settings.resolution != before.resolution && own.resolution.is_some() {
-                    own.resolution = Some(settings.resolution);
-                }
-                if settings.language != before.language {
-                    own.language = Some(settings.language);
-                }
-                if settings.frame_interpolation != before.frame_interpolation && own.frame_interpolation.is_some() {
-                    own.frame_interpolation = Some(settings.frame_interpolation);
-                }
-                if settings.fast_forward_speed != before.fast_forward_speed && own.fast_forward_speed.is_some() {
-                    own.fast_forward_speed = Some(settings.fast_forward_speed);
-                }
-                if settings.scale != before.scale && own.scale.is_some() {
-                    own.scale = Some(settings.scale);
-                }
-                if settings.filter != before.filter && own.filter.is_some() {
-                    own.filter = Some(settings.filter);
-                }
-                if settings.integer_scale != before.integer_scale && own.integer_scale.is_some() {
-                    own.integer_scale = Some(settings.integer_scale);
-                }
-                if settings.hardware_rasterizer != before.hardware_rasterizer && own.hardware_rasterizer.is_some() {
-                    own.hardware_rasterizer = Some(settings.hardware_rasterizer);
-                }
-                if settings.texture_packs != before.texture_packs && own.texture_packs.is_some() {
-                    own.texture_packs = Some(settings.texture_packs);
+            // Keep Alpha Sapphire & Omega Ruby per-game overrides in sync when user changes main Settings
+            for pid in [crate::rom_mods::AS_TITLE_ID, crate::rom_mods::OR_TITLE_ID] {
+                if let Some(own) = settings.per_game.get_mut(&game_key(pid)) {
+                    if settings.resolution != before.resolution && own.resolution.is_some() {
+                        own.resolution = Some(settings.resolution);
+                    }
+                    if settings.language != before.language {
+                        own.language = Some(settings.language);
+                    }
+                    if settings.frame_interpolation != before.frame_interpolation && own.frame_interpolation.is_some() {
+                        own.frame_interpolation = Some(settings.frame_interpolation);
+                    }
+                    if settings.fast_forward_speed != before.fast_forward_speed && own.fast_forward_speed.is_some() {
+                        own.fast_forward_speed = Some(settings.fast_forward_speed);
+                    }
+                    if settings.scale != before.scale && own.scale.is_some() {
+                        own.scale = Some(settings.scale);
+                    }
+                    if settings.filter != before.filter && own.filter.is_some() {
+                        own.filter = Some(settings.filter);
+                    }
+                    if settings.integer_scale != before.integer_scale && own.integer_scale.is_some() {
+                        own.integer_scale = Some(settings.integer_scale);
+                    }
+                    if settings.hardware_rasterizer != before.hardware_rasterizer && own.hardware_rasterizer.is_some() {
+                        own.hardware_rasterizer = Some(settings.hardware_rasterizer);
+                    }
+                    if settings.texture_packs != before.texture_packs && own.texture_packs.is_some() {
+                        own.texture_packs = Some(settings.texture_packs);
+                    }
                 }
             }
             actions.push(Action::Settings);
@@ -2415,6 +2417,11 @@ impl Hotkeys {
         };
         let program_id = title.program_id();
         self.settings.blueorb_rom = Some(path.clone());
+        if program_id == rom_mods::AS_TITLE_ID {
+            self.settings.blueorb_rom_as = Some(path.clone());
+        } else if program_id == rom_mods::OR_TITLE_ID {
+            self.settings.blueorb_rom_or = Some(path.clone());
+        }
         if let Some(parent) = path.parent() {
             if self.settings.games.is_none() {
                 self.settings.games = Some(parent.to_path_buf());
@@ -4520,10 +4527,35 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                             ui.add_space(10.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
+                                // Dual-game switcher: Alpha Sapphire | Omega Ruby
+                                let as_rom = settings.blueorb_rom_as.as_ref().filter(|p| p.is_file()).cloned();
+                                let or_rom = settings.blueorb_rom_or.as_ref().filter(|p| p.is_file()).cloned();
+                                let active_is_or = saved_rom.is_some_and(|r| or_rom.as_ref() == Some(r))
+                                    || matched_game.is_some_and(|g| g.program_id == crate::rom_mods::OR_TITLE_ID);
+                                let cur_ver: u8 = if active_is_or { 1 } else { 0 };
+                                let ver_opts = [
+                                    (0u8, if as_rom.is_some() { "Alpha Sapphire" } else { "+ Alpha Sapphire" }),
+                                    (1u8, if or_rom.is_some() { "Omega Ruby" } else { "+ Omega Ruby" }),
+                                ];
+                                if let Some(picked_ver) = crate::controller_ui::segmented_pill(ui, 232.0, 26.0, cur_ver, &ver_opts, "launcher_oras_ver") {
+                                    if picked_ver == 0 {
+                                        if let Some(p) = as_rom {
+                                            settings.blueorb_rom = Some(p);
+                                            actions.push(Action::Settings);
+                                        } else {
+                                            actions.push(Action::PickRomFile);
+                                        }
+                                    } else if let Some(p) = or_rom {
+                                        settings.blueorb_rom = Some(p);
+                                        actions.push(Action::Settings);
+                                    } else {
+                                        actions.push(Action::PickRomFile);
+                                    }
+                                }
                                 let mut changed = false;
                                 changed |= crate::controller_ui::launcher_mod_pill(
                                     ui,
-                                    "Include Omega Ruby Pokemon",
+                                    "Version Exclusives (AS + OR)",
                                     &mut settings.oras_include_omega_ruby,
                                 );
                                 changed |= crate::controller_ui::launcher_mod_pill(

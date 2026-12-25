@@ -3,37 +3,38 @@
   "format": 1,
   "name": "BlueOrb",
   "repo": "Louka2b/BlueOrb",
+  "handles_discord_presence": true,
   "inputs": [
     {
       "id": "game",
-      "label": "Your decrypted Pokémon Alpha Sapphire (.3ds, .cci or .cxi)",
-      "help": "USA, Europe, or Japan release, Rev 2 (CTR-P-ECLA). An encrypted dump has to be decrypted first.",
+      "label": "Your decrypted Pokémon Alpha Sapphire or Omega Ruby (.3ds, .cci or .cxi)",
+      "help": "Pokémon Alpha Sapphire (000400000011C500) or Pokémon Omega Ruby (000400000011C400). An encrypted dump must be decrypted first.",
       "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
-      "check": { "ids": ["000400000011C500"] }
+      "check": { "ids": ["000400000011C500", "000400000011C400"] }
     },
     {
       "id": "update",
-      "label": "Update 1.4 for Alpha Sapphire (.cia)",
-      "help": "Decrypted. The game plays without it.",
+      "label": "Update 1.4 for Alpha Sapphire or Omega Ruby (.cia)",
+      "help": "Decrypted update matching your game. Optional — the game plays without it.",
       "role": "update",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["cia"] }]
     }
   ],
   "start": {
-    "program": ["BlueOrb.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
+    "program": ["BlueOrb.exe", "BlueOrb-Windows-x64.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
     "args": ["--game={input:game}", "--update={input:update}"]
   },
   "prepare": {
-    "program": ["BlueOrb.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
+    "program": ["BlueOrb.exe", "BlueOrb-Windows-x64.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
     "args": ["--prepare", "--game={input:game}", "--update={input:update}"],
-    "label": "Compiles the game from your copy",
+    "label": "Compiles Pokémon Alpha Sapphire / Omega Ruby natively",
     "done": ["{data}/build/prepared.txt"],
     "options": [
       {
         "id": "omega_ruby",
-        "label": "Omega Ruby's exclusive Pokémon",
-        "note": "Adds them to the wild. Your save keeps working.",
+        "label": "Include Version Exclusives (AS + OR)",
+        "note": "Mixes Omega Ruby and Alpha Sapphire exclusive Pokémon into wild encounters. Saves stay compatible.",
         "default": false,
         "args": ["--omega-ruby-exclusives"]
       },
@@ -48,6 +49,21 @@
   },
   "config": [{ "format": "toml", "file": [{ "path": "{data}/settings.toml" }] }],
   "settings": [
+    {
+      "id": "language",
+      "label": "Game & System Language",
+      "help": "Sets both the 3DS system language and your Pokémon ORAS save language automatically.",
+      "group": "General",
+      "choices": [
+        { "label": "English", "set": { "language": "\"english\"" } },
+        { "label": "Français", "set": { "language": "\"french\"" } },
+        { "label": "Japanese", "set": { "language": "\"japanese\"" } },
+        { "label": "Deutsch", "set": { "language": "\"german\"" } },
+        { "label": "Español", "set": { "language": "\"spanish\"" } },
+        { "label": "Italiano", "set": { "language": "\"italian\"" } }
+      ],
+      "defaults": { "language": "\"english\"" }
+    },
     {
       "id": "resolution",
       "label": "Resolution",
@@ -157,6 +173,12 @@
   "folders": {
     "logs": [{ "path": "{data}" }],
     "mods": [{ "path": "{data}/mods" }]
+  },
+  "mods": {
+    "stores": {
+      "gamebanana": 5877
+    },
+    "loader": "folder"
   },
   "actions": [{ "id": "mods", "label": "Open Mods Folder", "open": "mods" }],
   "system": {
