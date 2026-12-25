@@ -30,7 +30,7 @@ Compiles your own decrypted Nintendo 3DS `.3ds` copies into native desktop execu
 </p>
 
 <p>
-  <img src="https://github.com/Louka2b/BlueOrb/blob/main/tools/blueorb/src/launcher_bg.jpg?raw=true" alt="BlueOrb — Pokémon Alpha Sapphire & Omega Ruby Native PC Port" width="100%">
+  <img src="docs/assets/banner.jpg" alt="BlueOrb — Pokémon Alpha Sapphire & Omega Ruby Native PC Port" width="100%">
 </p>
 
 <p>
