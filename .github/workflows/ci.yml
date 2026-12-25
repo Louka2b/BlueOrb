@@ -8,6 +8,7 @@ on:
       - 'README.md'
       - 'LICENSE'
       - 'docs/**'
+      - 'flatpak/**'
   pull_request:
   workflow_dispatch:
 
@@ -271,6 +272,7 @@ jobs:
           MAC_SHA=$(sha256sum release-files/BlueOrb-macOS-AppleSilicon.zip | awk '{print $1}')
           LIN_SHA=$(sha256sum release-files/BlueOrb-Linux-x86_64.AppImage | awk '{print $1}')
           PUB_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          PUB_DATE=$(date -u +"%Y-%m-%d")
           SHORT_SHA="${GH_SHA:0:7}"
           if [[ "${GH_REF}" == refs/tags/v* ]]; then
             RELEASE_TAG="${GH_REF_NAME}"
@@ -279,6 +281,8 @@ jobs:
           fi
           echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "lin_sha=${LIN_SHA}" >> "$GITHUB_OUTPUT"
+          echo "pub_date=${PUB_DATE}" >> "$GITHUB_OUTPUT"
           cat > release-files/update-manifest.json << EOF
           {
             "commit": "${GH_SHA}",
@@ -341,3 +345,66 @@ jobs:
             --notes-file release-notes.md \
             --generate-notes \
             --latest
+
+      - name: Auto-Update Flatpak Manifest (and Push to Flathub if configured)
+        env:
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+          LIN_SHA: ${{ steps.release_meta.outputs.lin_sha }}
+          PUB_DATE: ${{ steps.release_meta.outputs.pub_date }}
+          FLATHUB_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="${RELEASE_TAG#v}"
+          if [[ ! -f flatpak/io.github.louka2b.BlueOrb.yml ]]; then
+            exit 0
+          fi
+
+          python3 - "$RELEASE_TAG" "$VER" "$LIN_SHA" "$PUB_DATE" << 'PYEOF'
+          import re, sys, pathlib
+          tag, ver, sha, pub_date = sys.argv[1:5]
+
+          yml_path = pathlib.Path("flatpak/io.github.louka2b.BlueOrb.yml")
+          yml = yml_path.read_text(encoding="utf-8")
+          yml = re.sub(
+              r"(url:\s*https://github\.com/Louka2b/BlueOrb/releases/download/)[^/\s]+(/BlueOrb-Linux-x86_64\.AppImage)",
+              rf"\g<1>{tag}\g<2>",
+              yml,
+          )
+          yml = re.sub(r"(sha256:\s*)[0-9a-fA-F]{64}", rf"\g<1>{sha}", yml, count=1)
+          yml_path.write_text(yml, encoding="utf-8")
+
+          meta_path = pathlib.Path("flatpak/io.github.louka2b.BlueOrb.metainfo.xml")
+          meta = meta_path.read_text(encoding="utf-8")
+          if f'version="{ver}"' not in meta:
+              entry = (
+                  f'    <release version="{ver}" date="{pub_date}">\n'
+                  f'      <description>\n'
+                  f'        <p>BlueOrb {tag} release.</p>\n'
+                  f'      </description>\n'
+                  f'    </release>\n'
+              )
+              meta = meta.replace("  <releases>\n", f"  <releases>\n{entry}", 1)
+              meta_path.write_text(meta, encoding="utf-8")
+          PYEOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet flatpak/; then
+            git add flatpak/io.github.louka2b.BlueOrb.yml flatpak/io.github.louka2b.BlueOrb.metainfo.xml
+            git commit -m "chore(flatpak): bump manifest to ${RELEASE_TAG} [skip ci]"
+            git push origin HEAD:main || true
+          fi
+
+          # Optional direct push to Flathub repo once accepted on Flathub (set FLATHUB_TOKEN secret)
+          if [[ -n "${FLATHUB_TOKEN:-}" ]]; then
+            git clone "https://x-access-token:${FLATHUB_TOKEN}@github.com/flathub/io.github.louka2b.BlueOrb.git" flathub-repo
+            cp flatpak/io.github.louka2b.BlueOrb.yml flatpak/io.github.louka2b.BlueOrb.metainfo.xml flatpak/io.github.louka2b.BlueOrb.desktop flatpak/io.github.louka2b.BlueOrb.png flathub-repo/
+            cd flathub-repo
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if ! git diff --quiet; then
+              git add io.github.louka2b.BlueOrb.*
+              git commit -m "Update BlueOrb to ${RELEASE_TAG}"
+              git push origin master || git push origin main
+            fi
+          fi
