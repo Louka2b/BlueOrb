@@ -1585,7 +1585,7 @@ impl Hotkeys {
         .unwrap_or_else(|| "dev".to_owned());
     fs::write(
         zakuro_src.join("updater.rs"),
-        ZAKURO_UPDATER_RS.replace("__BLUEORB_BUILD_COMMIT__", build_commit.trim()),
+        ZAKURO_UPDATER_RS.replacen("__BLUEORB_BUILD_COMMIT__", build_commit.trim(), 1),
     )
     .map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("discord.rs"), ZAKURO_DISCORD_RS).map_err(|e| e.to_string())?;
