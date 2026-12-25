@@ -195,7 +195,7 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
             ),
             (
                 "        self.active = self.settings.for_game(program_id);\n        let started = self.start_game(path);",
-                "        self.active = self.settings.for_game(program_id);\n        if let Some(pid) = program_id {\n            if let Err(err) = rom_mods::sync_oras_save_language(self.data_dir.as_deref(), pid, self.active.language.code()) {\n                log::warn!(\"ORAS save language sync skipped: {err}\");\n            }\n        }\n        let started = self.start_game(path);",
+                "        self.active = self.settings.for_game(program_id);\n        if let Some(dir) = self.data_dir.as_deref() {\n            if let Err(err) = mods::sync_active_mods(dir) {\n                log::warn!(\"mods sync skipped: {err}\");\n            }\n        }\n        if let Some(pid) = program_id {\n            if let Err(err) = rom_mods::sync_oras_save_language(self.data_dir.as_deref(), pid, self.active.language.code()) {\n                log::warn!(\"ORAS save language sync skipped: {err}\");\n            }\n        }\n        let started = self.start_game(path);",
             ),
         ],
     )
@@ -4173,8 +4173,8 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
             paint_vertical_gradient(
                 ui.painter(),
                 top_grad_rect,
-                Color32::from_rgba_unmultiplied(6, 12, 24, 160),
-                Color32::from_rgba_unmultiplied(6, 12, 24, 0),
+                Color32::from_rgba_unmultiplied(10, 11, 15, 168),
+                Color32::from_rgba_unmultiplied(10, 11, 15, 0),
             );
 
             let mid_hero_rect = egui::Rect::from_min_max(
@@ -4184,8 +4184,8 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
             paint_vertical_gradient(
                 ui.painter(),
                 mid_hero_rect,
-                Color32::from_rgba_unmultiplied(6, 12, 24, 0),
-                Color32::from_rgba_unmultiplied(6, 12, 24, 168),
+                Color32::from_rgba_unmultiplied(10, 11, 15, 0),
+                Color32::from_rgba_unmultiplied(10, 11, 15, 176),
             );
 
             let bot_anchor_rect = egui::Rect::from_min_max(
@@ -4195,8 +4195,8 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
             paint_vertical_gradient(
                 ui.painter(),
                 bot_anchor_rect,
-                Color32::from_rgba_unmultiplied(6, 12, 24, 168),
-                Color32::from_rgba_unmultiplied(6, 12, 24, 238),
+                Color32::from_rgba_unmultiplied(10, 11, 15, 176),
+                Color32::from_rgba_unmultiplied(10, 11, 15, 240),
             );
 
             // Floating Top Header
@@ -4213,17 +4213,17 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                     ui.label(RichText::new("BlueOrb").size(17.5).strong().color(Color32::WHITE));
 
                     egui::Frame::NONE
-                        .fill(Color32::from_rgba_unmultiplied(56, 134, 232, 42))
-                        .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(130, 198, 255, 86)))
+                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 20))
+                        .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 42)))
                         .corner_radius(egui::CornerRadius::same(10))
                         .inner_margin(egui::Margin::symmetric(8, 2))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("NATIVE AOT")
+                                RichText::new("ORAS · NATIVE AOT")
                                     .size(10.0)
                                     .strong()
                                     .monospace()
-                                    .color(Color32::from_rgb(174, 218, 255)),
+                                    .color(Color32::from_rgb(235, 240, 248)),
                             );
                         });
 

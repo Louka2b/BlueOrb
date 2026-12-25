@@ -172,13 +172,14 @@
   "saves": ["{data}/user", "{data}/settings.toml"],
   "folders": {
     "logs": [{ "path": "{data}" }],
-    "mods": [{ "path": "{data}/mods" }]
+    "mods": [{ "path": "{data}/mods/library" }]
   },
   "mods": {
     "stores": {
       "gamebanana": 5877
     },
-    "loader": "folder"
+    "loader": "folder",
+    "starts_with": ["000400000011C500", "000400000011C400", "romfs", "exefs", "textures", "a"]
   },
   "actions": [{ "id": "mods", "label": "Open Mods Folder", "open": "mods" }],
   "system": {

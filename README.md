@@ -24,7 +24,7 @@ Compiles your own decrypted Nintendo 3DS `.3ds` copies into native desktop execu
   <a href="https://recomplauncher.com/game/blueorb">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg">
-      <img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="46">
+      <img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48">
     </picture>
   </a>
 </p>
