@@ -1,64 +1,1131 @@
-// BlueOrb Mods System
-// Support for importing and managing game mods
+//! BlueOrb Mod Manager & GameBanana API v11 Browser.
+//!
+//! Manages local LayeredFS/texture mods for Pokémon Alpha Sapphire (`000400000011C500`)
+//! and connects directly to GameBanana's public API v11 (`game_id = 5877`) to browse,
+//! search, download, extract, and toggle community mods in-app.
 
-use std::path::{Path, PathBuf};
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Mod metadata (simplified - no serde dependency)
-#[derive(Debug, Clone)]
+use serde::{Deserialize, Serialize};
+
+pub const AS_TITLE_ID: u64 = 0x0004_0000_0011_C500;
+const GAMEBANANA_GAME_ID: u64 = 5877; // Pokemon Omega Ruby and Alpha Sapphire
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModInfo {
     pub id: String,
     pub name: String,
     pub author: String,
     pub version: String,
+    #[serde(default)]
     pub description: String,
-    pub game_id: u64,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
     pub enabled: bool,
+    #[serde(skip)]
     pub install_path: PathBuf,
 }
 
-impl ModInfo {
-    /// Create a new ModInfo with default values
-    pub fn new(id: &str, name: &str) -> Self {
-        Self {
-            id: id.to_string(),
-            name: name.to_string(),
-            author: "Unknown".to_string(),
-            version: "1.0.0".to_string(),
-            description: String::new(),
-            game_id: 0,
-            enabled: false,
-            install_path: PathBuf::new(),
-        }
+#[derive(Debug, Clone)]
+pub struct OnlineMod {
+    pub id: u64,
+    pub name: String,
+    pub author: String,
+    pub category: String,
+    pub profile_url: String,
+    pub likes: u64,
+    pub views: u64,
+    pub has_files: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CatalogPage {
+    pub mods: Vec<OnlineMod>,
+    #[allow(dead_code)]
+    pub page: u32,
+    pub total_count: u64,
+    pub is_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum CatalogState {
+    #[default]
+    Idle,
+    Loading,
+    Loaded,
+    Error(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum InstallJobState {
+    #[default]
+    Idle,
+    Working { mod_id: String, label: String, percent: Option<u8> },
+    Done(String),
+    Error(String),
+}
+
+pub struct ModsRuntime {
+    pub installed: Vec<ModInfo>,
+    pub loaded_for_dir: Option<PathBuf>,
+    pub search_query: String,
+    pub active_query: String,
+    pub page: u32,
+    pub active_tab: u8, // 0 = Installed, 1 = Browse Online (GameBanana)
+    pub catalog: Arc<Mutex<CatalogPage>>,
+    pub catalog_state: Arc<Mutex<CatalogState>>,
+    pub install_state: Arc<Mutex<InstallJobState>>,
+    pub needs_reload: Arc<Mutex<bool>>,
+}
+
+impl Default for ModsRuntime {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-/// Mod manager (simplified)
-pub struct ModManager {
-    mods_dir: PathBuf,
-    installed_mods: Vec<ModInfo>,
-}
-
-impl ModManager {
+impl ModsRuntime {
     pub fn new() -> Self {
-        let mods_dir = PathBuf::from("mods");
-        
-        // Create mods directory if it doesn't exist
-        let _ = fs::create_dir_all(&mods_dir);
-        
         Self {
-            mods_dir,
-            installed_mods: Vec::new(),
+            installed: Vec::new(),
+            loaded_for_dir: None,
+            search_query: String::new(),
+            active_query: String::new(),
+            page: 1,
+            active_tab: 0,
+            catalog: Arc::new(Mutex::new(CatalogPage::default())),
+            catalog_state: Arc::new(Mutex::new(CatalogState::Idle)),
+            install_state: Arc::new(Mutex::new(InstallJobState::Idle)),
+            needs_reload: Arc::new(Mutex::new(false)),
         }
     }
 
-    /// Get all installed mods
-    pub fn installed_mods(&self) -> &[ModInfo] {
-        &self.installed_mods
+    pub fn ensure_loaded(&mut self, data_dir: &Path) {
+        let should_reload = self.loaded_for_dir.as_deref() != Some(data_dir)
+            || self.needs_reload.lock().is_ok_and(|mut f| {
+                let v = *f;
+                *f = false;
+                v
+            });
+        if should_reload {
+            self.installed = load_installed_mods(data_dir);
+            self.loaded_for_dir = Some(data_dir.to_path_buf());
+        }
     }
 
-    /// Get the mods directory
-    pub fn mods_dir(&self) -> &Path {
-        &self.mods_dir
+    pub fn reload(&mut self, data_dir: &Path) {
+        self.installed = load_installed_mods(data_dir);
+        self.loaded_for_dir = Some(data_dir.to_path_buf());
+    }
+
+    pub fn is_online_mod_installed(&self, gb_id: u64) -> bool {
+        let target = format!("gb_{gb_id}");
+        self.installed.iter().any(|m| m.id == target)
+    }
+
+    pub fn catalog_state(&self) -> CatalogState {
+        self.catalog_state.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    pub fn catalog_snapshot(&self) -> CatalogPage {
+        self.catalog.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    pub fn install_state(&self) -> InstallJobState {
+        self.install_state.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    pub fn is_busy_installing(&self) -> bool {
+        matches!(self.install_state(), InstallJobState::Working { .. })
+    }
+
+    pub fn fetch_catalog(&mut self, query: String, page: u32) {
+        if matches!(self.catalog_state(), CatalogState::Loading) {
+            return;
+        }
+        self.active_query = query.trim().to_owned();
+        self.page = page.max(1);
+        if let Ok(mut st) = self.catalog_state.lock() {
+            *st = CatalogState::Loading;
+        }
+
+        let catalog = self.catalog.clone();
+        let state = self.catalog_state.clone();
+        let q = self.active_query.clone();
+        let p = self.page;
+
+        std::thread::Builder::new()
+            .name("blueorb-mods-catalog".into())
+            .spawn(move || {
+                match fetch_gamebanana_catalog(&q, p) {
+                    Ok(result) => {
+                        if let Ok(mut c) = catalog.lock() {
+                            *c = result;
+                        }
+                        if let Ok(mut st) = state.lock() {
+                            *st = CatalogState::Loaded;
+                        }
+                    }
+                    Err(err) => {
+                        if let Ok(mut st) = state.lock() {
+                            *st = CatalogState::Error(err);
+                        }
+                    }
+                }
+            })
+            .ok();
+    }
+
+    pub fn start_install_gamebanana(&mut self, item: OnlineMod, data_dir: PathBuf) {
+        if self.is_busy_installing() {
+            return;
+        }
+        let mod_id = format!("gb_{}", item.id);
+        if let Ok(mut st) = self.install_state.lock() {
+            *st = InstallJobState::Working {
+                mod_id: mod_id.clone(),
+                label: format!("Fetching download info for {}…", item.name),
+                percent: None,
+            };
+        }
+
+        let state = self.install_state.clone();
+        let needs_reload = self.needs_reload.clone();
+
+        std::thread::Builder::new()
+            .name("blueorb-mods-install".into())
+            .spawn(move || {
+                let res = install_gamebanana_mod(&item, &data_dir, &state);
+                if let Ok(mut st) = state.lock() {
+                    match res {
+                        Ok(msg) => {
+                            if let Ok(mut f) = needs_reload.lock() {
+                                *f = true;
+                            }
+                            *st = InstallJobState::Done(msg);
+                        }
+                        Err(err) => *st = InstallJobState::Error(err),
+                    }
+                }
+            })
+            .ok();
+    }
+
+    pub fn import_local_archive(&mut self, archive: PathBuf, data_dir: PathBuf) {
+        if self.is_busy_installing() {
+            return;
+        }
+        let fname = archive
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "mod.zip".to_owned());
+        if let Ok(mut st) = self.install_state.lock() {
+            *st = InstallJobState::Working {
+                mod_id: "local".to_owned(),
+                label: format!("Importing {fname}…"),
+                percent: None,
+            };
+        }
+
+        let state = self.install_state.clone();
+        let needs_reload = self.needs_reload.clone();
+
+        std::thread::Builder::new()
+            .name("blueorb-mods-import".into())
+            .spawn(move || {
+                let res = install_local_archive(&archive, &data_dir);
+                if let Ok(mut st) = state.lock() {
+                    match res {
+                        Ok(msg) => {
+                            if let Ok(mut f) = needs_reload.lock() {
+                                *f = true;
+                            }
+                            *st = InstallJobState::Done(msg);
+                        }
+                        Err(err) => *st = InstallJobState::Error(err),
+                    }
+                }
+            })
+            .ok();
+    }
+}
+
+/// Active LayeredFS/textures directory read by Zakuro for Alpha Sapphire.
+pub fn active_mods_dir(data_dir: &Path) -> PathBuf {
+    zakuro_core::mods::dir(data_dir, AS_TITLE_ID)
+}
+
+/// Library folder where each installed mod is stored separately so it can be toggled on/off cleanly.
+pub fn mods_library_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("mods").join("library")
+}
+
+pub fn load_installed_mods(data_dir: &Path) -> Vec<ModInfo> {
+    let lib_dir = mods_library_dir(data_dir);
+    let Ok(entries) = fs::read_dir(&lib_dir) else {
+        return Vec::new();
+    };
+    let mut mods = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let meta_path = path.join("mod.toml");
+        if let Ok(text) = fs::read_to_string(&meta_path) {
+            if let Ok(mut info) = toml::from_str::<ModInfo>(&text) {
+                info.install_path = path;
+                mods.push(info);
+                continue;
+            }
+        }
+        if let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) {
+            mods.push(ModInfo {
+                id: name.clone(),
+                name,
+                author: "Local".to_owned(),
+                version: "1.0".to_owned(),
+                description: String::new(),
+                source_url: String::new(),
+                enabled: true,
+                install_path: path,
+            });
+        }
+    }
+    mods.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    mods
+}
+
+pub fn save_mod_metadata(info: &ModInfo) -> Result<(), String> {
+    let text = toml::to_string_pretty(info).map_err(|e| format!("Failed to serialize mod metadata: {e}"))?;
+    fs::write(info.install_path.join("mod.toml"), text)
+        .map_err(|e| format!("Failed to write mod.toml: {e}"))
+}
+
+pub fn set_mod_enabled(data_dir: &Path, info: &mut ModInfo, enabled: bool) -> Result<(), String> {
+    info.enabled = enabled;
+    save_mod_metadata(info)?;
+    sync_active_mods(data_dir)
+}
+
+pub fn remove_installed_mod(data_dir: &Path, info: &ModInfo) -> Result<(), String> {
+    if info.install_path.is_dir() {
+        fs::remove_dir_all(&info.install_path)
+            .map_err(|e| format!("Failed to remove mod folder: {e}"))?;
+    }
+    sync_active_mods(data_dir)
+}
+
+/// Synchronizes all enabled mods from `mods/library/*` into the active title mods folder
+/// (`mods/000400000011C500/`), keeping track of managed files so disabling a mod cleans them up
+/// without deleting manual user files or built-in ORAS recompilation mods.
+pub fn sync_active_mods(data_dir: &Path) -> Result<(), String> {
+    let active_dir = active_mods_dir(data_dir);
+    fs::create_dir_all(active_dir.join("romfs")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(active_dir.join("textures")).map_err(|e| e.to_string())?;
+
+    let manifest_path = active_dir.join(".blueorb_managed_mods.txt");
+    if let Ok(prev) = fs::read_to_string(&manifest_path) {
+        for rel in prev.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let target = active_dir.join(rel);
+            if target.is_file() {
+                let _ = fs::remove_file(&target);
+            }
+        }
+    }
+
+    let mods = load_installed_mods(data_dir);
+    let mut written_files: Vec<String> = Vec::new();
+    for m in mods.iter().filter(|m| m.enabled) {
+        let payload = m.install_path.join("payload");
+        let src_root = if payload.is_dir() { payload } else { m.install_path.clone() };
+        copy_mod_payload(&src_root, &active_dir, &active_dir, &mut written_files)
+            .map_err(|e| format!("Failed syncing mod '{}': {e}", m.name))?;
+    }
+
+    written_files.sort();
+    written_files.dedup();
+    fs::write(&manifest_path, written_files.join("\n"))
+        .map_err(|e| format!("Failed writing managed mods manifest: {e}"))?;
+    Ok(())
+}
+
+fn copy_mod_payload(
+    src_dir: &Path,
+    dst_dir: &Path,
+    active_root: &Path,
+    written: &mut Vec<String>,
+) -> std::io::Result<()> {
+    if !src_dir.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == "mod.toml" || name_str.starts_with('.') {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst_dir.join(&name);
+        if src_path.is_dir() {
+            fs::create_dir_all(&dst_path)?;
+            copy_mod_payload(&src_path, &dst_path, active_root, written)?;
+        } else if src_path.is_file() {
+            if let Some(parent) = dst_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&src_path, &dst_path)?;
+            if let Ok(rel) = dst_path.strip_prefix(active_root) {
+                written.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn curl_program() -> &'static str {
+    if cfg!(windows) { "curl.exe" } else { "curl" }
+}
+
+fn silent_command(prog: &str) -> Command {
+    let cmd = Command::new(prog);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut cmd = cmd;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        return cmd;
+    }
+    #[allow(unreachable_code)]
+    cmd
+}
+
+pub fn url_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn http_get_text(url: &str) -> Result<String, String> {
+    let out = silent_command(curl_program())
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "20",
+            "-H",
+            "User-Agent: BlueOrb/1.0",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("Could not run curl: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Network request failed ({}): {}", out.status, stderr.trim()));
+    }
+    String::from_utf8(out.stdout).map_err(|_| "Response was not valid UTF-8.".to_owned())
+}
+
+pub fn fetch_gamebanana_catalog(query: &str, page: u32) -> Result<CatalogPage, String> {
+    let mut url = format!(
+        "https://gamebanana.com/apiv11/Game/{GAMEBANANA_GAME_ID}/Subfeed?_nPage={page}&_sModelName=Mod&_nPerpage=15"
+    );
+    let q = query.trim();
+    if !q.is_empty() {
+        url.push_str("&_sName=");
+        url.push_str(&url_encode(q));
+    }
+    let body = http_get_text(&url)?;
+    parse_gamebanana_catalog(&body, page)
+        .ok_or_else(|| "Could not parse GameBanana catalog response.".to_owned())
+}
+
+#[derive(Debug, Clone)]
+struct GameBananaFile {
+    filename: String,
+    download_url: String,
+    filesize: u64,
+    version: String,
+    archived: bool,
+}
+
+fn fetch_gamebanana_files(mod_id: u64) -> Result<Vec<GameBananaFile>, String> {
+    let url = format!("https://gamebanana.com/apiv11/Mod/{mod_id}/DownloadPage");
+    let body = http_get_text(&url)?;
+    let files = parse_gamebanana_files(&body);
+    if files.is_empty() {
+        return Err("No downloadable files found for this mod on GameBanana.".to_owned());
+    }
+    Ok(files)
+}
+
+fn install_gamebanana_mod(
+    item: &OnlineMod,
+    data_dir: &Path,
+    state: &Arc<Mutex<InstallJobState>>,
+) -> Result<String, String> {
+    let files = fetch_gamebanana_files(item.id)?;
+    let chosen = files
+        .iter()
+        .find(|f| !f.archived && f.filename.to_ascii_lowercase().ends_with(".zip"))
+        .or_else(|| files.iter().find(|f| !f.archived))
+        .unwrap_or(&files[0]);
+
+    let mod_id = format!("gb_{}", item.id);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let work_dir = std::env::temp_dir().join(format!("blueorb_mod_dl_{}_{}", std::process::id(), stamp));
+    fs::create_dir_all(&work_dir).map_err(|e| format!("Cannot create temp folder: {e}"))?;
+    let archive_path = work_dir.join(&chosen.filename);
+
+    let mut child = silent_command(curl_program())
+        .args([
+            "-fL",
+            "--silent",
+            "--show-error",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "600",
+            "-H",
+            "User-Agent: BlueOrb/1.0",
+            "-o",
+        ])
+        .arg(&archive_path)
+        .arg(&chosen.download_url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to start mod download: {e}"))?;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let _ = fs::remove_dir_all(&work_dir);
+                    return Err(format!("Download failed ({status})."));
+                }
+                break;
+            }
+            Ok(None) => {
+                let pct = if chosen.filesize > 0 {
+                    fs::metadata(&archive_path)
+                        .ok()
+                        .map(|m| ((m.len() * 100) / chosen.filesize).min(99) as u8)
+                } else {
+                    None
+                };
+                if let Ok(mut st) = state.lock() {
+                    *st = InstallJobState::Working {
+                        mod_id: mod_id.clone(),
+                        label: format!("Downloading {}…", chosen.filename),
+                        percent: pct,
+                    };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&work_dir);
+                return Err(format!("Download error: {e}"));
+            }
+        }
+    }
+
+    if let Ok(mut st) = state.lock() {
+        *st = InstallJobState::Working {
+            mod_id: mod_id.clone(),
+            label: format!("Extracting {}…", item.name),
+            percent: Some(100),
+        };
+    }
+
+    let res = extract_and_register_mod(
+        &archive_path,
+        data_dir,
+        &mod_id,
+        &item.name,
+        &item.author,
+        if chosen.version.is_empty() { "1.0" } else { &chosen.version },
+        &item.profile_url,
+    );
+    let _ = fs::remove_dir_all(&work_dir);
+    res
+}
+
+fn install_local_archive(archive_path: &Path, data_dir: &Path) -> Result<String, String> {
+    let stem = archive_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "CustomMod".to_owned());
+    let clean_id: String = stem
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let mod_id = format!("local_{}", clean_id.trim_matches('_'));
+    extract_and_register_mod(archive_path, data_dir, &mod_id, &stem, "Local Import", "1.0", "")
+}
+
+fn extract_and_register_mod(
+    archive_path: &Path,
+    data_dir: &Path,
+    mod_id: &str,
+    name: &str,
+    author: &str,
+    version: &str,
+    source_url: &str,
+) -> Result<String, String> {
+    let lower = archive_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !lower.ends_with(".zip") {
+        return Err(format!(
+            "Unsupported archive format '{}'. Currently .zip archives are supported for automatic install.",
+            archive_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+        ));
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let extract_dir = std::env::temp_dir().join(format!("blueorb_mod_extract_{}_{}", std::process::id(), stamp));
+    fs::create_dir_all(&extract_dir).map_err(|e| format!("Cannot create extract dir: {e}"))?;
+
+    if let Err(err) = extract_zip_archive(archive_path, &extract_dir) {
+        let _ = fs::remove_dir_all(&extract_dir);
+        return Err(err);
+    }
+
+    let mod_dir = mods_library_dir(data_dir).join(mod_id);
+    if mod_dir.exists() {
+        let _ = fs::remove_dir_all(&mod_dir);
+    }
+    let payload_dir = mod_dir.join("payload");
+    fs::create_dir_all(&payload_dir).map_err(|e| format!("Cannot create mod folder: {e}"))?;
+
+    if let Err(err) = normalize_extracted_mod(&extract_dir, &payload_dir) {
+        let _ = fs::remove_dir_all(&extract_dir);
+        let _ = fs::remove_dir_all(&mod_dir);
+        return Err(err);
+    }
+    let _ = fs::remove_dir_all(&extract_dir);
+
+    let info = ModInfo {
+        id: mod_id.to_owned(),
+        name: name.to_owned(),
+        author: if author.is_empty() { "Unknown".to_owned() } else { author.to_owned() },
+        version: version.to_owned(),
+        description: String::new(),
+        source_url: source_url.to_owned(),
+        enabled: true,
+        install_path: mod_dir,
+    };
+    save_mod_metadata(&info)?;
+    sync_active_mods(data_dir)?;
+    Ok(format!("Installed '{name}'!"))
+}
+
+fn extract_zip_archive(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if silent_command("tar.exe")
+            .arg("-xf")
+            .arg(zip_path)
+            .arg("-C")
+            .arg(dest)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(());
+        }
+        let ps = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            zip_path.display().to_string().replace('\'', "''"),
+            dest.display().to_string().replace('\'', "''")
+        );
+        let ok = silent_command("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            return Ok(());
+        }
+        return Err("Could not extract .zip archive (tar.exe / PowerShell Expand-Archive failed).".to_owned());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let ok = Command::new("ditto")
+            .args(["-x", "-k"])
+            .arg(zip_path)
+            .arg(dest)
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            return Ok(());
+        }
+        return Err("Could not extract .zip archive with ditto.".to_owned());
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if Command::new("unzip")
+            .args(["-oq"])
+            .arg(zip_path)
+            .arg("-d")
+            .arg(dest)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(());
+        }
+        if Command::new("python3")
+            .args(["-m", "zipfile", "-e"])
+            .arg(zip_path)
+            .arg(dest)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(());
+        }
+        Err("Could not extract .zip archive (install unzip or python3).".to_owned())
+    }
+}
+
+/// Detects common 3DS / Luma3DS / Citra mod archive structures and normalizes them into
+/// `<payload_dir>/{romfs,exefs,textures,code.ips,...}`.
+pub fn normalize_extracted_mod(extracted: &Path, payload_dir: &Path) -> Result<(), String> {
+    if let Some(title_root) = find_named_dir(extracted, "000400000011c500", 5) {
+        return copy_dir_all(&title_root, payload_dir).map_err(|e| e.to_string());
+    }
+    if let Some(mod_root) = find_mod_structure_root(extracted, 4) {
+        return copy_dir_all(&mod_root, payload_dir).map_err(|e| e.to_string());
+    }
+    if let Some(a_dir) = find_named_dir(extracted, "a", 4) {
+        let target = payload_dir.join("romfs").join("a");
+        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        return copy_dir_all(&a_dir, &target).map_err(|e| e.to_string());
+    }
+    // Fallback: copy extracted tree into payload_dir/romfs
+    let romfs = payload_dir.join("romfs");
+    fs::create_dir_all(&romfs).map_err(|e| e.to_string())?;
+    copy_dir_all(extracted, &romfs).map_err(|e| e.to_string())
+}
+
+fn find_named_dir(dir: &Path, target_lower: &str, depth: usize) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name == "__macosx" {
+            continue;
+        }
+        if name == target_lower {
+            return Some(p);
+        }
+        if depth > 0 {
+            if let Some(found) = find_named_dir(&p, target_lower, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn find_mod_structure_root(dir: &Path, depth: usize) -> Option<PathBuf> {
+    let entries: Vec<_> = fs::read_dir(dir).ok()?.flatten().collect();
+    let has_direct_marker = entries.iter().any(|e| {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        matches!(
+            name.as_str(),
+            "romfs" | "romfs_ext" | "exefs" | "textures" | "code.ips" | "code.bps" | "code.bin" | "exheader.bin"
+        )
+    });
+    if has_direct_marker {
+        return Some(dir.to_path_buf());
+    }
+    if depth == 0 {
+        return None;
+    }
+    for entry in entries {
+        let p = entry.path();
+        if p.is_dir() && entry.file_name().to_string_lossy() != "__MACOSX" {
+            if let Some(found) = find_mod_structure_root(&p, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_string_lossy() == "__MACOSX" {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst.join(name);
+        if src_path.is_dir() {
+            copy_dir_all(&src_path, &dst_path)?;
+        } else if src_path.is_file() {
+            fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Lightweight Zero-Dependency JSON Parser for GameBanana API v11
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum JsonVal {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<JsonVal>),
+    Obj(Vec<(String, JsonVal)>),
+}
+
+impl JsonVal {
+    fn get(&self, key: &str) -> Option<&JsonVal> {
+        match self {
+            JsonVal::Obj(map) => map.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            JsonVal::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            JsonVal::Num(n) if *n >= 0.0 => Some(*n as u64),
+            _ => None,
+        }
+    }
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            JsonVal::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+    fn as_arr(&self) -> Option<&[JsonVal]> {
+        match self {
+            JsonVal::Arr(a) => Some(a.as_slice()),
+            _ => None,
+        }
+    }
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { bytes: src.as_bytes(), pos: 0 }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b' ' | b'\n' | b'\r' | b'\t') {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn parse_value(&mut self) -> Option<JsonVal> {
+        match self.peek()? {
+            b'{' => self.parse_obj(),
+            b'[' => self.parse_arr(),
+            b'"' => self.parse_str().map(JsonVal::Str),
+            b't' => self.expect_lit(b"true").map(|_| JsonVal::Bool(true)),
+            b'f' => self.expect_lit(b"false").map(|_| JsonVal::Bool(false)),
+            b'n' => self.expect_lit(b"null").map(|_| JsonVal::Null),
+            b'-' | b'0'..=b'9' => self.parse_num().map(JsonVal::Num),
+            _ => None,
+        }
+    }
+
+    fn expect_lit(&mut self, lit: &[u8]) -> Option<()> {
+        if self.bytes.get(self.pos..self.pos + lit.len()) == Some(lit) {
+            self.pos += lit.len();
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    fn parse_str(&mut self) -> Option<String> {
+        if self.peek()? != b'"' {
+            return None;
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            if b == b'"' {
+                return Some(out);
+            }
+            if b == b'\\' {
+                let esc = *self.bytes.get(self.pos)?;
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{0008}'),
+                    b'f' => out.push('\u{000C}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let hex = std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?).ok()?;
+                        self.pos += 4;
+                        if let Ok(code) = u32::from_str_radix(hex, 16) {
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                            }
+                        }
+                    }
+                    other => out.push(other as char),
+                }
+            } else if b < 0x80 {
+                out.push(b as char);
+            } else {
+                // Multi-byte UTF-8 sequence
+                let start = self.pos - 1;
+                let rest = std::str::from_utf8(&self.bytes[start..]).ok()?;
+                let ch = rest.chars().next()?;
+                out.push(ch);
+                self.pos = start + ch.len_utf8();
+            }
+        }
+        None
+    }
+
+    fn parse_num(&mut self) -> Option<f64> {
+        let start = self.pos;
+        if self.bytes.get(self.pos) == Some(&b'-') {
+            self.pos += 1;
+        }
+        while self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-') {
+            self.pos += 1;
+        }
+        std::str::from_utf8(&self.bytes[start..self.pos]).ok()?.parse::<f64>().ok()
+    }
+
+    fn parse_arr(&mut self) -> Option<JsonVal> {
+        self.pos += 1; // '['
+        let mut items = Vec::new();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Some(JsonVal::Arr(items));
+        }
+        loop {
+            items.push(self.parse_value()?);
+            match self.peek()? {
+                b',' => self.pos += 1,
+                b']' => {
+                    self.pos += 1;
+                    return Some(JsonVal::Arr(items));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_obj(&mut self) -> Option<JsonVal> {
+        self.pos += 1; // '{'
+        let mut entries = Vec::new();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Some(JsonVal::Obj(entries));
+        }
+        loop {
+            let key = self.parse_str()?;
+            if self.peek()? != b':' {
+                return None;
+            }
+            self.pos += 1;
+            let val = self.parse_value()?;
+            entries.push((key, val));
+            match self.peek()? {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    return Some(JsonVal::Obj(entries));
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+pub fn parse_gamebanana_catalog(json: &str, page: u32) -> Option<CatalogPage> {
+    let root = JsonParser::new(json).parse_value()?;
+    let meta = root.get("_aMetadata");
+    let total_count = meta.and_then(|m| m.get("_nRecordCount")).and_then(JsonVal::as_u64).unwrap_or(0);
+    let is_complete = meta.and_then(|m| m.get("_bIsComplete")).and_then(JsonVal::as_bool).unwrap_or(true);
+
+    let mut mods = Vec::new();
+    if let Some(records) = root.get("_aRecords").and_then(JsonVal::as_arr) {
+        for rec in records {
+            let Some(id) = rec.get("_idRow").and_then(JsonVal::as_u64) else { continue };
+            let Some(name) = rec.get("_sName").and_then(JsonVal::as_str) else { continue };
+            let profile_url = rec
+                .get("_sProfileUrl")
+                .and_then(JsonVal::as_str)
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("https://gamebanana.com/mods/{id}"));
+            let author = rec
+                .get("_aSubmitter")
+                .and_then(|s| s.get("_sName"))
+                .and_then(JsonVal::as_str)
+                .unwrap_or("Community")
+                .to_owned();
+            let category = rec
+                .get("_aRootCategory")
+                .and_then(|c| c.get("_sName"))
+                .and_then(JsonVal::as_str)
+                .unwrap_or("Mod")
+                .to_owned();
+            let likes = rec.get("_nLikeCount").and_then(JsonVal::as_u64).unwrap_or(0);
+            let views = rec.get("_nViewCount").and_then(JsonVal::as_u64).unwrap_or(0);
+            let has_files = rec.get("_bHasFiles").and_then(JsonVal::as_bool).unwrap_or(true);
+            mods.push(OnlineMod {
+                id,
+                name: name.to_owned(),
+                author,
+                category,
+                profile_url,
+                likes,
+                views,
+                has_files,
+            });
+        }
+    }
+
+    Some(CatalogPage {
+        mods,
+        page,
+        total_count,
+        is_complete,
+    })
+}
+
+fn parse_gamebanana_files(json: &str) -> Vec<GameBananaFile> {
+    let Some(root) = JsonParser::new(json).parse_value() else {
+        return Vec::new();
+    };
+    let Some(files) = root.get("_aFiles").and_then(JsonVal::as_arr) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for f in files {
+        let Some(filename) = f.get("_sFile").and_then(JsonVal::as_str) else { continue };
+        let Some(download_url) = f.get("_sDownloadUrl").and_then(JsonVal::as_str) else { continue };
+        let filesize = f.get("_nFilesize").and_then(JsonVal::as_u64).unwrap_or(0);
+        let version = f.get("_sVersion").and_then(JsonVal::as_str).unwrap_or("").to_owned();
+        let archived = f.get("_bIsArchived").and_then(JsonVal::as_bool).unwrap_or(false);
+        out.push(GameBananaFile {
+            filename: filename.to_owned(),
+            download_url: download_url.to_owned(),
+            filesize,
+            version,
+            archived,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_gamebanana_catalog_response() {
+        let sample = r#"{
+            "_aMetadata": { "_nRecordCount": 83, "_nPerpage": 15, "_bIsComplete": false },
+            "_aRecords": [
+                {
+                    "_idRow": 486570,
+                    "_sName": "Shiny Lock Removal",
+                    "_sProfileUrl": "https:\/\/gamebanana.com\/mods\/486570",
+                    "_bHasFiles": true,
+                    "_nLikeCount": 42,
+                    "_nViewCount": 1200,
+                    "_aSubmitter": { "_sName": "TrainerAlex" },
+                    "_aRootCategory": { "_sName": "Gameplay" }
+                }
+            ]
+        }"#;
+        let page = parse_gamebanana_catalog(sample, 1).unwrap();
+        assert_eq!(page.total_count, 83);
+        assert!(!page.is_complete);
+        assert_eq!(page.mods.len(), 1);
+        assert_eq!(page.mods[0].id, 486570);
+        assert_eq!(page.mods[0].name, "Shiny Lock Removal");
+        assert_eq!(page.mods[0].author, "TrainerAlex");
+        assert_eq!(page.mods[0].profile_url, "https://gamebanana.com/mods/486570");
+    }
+
+    #[test]
+    fn parses_gamebanana_download_page() {
+        let sample = r#"{
+            "_aFiles": [
+                {
+                    "_idRow": 1935882,
+                    "_sFile": "tanned_may.zip",
+                    "_nFilesize": 45614035,
+                    "_sDownloadUrl": "https:\/\/gamebanana.com\/dl\/1935882",
+                    "_bIsArchived": false,
+                    "_sVersion": "0.1"
+                }
+            ]
+        }"#;
+        let files = parse_gamebanana_files(sample);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].filename, "tanned_may.zip");
+        assert_eq!(files[0].download_url, "https://gamebanana.com/dl/1935882");
+        assert_eq!(files[0].filesize, 45614035);
+    }
+
+    #[test]
+    fn url_encodes_search_queries() {
+        assert_eq!(url_encode("Shiny Lock"), "Shiny+Lock");
+        assert_eq!(url_encode("OR/AS 100%"), "OR%2FAS+100%25");
     }
 }

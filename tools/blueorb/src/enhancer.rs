@@ -18,6 +18,7 @@ const ZAKURO_MACOS_GC_RS: &str = include_str!("zakuro_macos_gc.rs");
 const ZAKURO_ROM_MODS_RS: &str = include_str!("zakuro_rom_mods.rs");
 const ZAKURO_CONTROLLER_UI_RS: &str = include_str!("zakuro_controller_ui.rs");
 const ZAKURO_MODS_RS: &str = include_str!("mods.rs");
+const ZAKURO_STORAGE_RS: &str = include_str!("zakuro_storage.rs");
 const CTRL_STEAM_DECK_PNG: &[u8] = include_bytes!("controllers/steam_deck.png");
 const CTRL_STEAM_CONTROLLER_PNG: &[u8] = include_bytes!("controllers/steam_controller.png");
 const CTRL_PLAYSTATION_PNG: &[u8] = include_bytes!("controllers/playstation.png");
@@ -33,7 +34,7 @@ fn read_lf(path: &Path) -> Result<String, String> {
 
 /// Version des patchs BlueOrb. Incrémenter cette valeur force le re-clonage
 /// du SDK lors de la prochaine reconstruction (utile après un correctif de patch).
-pub const BLUEORB_PATCH_VERSION: u32 = 23;
+pub const BLUEORB_PATCH_VERSION: u32 = 24;
 
 pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
     patch_recomp_incremental(recomp_repo)?;
@@ -76,27 +77,28 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
         return Ok(());
     }
     fs::write(zakuro_src.join("prepare.rs"), ZAKURO_PREPARE_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("storage.rs"), ZAKURO_STORAGE_RS).map_err(|e| e.to_string())?;
 
     // Compiled game, C build folder and zig's own caches
     patch_required(
         &recomp_repo.join("abi").join("src").join("lib.rs"),
         &[(
             "pub fn library_dir() -> Option<PathBuf> {\n",
-            "pub fn library_dir() -> Option<PathBuf> {\n    if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()) {\n        return Some(PathBuf::from(data).join(\"build\"));\n    }\n",
+            "pub fn library_dir() -> Option<PathBuf> {\n    if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()).or_else(|| std::env::var_os(\"BLUEORB_DATA_DIR\").filter(|dir| !dir.is_empty())) {\n        return Some(PathBuf::from(data).join(\"build\"));\n    }\n",
         )],
     )?;
     patch_required(
         &recomp_repo.join("src").join("build.rs"),
         &[(
             "pub fn cache_dir(program_id: u64) -> PathBuf {\n",
-            "pub fn cache_dir(program_id: u64) -> PathBuf {\n    if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()) {\n        return PathBuf::from(data).join(\"cache\").join(\"3dsrecomp\").join(format!(\"{program_id:016X}\"));\n    }\n",
+            "pub fn cache_dir(program_id: u64) -> PathBuf {\n    if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()).or_else(|| std::env::var_os(\"BLUEORB_DATA_DIR\").filter(|dir| !dir.is_empty())) {\n        return PathBuf::from(data).join(\"cache\").join(\"3dsrecomp\").join(format!(\"{program_id:016X}\"));\n    }\n",
         )],
     )?;
     patch_required(
         &recomp_repo.join("src").join("compile.rs"),
         &[(
             "        command.args(&self.leading);\n        command\n",
-            "        command.args(&self.leading);\n        if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()) {\n            let zig = Path::new(&data).join(\"cache\").join(\"zig\");\n            command.env(\"ZIG_GLOBAL_CACHE_DIR\", &zig).env(\"ZIG_LOCAL_CACHE_DIR\", &zig);\n        }\n        command\n",
+            "        command.args(&self.leading);\n        if let Some(data) = std::env::var_os(\"RECOMPLAUNCHER_DATA\").filter(|dir| !dir.is_empty()).or_else(|| std::env::var_os(\"BLUEORB_DATA_DIR\").filter(|dir| !dir.is_empty())) {\n            let zig = Path::new(&data).join(\"cache\").join(\"zig\");\n            command.env(\"ZIG_GLOBAL_CACHE_DIR\", &zig).env(\"ZIG_LOCAL_CACHE_DIR\", &zig);\n        }\n        command\n",
         )],
     )?;
 
@@ -105,23 +107,29 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
         &zakuro_repo.join("crates").join("zakuro-gpu").join("src").join("raster").join("hardware.rs"),
         &[(
             "    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(std::path::PathBuf::from);\n    let dir = if cfg!(windows) {\n        var(\"LOCALAPPDATA\")",
-            "    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(std::path::PathBuf::from);\n    if let Some(data) = var(\"RECOMPLAUNCHER_DATA\") {\n        return Some(data.join(\"cache\").join(\"pipelines\").join(format!(\"{title:016X}.bin\")));\n    }\n    let dir = if cfg!(windows) {\n        var(\"LOCALAPPDATA\")",
+            "    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(std::path::PathBuf::from);\n    if let Some(data) = var(\"RECOMPLAUNCHER_DATA\").or_else(|| var(\"BLUEORB_DATA_DIR\")) {\n        return Some(data.join(\"cache\").join(\"pipelines\").join(format!(\"{title:016X}.bin\")));\n    }\n    let dir = if cfg!(windows) {\n        var(\"LOCALAPPDATA\")",
         )],
     )?;
 
-    // Settings, and the downloaded compiler
+    // Settings (with atomic write + portable/custom storage support), and the downloaded compiler
     patch_required(
         &zakuro_src.join("settings.rs"),
-        &[(
-            "        return Some(PathBuf::from(custom));\n    }\n",
-            "        return Some(PathBuf::from(custom));\n    }\n    if let Some(data) = crate::prepare::launcher_data_dir() {\n        return Some(data.join(\"settings.toml\"));\n    }\n",
-        )],
+        &[
+            (
+                "fn write(path: &Path, text: &str) -> std::io::Result<()> {\n    if let Some(dir) = path.parent() {\n        std::fs::create_dir_all(dir)?;\n    }\n    std::fs::write(path, text)\n}",
+                "fn write(path: &Path, text: &str) -> std::io::Result<()> {\n    if let Some(dir) = path.parent() {\n        std::fs::create_dir_all(dir)?;\n    }\n    let tmp = path.with_extension(\"toml.tmp\");\n    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_ok() {\n        return Ok(());\n    }\n    let _ = std::fs::remove_file(&tmp);\n    std::fs::write(path, text)\n}",
+            ),
+            (
+                "        return Some(PathBuf::from(custom));\n    }\n",
+                "        return Some(PathBuf::from(custom));\n    }\n    if let Some(data) = crate::prepare::launcher_data_dir() {\n        return Some(data.join(\"settings.toml\"));\n    }\n    if let Some(storage_path) = crate::storage::active_settings_path() {\n        return Some(storage_path);\n    }\n",
+            ),
+        ],
     )?;
     patch_required(
         &zakuro_src.join("zig.rs"),
         &[(
             "pub fn tools_dir(data_dir: Option<&Path>) -> Option<PathBuf> {\n",
-            "pub fn tools_dir(data_dir: Option<&Path>) -> Option<PathBuf> {\n    if let Some(data) = crate::prepare::launcher_data_dir() {\n        return Some(data.join(\"cache\").join(\"tools\"));\n    }\n",
+            "pub fn tools_dir(data_dir: Option<&Path>) -> Option<PathBuf> {\n    if let Some(data) = crate::prepare::launcher_data_dir() {\n        return Some(data.join(\"cache\").join(\"tools\"));\n    }\n    if let Some(data) = std::env::var_os(\"BLUEORB_DATA_DIR\").filter(|dir| !dir.is_empty()) {\n        return Some(PathBuf::from(data).join(\"cache\").join(\"tools\"));\n    }\n",
         )],
     )?;
 
@@ -152,18 +160,22 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
     patch_required(
         &zakuro_src.join("lib.rs"),
         &[
-            ("mod updater;\n", "mod updater;\nmod prepare;\n"),
+            ("mod updater;\n", "mod updater;\nmod prepare;\nmod storage;\n"),
             (
                 "    let mut settings = Settings::load();\n",
-                "    let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);\n    if options.prepare {\n        std::process::exit(prepare::run(&options, data_dir.as_deref()));\n    }\n    let mut settings = Settings::load();\n    // the launcher names the update on every start, none when the player has none\n    if options.update.is_some() || (options.game.is_some() && prepare::launcher_data_dir().is_some()) {\n        settings.blueorb_update = options.update.clone().map(PathBuf::from);\n    }\n",
+                "    let storage_state = storage::init(options.data.as_deref().map(Path::new));\n    let data_dir = Some(storage_state.root_dir.clone());\n    if options.prepare {\n        std::process::exit(prepare::run(&options, data_dir.as_deref()));\n    }\n    let mut settings = Settings::load();\n    // the launcher names the update on every start, none when the player has none\n    if options.update.is_some() || (options.game.is_some() && prepare::launcher_data_dir().is_some()) {\n        settings.blueorb_update = options.update.clone().map(PathBuf::from);\n    }\n",
             ),
             (
                 "    let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);\n    if let Some(dir) = &data_dir {\n        report::to_file(dir);\n        bring_saves(dir);\n    }\n",
                 "    if let Some(dir) = &data_dir {\n        report::to_file(dir);\n        if prepare::launcher_data_dir().is_none() {\n            bring_saves(dir);\n        }\n    }\n",
             ),
             (
+                "            let mut menus = Menus::default();\n            menus.slot = 1;\n            menus",
+                "            let mut menus = Menus::default();\n            menus.slot = 1;\n            menus.install_loc_open = storage_state.needs_first_run_prompt;\n            menus",
+            ),
+            (
                 "fn default_data_dir() -> Option<PathBuf> {\n",
-                "fn default_data_dir() -> Option<PathBuf> {\n    if let Some(data) = prepare::launcher_data_dir() {\n        return Some(data);\n    }\n",
+                "#[allow(dead_code)]\nfn default_data_dir() -> Option<PathBuf> {\n    if let Some(data) = storage::active_data_dir() {\n        return Some(data);\n    }\n",
             ),
             (
                 "        } else if let Some(rom) = self.options.rom.clone() {\n",
@@ -1541,7 +1553,7 @@ impl Hotkeys {
         if !src.contains("BLUEORB_WIDE_CONSOLE_MENU") {
             src = src.replace(
                 "    CheatsFolder,\n}",
-                "    CheatsFolder,\n    PickRomFile,\n    PickUpdateFile,\n    ClearUpdateFile,\n    CleanResiduals,\n    InstallToApplications,\n    ToggleDualWindows,\n    SetLayout(Screens),\n    SetTopShape(TopShape),\n    OpenMultiplayer,\n    JoinLanRoom(String),\n    ToggleCoopPreview,\n}",
+                "    CheatsFolder,\n    PickRomFile,\n    PickUpdateFile,\n    ClearUpdateFile,\n    CleanResiduals,\n    InstallToApplications,\n    ToggleDualWindows,\n    SetLayout(Screens),\n    SetTopShape(TopShape),\n    OpenMultiplayer,\n    JoinLanRoom(String),\n    SetInstallMode(crate::storage::InstallMode),\n    OpenDataDir,\n    ToggleCoopPreview,\n}",
             );
             src = src.replace(
                 "    pub menu_open: bool,",
@@ -1866,7 +1878,7 @@ impl Hotkeys {
             src = format!("#![allow(dead_code, unused_imports)]\n{src}");
             src = src.replace(
                 "    pub discord_state: crate::discord::RpcConnectionState,",
-                "    // BLUEORB_CONTROLLER_UI_V2\n    pub discord_state: crate::discord::RpcConnectionState,\n    pub settings_tab: u8,\n    pub feedback_open: bool,\n    pub feedback_copied_at: Option<std::time::Instant>,\n    pub mods_open: bool,\n    pub mods: Vec<crate::mods::ModInfo>,\n    pub recompile_prompt: Option<(u64, PathBuf)>,\n    pub connected_controllers: Vec<crate::controller_ui::ConnectedController>,\n    pub controller_ui: crate::controller_ui::ControllerUiState,",
+                "    // BLUEORB_CONTROLLER_UI_V2\n    pub discord_state: crate::discord::RpcConnectionState,\n    pub settings_tab: u8,\n    pub feedback_open: bool,\n    pub feedback_copied_at: Option<std::time::Instant>,\n    pub mods_open: bool,\n    pub mods: crate::mods::ModsRuntime,\n    pub install_loc_open: bool,\n    pub install_loc_choice: u8,\n    pub install_loc_custom: Option<PathBuf>,\n    pub recompile_prompt: Option<(u64, PathBuf)>,\n    pub connected_controllers: Vec<crate::controller_ui::ConnectedController>,\n    pub controller_ui: crate::controller_ui::ControllerUiState,",
             );
             if let (Some(gstart), Some(gend)) = (
                 src.find("    pub fn game(\n"),
@@ -2084,9 +2096,8 @@ impl Hotkeys {
             actions.push(Action::Settings);
         }
         crate::controller_ui::draw_feedback_modal(&ctx, &mut self.feedback_open, &mut self.feedback_copied_at);
-        // Draw mods modal (use default mods directory)
-        let mods_dir = std::path::PathBuf::from("mods");
-        crate::controller_ui::draw_mods_modal(&ctx, &mut self.mods_open, &mut self.mods, &mods_dir, None);
+        let data_dir = crate::storage::active_data_dir().unwrap_or_else(|| std::path::PathBuf::from("BlueOrbData"));
+        crate::controller_ui::draw_mods_modal(&ctx, &mut self.mods_open, &mut self.mods, &data_dir);
         actions
     }
 
@@ -2212,6 +2223,36 @@ impl Hotkeys {
             self.rebinding_hotkey = None;
         }
         if *settings != before {
+            // Keep Alpha Sapphire per-game overrides in sync when user changes main Settings
+            if let Some(own) = settings.per_game.get_mut(&game_key(crate::rom_mods::AS_TITLE_ID)) {
+                if settings.resolution != before.resolution && own.resolution.is_some() {
+                    own.resolution = Some(settings.resolution);
+                }
+                if settings.language != before.language {
+                    own.language = Some(settings.language);
+                }
+                if settings.frame_interpolation != before.frame_interpolation && own.frame_interpolation.is_some() {
+                    own.frame_interpolation = Some(settings.frame_interpolation);
+                }
+                if settings.fast_forward_speed != before.fast_forward_speed && own.fast_forward_speed.is_some() {
+                    own.fast_forward_speed = Some(settings.fast_forward_speed);
+                }
+                if settings.scale != before.scale && own.scale.is_some() {
+                    own.scale = Some(settings.scale);
+                }
+                if settings.filter != before.filter && own.filter.is_some() {
+                    own.filter = Some(settings.filter);
+                }
+                if settings.integer_scale != before.integer_scale && own.integer_scale.is_some() {
+                    own.integer_scale = Some(settings.integer_scale);
+                }
+                if settings.hardware_rasterizer != before.hardware_rasterizer && own.hardware_rasterizer.is_some() {
+                    own.hardware_rasterizer = Some(settings.hardware_rasterizer);
+                }
+                if settings.texture_packs != before.texture_packs && own.texture_packs.is_some() {
+                    own.texture_packs = Some(settings.texture_packs);
+                }
+            }
             actions.push(Action::Settings);
         }
         actions
@@ -2740,34 +2781,31 @@ impl Hotkeys {
             Action::ToggleDualWindows => self.toggle_dual_windows(),
             Action::SetLayout(layout) => self.set_layout(layout),
             Action::SetTopShape(shape) => self.set_top_shape(shape),
-            Action::Settings => {
-                self.settings.save();
-                self.apply_settings();
-            }
-            Action::Mods(program_id) => {
-                if let Some(data_dir) = &self.data_dir {
-                    let folder = zakuro_core::mods::dir(data_dir, program_id);
-                    let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
-                    match made {
-                        Ok(()) => show_folder(&folder),
-                        Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
-                    }
-                }
-            }
-            Action::CheatsFolder => {
-                if let Some(data_dir) = &self.data_dir {
-                    if let Some(game) = &self.game {
-                        if let Some(title) = &game.system.title {
-                            let folder = zakuro_core::cheats::path(data_dir, title.program_id());
-                            if let Some(parent) = folder.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            show_folder(&folder);
+            Action::SetInstallMode(mode) => {
+                match crate::storage::set_install_mode(mode) {
+                    Ok(state) => {
+                        self.data_dir = Some(state.root_dir.clone());
+                        self.settings.save();
+                        self.library = Library::new(self.data_dir.clone());
+                        if let Some(folder) = self.settings.games.clone() {
+                            self.library.scan(&folder);
                         }
+                        self.menus.toast = Some((
+                            format!("Install location set to {} ({})", state.mode.label(), state.root_dir.display()),
+                            Instant::now(),
+                        ));
+                    }
+                    Err(err) => {
+                        self.menus.message = Some(err);
                     }
                 }
             }
-            Action::Library => self.back_to_library(),
+            Action::OpenDataDir => {
+                if let Some(dir) = &self.data_dir {
+                    let _ = std::fs::create_dir_all(dir);
+                    show_folder(dir);
+                }
+            }
             Action::Quit => event_loop.exit(),"#,
             );
 
@@ -4194,9 +4232,6 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                         if launcher_glass_button(ui, rom_btn_lbl, active_job.is_none()) {
                             actions.push(Action::PickRomFile);
                         }
-                        if launcher_glass_button(ui, "Clean Cache", active_job.is_none()) {
-                            actions.push(Action::CleanResiduals);
-                        }
                         if launcher_glass_button(ui, "Mods", true) {
                             self.mods_open = true;
                         }
@@ -4648,9 +4683,19 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                     });
             }
             
+            // First-launch Install Location modal (Portable / Default / Custom)
+            if let Some(loc_act) = crate::controller_ui::draw_install_location_modal(
+                ui.ctx(),
+                &mut self.install_loc_open,
+                &mut self.install_loc_choice,
+                &mut self.install_loc_custom,
+            ) {
+                actions.push(loc_act);
+            }
+
             // Draw mods modal
-            let mods_dir = std::path::PathBuf::from("mods");
-            crate::controller_ui::draw_mods_modal(ui.ctx(), &mut self.mods_open, &mut self.mods, &mods_dir, None);
+            let data_dir = crate::storage::active_data_dir().unwrap_or_else(|| std::path::PathBuf::from("BlueOrbData"));
+            crate::controller_ui::draw_mods_modal(ui.ctx(), &mut self.mods_open, &mut self.mods, &data_dir);
         });
         actions
     }

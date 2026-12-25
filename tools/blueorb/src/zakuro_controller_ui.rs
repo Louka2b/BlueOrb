@@ -22,38 +22,40 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     )
 }
 
-pub const BG_PANEL: Color32 = Color32::from_rgb(16, 32, 51);
-pub const BG_HEADER: Color32 = Color32::from_rgb(25, 75, 135);
-pub const BG_HEADER_LINE: Color32 = Color32::from_rgb(56, 118, 188);
-pub const BG_CARD: Color32 = Color32::from_rgb(22, 43, 68);
-pub const BG_WELL: Color32 = Color32::from_rgb(12, 24, 38);
-pub const SCRIM: Color32 = rgba(6, 13, 24, 180);
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(42, 74, 112);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(76, 126, 182);
-pub const SAPPHIRE_BLUE: Color32 = Color32::from_rgb(30, 100, 180);
-pub const SAPPHIRE_BLUE_HOVER: Color32 = Color32::from_rgb(38, 117, 204);
-pub const SAPPHIRE_BLUE_DOWN: Color32 = Color32::from_rgb(23, 80, 145);
-pub const SAPPHIRE_BEVEL: Color32 = Color32::from_rgb(15, 54, 102);
-pub const SAPPHIRE_LIGHT: Color32 = Color32::from_rgb(92, 164, 242);
-pub const SEC_FILL: Color32 = Color32::from_rgb(32, 57, 88);
-pub const SEC_HOVER: Color32 = Color32::from_rgb(42, 74, 112);
-pub const SEC_DOWN: Color32 = Color32::from_rgb(24, 44, 68);
-pub const SEC_BEVEL: Color32 = Color32::from_rgb(12, 24, 38);
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(240, 246, 252);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(164, 186, 212);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(112, 136, 166);
-pub const WIRE_PRIMARY: Color32 = Color32::from_rgb(226, 236, 248);
-pub const WIRE_SECONDARY: Color32 = Color32::from_rgb(138, 164, 196);
-pub const WIRE_CALLOUT: Color32 = Color32::from_rgb(148, 174, 206);
-pub const GRID_LINE: Color32 = rgba(92, 164, 242, 18);
-pub const DANGER_FILL: Color32 = Color32::from_rgb(184, 59, 59);
-pub const DANGER_HOVER: Color32 = Color32::from_rgb(206, 70, 70);
-pub const DANGER_BEVEL: Color32 = Color32::from_rgb(117, 34, 34);
-pub const DANGER_BORDER: Color32 = Color32::from_rgb(224, 112, 112);
+// Apple macOS Sequoia / visionOS Dark Glass Design System
+pub const BG_PANEL: Color32 = rgba(22, 24, 30, 244);
+pub const BG_HEADER: Color32 = rgba(30, 33, 42, 242);
+pub const BG_HEADER_LINE: Color32 = rgba(255, 255, 255, 22);
+pub const BG_CARD: Color32 = rgba(36, 39, 48, 228);
+pub const BG_WELL: Color32 = rgba(14, 16, 22, 215);
+pub const SCRIM: Color32 = rgba(4, 6, 12, 168);
+pub const BORDER_SUBTLE: Color32 = rgba(255, 255, 255, 24);
+pub const BORDER_STRONG: Color32 = rgba(255, 255, 255, 48);
+pub const SAPPHIRE_BLUE: Color32 = Color32::from_rgb(10, 132, 255);
+pub const SAPPHIRE_BLUE_HOVER: Color32 = Color32::from_rgb(42, 150, 255);
+pub const SAPPHIRE_BLUE_DOWN: Color32 = Color32::from_rgb(0, 113, 227);
+pub const SAPPHIRE_BEVEL: Color32 = rgba(10, 132, 255, 64);
+pub const SAPPHIRE_LIGHT: Color32 = Color32::from_rgb(100, 181, 255);
+pub const APPLE_GREEN: Color32 = Color32::from_rgb(48, 209, 88);
+pub const SEC_FILL: Color32 = rgba(255, 255, 255, 22);
+pub const SEC_HOVER: Color32 = rgba(255, 255, 255, 36);
+pub const SEC_DOWN: Color32 = rgba(255, 255, 255, 16);
+pub const SEC_BEVEL: Color32 = rgba(0, 0, 0, 48);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 245, 247);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 160, 172);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(104, 108, 120);
+pub const WIRE_PRIMARY: Color32 = Color32::from_rgb(235, 238, 245);
+pub const WIRE_SECONDARY: Color32 = Color32::from_rgb(142, 148, 162);
+pub const WIRE_CALLOUT: Color32 = Color32::from_rgb(156, 164, 180);
+pub const GRID_LINE: Color32 = rgba(255, 255, 255, 12);
+pub const DANGER_FILL: Color32 = Color32::from_rgb(255, 69, 58);
+pub const DANGER_HOVER: Color32 = Color32::from_rgb(255, 96, 86);
+pub const DANGER_BEVEL: Color32 = rgba(255, 69, 58, 64);
+pub const DANGER_BORDER: Color32 = rgba(255, 138, 130, 140);
 pub const DANGER_TEXT: Color32 = Color32::WHITE;
 pub const ACCENT_CYAN: Color32 = SAPPHIRE_LIGHT;
-pub const GLASS_FILL: Color32 = BG_CARD;
-pub const GLASS_BORDER: Color32 = BORDER_SUBTLE;
+pub const GLASS_FILL: Color32 = rgba(28, 30, 38, 224);
+pub const GLASS_BORDER: Color32 = rgba(255, 255, 255, 30);
 pub const FEEDBACK_DISCORD: &str = "louka2b";
 pub const BLUEORB_RECOMP_VERSION: u32 = 10;
 
@@ -209,6 +211,7 @@ impl GlyphStyle {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControllerProfile {
     Default = 0,
@@ -378,28 +381,35 @@ pub fn friendly_key_label(raw: &str) -> &str {
 }
 
 pub fn paint_sapphire_backdrop(painter: &egui::Painter, rect: Rect, rounding: u8) {
-    // Solid matte Alpha Sapphire panel with clean PokeNav top header band (no gradients)
-    painter.rect_filled(rect, CornerRadius::same(rounding), BG_PANEL);
+    let r = rounding.max(14);
+    // Soft macOS sheet ambient drop shadow
+    painter.rect_filled(
+        rect.expand(4.0).translate(Vec2::new(0.0, 8.0)),
+        CornerRadius::same(r.saturating_add(4)),
+        rgba(0, 0, 0, 84),
+    );
+    painter.rect_filled(rect, CornerRadius::same(r), BG_PANEL);
     let header_h = 56.0f32.min(rect.height());
     let header_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_h));
     painter.rect_filled(
         header_rect,
-        CornerRadius { nw: rounding, ne: rounding, sw: 0, se: 0 },
+        CornerRadius { nw: r, ne: r, sw: 0, se: 0 },
         BG_HEADER,
     );
     painter.line_segment(
         [Pos2::new(rect.left() + 1.0, rect.top() + header_h), Pos2::new(rect.right() - 1.0, rect.top() + header_h)],
-        Stroke::new(1.5, BG_HEADER_LINE),
+        Stroke::new(1.0, BG_HEADER_LINE),
     );
-    painter.rect_stroke(rect, CornerRadius::same(rounding), Stroke::new(1.5, BORDER_SUBTLE), StrokeKind::Inside);
+    // Crisp 1px Apple glass outer specular stroke
+    painter.rect_stroke(rect, CornerRadius::same(r), Stroke::new(1.0, BORDER_STRONG), StrokeKind::Inside);
 }
 
 pub fn frosted_card(ui: &mut Ui, width: f32, body: impl FnOnce(&mut Ui, f32)) {
     let inner_w = (width - 32.0).max(140.0);
     egui::Frame::NONE
         .fill(BG_CARD)
-        .stroke(Stroke::new(1.2, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(8))
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             ui.vertical(|ui| {
@@ -411,12 +421,7 @@ pub fn frosted_card(ui: &mut Ui, width: f32, body: impl FnOnce(&mut Ui, f32)) {
 }
 
 pub fn section_title(ui: &mut Ui, title: &str, subtitle: Option<&str>) {
-    ui.horizontal(|ui| {
-        let (bar, _) = ui.allocate_exact_size(Vec2::new(4.0, 15.0), Sense::hover());
-        ui.painter().rect_filled(bar, CornerRadius::same(2), SAPPHIRE_LIGHT);
-        ui.add_space(4.0);
-        ui.label(RichText::new(title).size(14.5).strong().color(TEXT_PRIMARY));
-    });
+    ui.label(RichText::new(title).size(14.5).strong().color(TEXT_PRIMARY));
     if let Some(sub) = subtitle {
         ui.add_space(2.0);
         ui.label(RichText::new(sub).size(11.5).color(TEXT_SECONDARY));
@@ -436,8 +441,8 @@ pub fn segmented_pill<T: Copy + PartialEq>(
     let count = options.len().max(1) as f32;
     let (outer, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     if ui.is_rect_visible(outer) {
-        ui.painter().rect_filled(outer, CornerRadius::same(7), BG_WELL);
-        ui.painter().rect_stroke(outer, CornerRadius::same(7), Stroke::new(1.0, BORDER_SUBTLE), StrokeKind::Inside);
+        ui.painter().rect_filled(outer, CornerRadius::same(9), BG_WELL);
+        ui.painter().rect_stroke(outer, CornerRadius::same(9), Stroke::new(1.0, BORDER_SUBTLE), StrokeKind::Inside);
     }
 
     let cell_w = (outer.width() - 6.0) / count;
@@ -450,10 +455,10 @@ pub fn segmented_pill<T: Copy + PartialEq>(
         let active = *val == current;
         if ui.is_rect_visible(r) {
             if active {
-                ui.painter().rect_filled(r, CornerRadius::same(5), SAPPHIRE_BLUE);
-                ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0, SAPPHIRE_LIGHT), StrokeKind::Inside);
+                ui.painter().rect_filled(r, CornerRadius::same(6), SAPPHIRE_BLUE);
+                ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, rgba(255, 255, 255, 52)), StrokeKind::Inside);
             } else if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(5), SEC_FILL);
+                ui.painter().rect_filled(r, CornerRadius::same(6), SEC_FILL);
             }
             let col = if active { Color32::WHITE } else if resp.hovered() { TEXT_PRIMARY } else { TEXT_SECONDARY };
             ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, FontId::proportional(12.2), col);
@@ -466,7 +471,7 @@ pub fn segmented_pill<T: Copy + PartialEq>(
 }
 
 pub fn toggle_row(ui: &mut Ui, width: f32, title: &str, subtitle: &str, value: &mut bool) -> bool {
-    let row_h = if subtitle.is_empty() { 32.0 } else { 44.0 };
+    let row_h = if subtitle.is_empty() { 34.0 } else { 46.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, row_h), Sense::click());
     let mut changed = false;
     if resp.clicked() {
@@ -475,37 +480,31 @@ pub fn toggle_row(ui: &mut Ui, width: f32, title: &str, subtitle: &str, value: &
     }
     if ui.is_rect_visible(rect) {
         if resp.hovered() {
-            ui.painter().rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(28, 52, 82));
+            ui.painter().rect_filled(rect, CornerRadius::same(8), rgba(255, 255, 255, 14));
         }
-        // ORAS Options-style crisp OFF / ON segmented switch
-        let sw = 68.0;
+        // Authentic macOS / iOS pill toggle switch
+        let sw = 44.0;
         let sh = 24.0;
         let switch_rect = Rect::from_min_size(
             Pos2::new(rect.right() - sw - 4.0, rect.center().y - sh * 0.5),
             Vec2::new(sw, sh),
         );
-        ui.painter().rect_filled(switch_rect, CornerRadius::same(5), BG_WELL);
-        ui.painter().rect_stroke(switch_rect, CornerRadius::same(5), Stroke::new(1.0, BORDER_SUBTLE), StrokeKind::Inside);
-        let half_w = (sw - 4.0) * 0.5;
-        let off_rect = Rect::from_min_size(Pos2::new(switch_rect.left() + 2.0, switch_rect.top() + 2.0), Vec2::new(half_w, sh - 4.0));
-        let on_rect = Rect::from_min_size(Pos2::new(switch_rect.left() + 2.0 + half_w, switch_rect.top() + 2.0), Vec2::new(half_w, sh - 4.0));
-        if *value {
-            ui.painter().rect_filled(on_rect, CornerRadius::same(3), SAPPHIRE_BLUE);
-            ui.painter().rect_stroke(on_rect, CornerRadius::same(3), Stroke::new(1.0, SAPPHIRE_LIGHT), StrokeKind::Inside);
-        } else {
-            ui.painter().rect_filled(off_rect, CornerRadius::same(3), SEC_FILL);
-            ui.painter().rect_stroke(off_rect, CornerRadius::same(3), Stroke::new(1.0, BORDER_STRONG), StrokeKind::Inside);
-        }
-        ui.painter().text(off_rect.center(), Align2::CENTER_CENTER, "OFF", FontId::proportional(10.0), if *value { TEXT_MUTED } else { Color32::WHITE });
-        ui.painter().text(on_rect.center(), Align2::CENTER_CENTER, "ON", FontId::proportional(10.0), if *value { Color32::WHITE } else { TEXT_MUTED });
+        let track_col = if *value { APPLE_GREEN } else { rgba(255, 255, 255, 34) };
+        ui.painter().rect_filled(switch_rect, CornerRadius::same(12), track_col);
+        ui.painter().rect_stroke(switch_rect, CornerRadius::same(12), Stroke::new(1.0, rgba(255, 255, 255, 28)), StrokeKind::Inside);
+        let knob_r = 9.0;
+        let knob_x = if *value { switch_rect.right() - 12.0 } else { switch_rect.left() + 12.0 };
+        let knob_center = Pos2::new(knob_x, switch_rect.center().y);
+        ui.painter().circle_filled(knob_center + Vec2::new(0.0, 1.0), knob_r, rgba(0, 0, 0, 56));
+        ui.painter().circle_filled(knob_center, knob_r, Color32::WHITE);
 
         let clip = Rect::from_min_max(Pos2::new(rect.left() + 6.0, rect.top()), Pos2::new(switch_rect.left() - 12.0, rect.bottom()));
         let tp = ui.painter().with_clip_rect(clip);
         if subtitle.is_empty() {
             tp.text(Pos2::new(rect.left() + 6.0, rect.center().y), Align2::LEFT_CENTER, title, FontId::proportional(13.0), TEXT_PRIMARY);
         } else {
-            tp.text(Pos2::new(rect.left() + 6.0, rect.top() + 13.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), TEXT_PRIMARY);
-            tp.text(Pos2::new(rect.left() + 6.0, rect.top() + 30.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(11.3), TEXT_SECONDARY);
+            tp.text(Pos2::new(rect.left() + 6.0, rect.top() + 14.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), TEXT_PRIMARY);
+            tp.text(Pos2::new(rect.left() + 6.0, rect.top() + 31.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(11.3), TEXT_SECONDARY);
         }
     }
     changed
@@ -571,7 +570,7 @@ fn draw_oras_button(
     fill: Color32,
     hover: Color32,
     down_col: Color32,
-    bevel: Color32,
+    _bevel: Color32,
     border: Color32,
     text_col: Color32,
     enabled: bool,
@@ -580,14 +579,8 @@ fn draw_oras_button(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), sense);
     if ui.is_rect_visible(rect) {
         let down = enabled && resp.is_pointer_button_down_on();
-        let bevel_h = 3.0;
-        let face = if down {
-            Rect::from_min_max(Pos2::new(rect.left(), rect.top() + 2.0), rect.max)
-        } else {
-            Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - bevel_h))
-        };
         let active_fill = if !enabled {
-            BG_WELL
+            rgba(255, 255, 255, 10)
         } else if down {
             down_col
         } else if resp.hovered() {
@@ -596,16 +589,13 @@ fn draw_oras_button(
             fill
         };
         let active_border = if enabled { border } else { BORDER_SUBTLE };
-        if !down && enabled {
-            ui.painter().rect_filled(rect, CornerRadius::same(7), bevel);
-        }
-        ui.painter().rect_filled(face, CornerRadius::same(7), active_fill);
-        ui.painter().rect_stroke(face, CornerRadius::same(7), Stroke::new(1.2, active_border), StrokeKind::Inside);
+        ui.painter().rect_filled(rect, CornerRadius::same(8), active_fill);
+        ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, active_border), StrokeKind::Inside);
         ui.painter().text(
-            face.center(),
+            rect.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(12.6),
+            FontId::proportional(12.5),
             if enabled { text_col } else { TEXT_MUTED },
         );
     }
@@ -764,6 +754,83 @@ pub fn draw_general_tab(
     discord_state: RpcConnectionState,
     actions: &mut Vec<Action>,
 ) {
+    if !crate::prepare::managed_by_launcher() {
+        let storage = crate::storage::current_state();
+        frosted_card(ui, width, |ui, cw| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Installation & Storage").size(14.5).strong().color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("Mode: {}", storage.mode.label()))
+                            .size(11.5)
+                            .strong()
+                            .monospace()
+                            .color(ACCENT_CYAN),
+                    );
+                });
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Where BlueOrb stores settings, saves, mods, and compiled files.")
+                    .size(11.5)
+                    .color(TEXT_SECONDARY),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Location").size(12.0).color(TEXT_SECONDARY));
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(truncate_label(&storage.root_dir.display().to_string(), 54))
+                        .size(11.5)
+                        .monospace()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if secondary_button(ui, 98.0, 26.0, "Open Folder", true) {
+                        actions.push(Action::OpenDataDir);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            let mode_idx: u8 = match storage.mode {
+                crate::storage::InstallMode::Portable => 0,
+                crate::storage::InstallMode::Default => 1,
+                crate::storage::InstallMode::Custom(_) => 2,
+            };
+            let mode_opts = [
+                (0u8, "Portable (Next to App)"),
+                (1u8, "Default System"),
+                (2u8, "Custom Folder..."),
+            ];
+            if let Some(choice) = segmented_pill(ui, cw, 30.0, mode_idx, &mode_opts, "gen_install_mode") {
+                match choice {
+                    0 => actions.push(Action::SetInstallMode(crate::storage::InstallMode::Portable)),
+                    1 => actions.push(Action::SetInstallMode(crate::storage::InstallMode::Default)),
+                    _ => {
+                        if let Some(dir) = rfd::FileDialog::new()
+                            .set_title("Choose BlueOrb Installation Folder")
+                            .pick_folder()
+                        {
+                            actions.push(Action::SetInstallMode(crate::storage::InstallMode::Custom(dir)));
+                        }
+                    }
+                }
+            }
+            if matches!(storage.mode, crate::storage::InstallMode::Custom(_)) {
+                ui.add_space(6.0);
+                if secondary_button(ui, 160.0, 26.0, "Change Custom Folder...", true) {
+                    if let Some(dir) = rfd::FileDialog::new()
+                        .set_title("Choose BlueOrb Installation Folder")
+                        .pick_folder()
+                    {
+                        actions.push(Action::SetInstallMode(crate::storage::InstallMode::Custom(dir)));
+                    }
+                }
+            }
+        });
+        ui.add_space(12.0);
+    }
+
     frosted_card(ui, width, |ui, cw| {
         section_title(ui, "System & Library", None);
         ui.horizontal(|ui| {
@@ -787,10 +854,10 @@ pub fn draw_general_tab(
         ui.add_space(5.0);
         let lang_opts = [
             (Language::English, "English"),
-            (Language::French, "Francais"),
+            (Language::French, "Français"),
             (Language::Japanese, "Japanese"),
             (Language::German, "Deutsch"),
-            (Language::Spanish, "Espanol"),
+            (Language::Spanish, "Español"),
             (Language::Italian, "Italiano"),
         ];
         if let Some(l) = segmented_pill(ui, cw, 30.0, settings.language, &lang_opts, "gen_lang") {
@@ -2207,17 +2274,176 @@ fn draw_controller_schematic(
     clicked_action
 }
 
-/// Draws the Mods modal window
+/// First-launch modal letting the user choose Portable, Default, or Custom installation folder.
+pub fn draw_install_location_modal(
+    ctx: &egui::Context,
+    open: &mut bool,
+    selected_mode: &mut u8,
+    custom_path: &mut Option<std::path::PathBuf>,
+) -> Option<Action> {
+    if !*open {
+        return None;
+    }
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::new("install_loc_scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::ZERO, SCRIM);
+        });
+
+    let mut result_action = None;
+    let win_w = 540.0f32.min((screen.width() - 32.0).max(340.0));
+    let win_h = 370.0f32.min((screen.height() - 32.0).max(300.0));
+
+    let portable_preview = crate::storage::portable_data_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "./BlueOrbData".to_owned());
+    let default_preview = crate::storage::system_default_data_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "System AppData".to_owned());
+
+    egui::Area::new(egui::Id::new("blueorb_install_loc_modal"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_min_size(Vec2::new(win_w, win_h));
+            ui.set_max_size(Vec2::new(win_w, win_h));
+            let rect = Rect::from_min_size(ui.max_rect().min, Vec2::new(win_w, win_h));
+            paint_sapphire_backdrop(ui.painter(), rect, 10);
+
+            egui::Frame::NONE
+                .inner_margin(egui::Margin { left: 22, right: 22, top: 14, bottom: 18 })
+                .show(ui, |ui| {
+                    let cw = (win_w - 44.0).max(280.0);
+                    ui.set_min_width(cw);
+                    ui.set_max_width(cw);
+
+                    ui.label(RichText::new("Welcome to BlueOrb").size(17.5).strong().color(Color32::WHITE));
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new("Choose where BlueOrb should install compiled game files, saves, mods, and settings. You can change this anytime in Settings.")
+                            .size(12.2)
+                            .color(TEXT_SECONDARY),
+                    );
+                    ui.add_space(12.0);
+
+                    let options = [
+                        (
+                            0u8,
+                            "Portable Mode (Next to App)",
+                            format!("Installs in {}", truncate_label(&portable_preview, 48)),
+                        ),
+                        (
+                            1u8,
+                            "Default System Folder",
+                            format!("Installs in {}", truncate_label(&default_preview, 48)),
+                        ),
+                        (
+                            2u8,
+                            "Custom Folder",
+                            custom_path
+                                .as_ref()
+                                .map(|p| truncate_label(&p.display().to_string(), 52))
+                                .unwrap_or_else(|| "Click Browse to pick any folder on your computer".to_owned()),
+                        ),
+                    ];
+
+                    for (idx, title, subtitle) in options {
+                        let is_sel = *selected_mode == idx;
+                        let fill = if is_sel { Color32::from_rgb(24, 62, 108) } else { BG_CARD };
+                        let border = if is_sel { SAPPHIRE_LIGHT } else { BORDER_SUBTLE };
+                        let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(cw, 52.0), Sense::click());
+                        if resp.clicked() {
+                            *selected_mode = idx;
+                            if idx == 2 && custom_path.is_none() {
+                                if let Some(dir) = rfd::FileDialog::new()
+                                    .set_title("Choose BlueOrb Installation Folder")
+                                    .pick_folder()
+                                {
+                                    *custom_path = Some(dir);
+                                }
+                            }
+                        }
+                        if ui.is_rect_visible(row_rect) {
+                            ui.painter().rect_filled(row_rect, CornerRadius::same(8), fill);
+                            ui.painter().rect_stroke(
+                                row_rect,
+                                CornerRadius::same(8),
+                                Stroke::new(if is_sel { 1.5 } else { 1.0 }, border),
+                                StrokeKind::Inside,
+                            );
+                            let dot_center = Pos2::new(row_rect.left() + 18.0, row_rect.center().y);
+                            ui.painter().circle_stroke(dot_center, 6.5, Stroke::new(1.5, if is_sel { ACCENT_CYAN } else { TEXT_MUTED }));
+                            if is_sel {
+                                ui.painter().circle_filled(dot_center, 3.5, ACCENT_CYAN);
+                            }
+                            let text_x = row_rect.left() + 34.0;
+                            ui.painter().text(
+                                Pos2::new(text_x, row_rect.top() + 17.0),
+                                Align2::LEFT_CENTER,
+                                title,
+                                FontId::proportional(13.2),
+                                Color32::WHITE,
+                            );
+                            ui.painter().text(
+                                Pos2::new(text_x, row_rect.top() + 35.0),
+                                Align2::LEFT_CENTER,
+                                &subtitle,
+                                FontId::proportional(11.0),
+                                TEXT_SECONDARY,
+                            );
+                        }
+                        ui.add_space(8.0);
+                    }
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if *selected_mode == 2 {
+                            if secondary_button(ui, 130.0, 32.0, "Browse Folder...", true) {
+                                if let Some(dir) = rfd::FileDialog::new()
+                                    .set_title("Choose BlueOrb Installation Folder")
+                                    .pick_folder()
+                                {
+                                    *custom_path = Some(dir);
+                                }
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let can_confirm = *selected_mode != 2 || custom_path.is_some();
+                            if can_confirm && primary_button(ui, 160.0, 32.0, "Continue") {
+                                let mode = match *selected_mode {
+                                    0 => crate::storage::InstallMode::Portable,
+                                    1 => crate::storage::InstallMode::Default,
+                                    _ => crate::storage::InstallMode::Custom(custom_path.clone().unwrap()),
+                                };
+                                *open = false;
+                                result_action = Some(Action::SetInstallMode(mode));
+                            } else if !can_confirm {
+                                let _ = secondary_button(ui, 160.0, 32.0, "Pick a Folder First", false);
+                            }
+                        });
+                    });
+                });
+        });
+
+    result_action
+}
+
+/// Draws the Mods modal window (Installed Mods + GameBanana Online Browser).
 pub fn draw_mods_modal(
     ctx: &egui::Context,
     open: &mut bool,
-    mods: &mut Vec<crate::mods::ModInfo>,
-    mods_dir: &std::path::Path,
-    game_dir: Option<&std::path::Path>,
+    runtime: &mut crate::mods::ModsRuntime,
+    data_dir: &std::path::Path,
 ) {
     if !*open {
         return;
     }
+    runtime.ensure_loaded(data_dir);
+
     let screen = ctx.content_rect();
     let mut close = false;
     egui::Area::new(egui::Id::new("mods_scrim"))
@@ -2236,8 +2462,16 @@ pub fn draw_mods_modal(
         return;
     }
 
-    let win_w = 500.0f32.min((screen.width() - 32.0).max(350.0));
-    let win_h = 400.0f32.min((screen.height() - 32.0).max(300.0));
+    let win_w = (screen.width() - 32.0).clamp(380.0, 740.0);
+    let win_h = (screen.height() - 32.0).clamp(320.0, 560.0);
+    let active_mods_dir = crate::mods::active_mods_dir(data_dir);
+
+    let install_state = runtime.install_state();
+    if matches!(install_state, crate::mods::InstallJobState::Working { .. })
+        || matches!(runtime.catalog_state(), crate::mods::CatalogState::Loading)
+    {
+        ctx.request_repaint();
+    }
 
     egui::Area::new(egui::Id::new("blueorb_mods_modal"))
         .order(egui::Order::Foreground)
@@ -2248,92 +2482,365 @@ pub fn draw_mods_modal(
             let rect = Rect::from_min_size(ui.max_rect().min, Vec2::new(win_w, win_h));
             paint_sapphire_backdrop(ui.painter(), rect, 10);
 
-            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: 16 }).show(ui, |ui| {
-                let cw = (win_w - 40.0).max(280.0);
-                ui.set_min_width(cw);
-                ui.set_max_width(cw);
+            egui::Frame::NONE
+                .inner_margin(egui::Margin { left: 20, right: 20, top: 13, bottom: 16 })
+                .show(ui, |ui| {
+                    let cw = (win_w - 40.0).max(300.0);
+                    ui.set_min_width(cw);
+                    ui.set_max_width(cw);
 
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("📦 Mods").size(17.0).strong().color(Color32::WHITE));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("✕").clicked() {
-                            *open = false;
+                    // Top bar
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Mods Manager").size(17.5).strong().color(Color32::WHITE));
+                        ui.add_space(12.0);
+                        let tabs = [(0u8, "Installed"), (1u8, "Browse GameBanana")];
+                        let pill_w = (cw - 240.0).clamp(200.0, 310.0);
+                        if let Some(t) = segmented_pill(ui, pill_w, 30.0, runtime.active_tab, &tabs, "mods_tabs") {
+                            runtime.active_tab = t;
+                            if t == 1 && matches!(runtime.catalog_state(), crate::mods::CatalogState::Idle) {
+                                runtime.fetch_catalog(runtime.search_query.clone(), 1);
+                            }
                         }
-                    });
-                });
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
-
-                // Mods directory path
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Mods folder:").size(12.0).color(Color32::from_rgb(150, 150, 160)));
-                    ui.label(RichText::new(mods_dir.display().to_string()).size(11.0).color(Color32::from_rgb(100, 150, 255)));
-                });
-                ui.add_space(12.0);
-
-                // List of installed mods
-                ui.group(|ui| {
-                    ui.set_min_height(200.0);
-                    if mods.is_empty() {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space(40.0);
-                            ui.label(RichText::new("No mods installed").size(14.0).color(Color32::from_rgb(120, 120, 130)));
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("Drop mod files here or use the button below").size(11.0).color(Color32::from_rgb(90, 90, 100)));
-                        });
-                    } else {
-                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                            for m in mods.iter_mut() {
-                                ui.horizontal(|ui| {
-                                    let toggle_text = if m.enabled { "✅" } else { "⬜" };
-                                    if ui.button(toggle_text).clicked() {
-                                        m.enabled = !m.enabled;
-                                    }
-                                    ui.vertical(|ui| {
-                                        ui.label(RichText::new(&m.name).size(13.0).strong());
-                                        ui.label(RichText::new(format!("v{} by {}", m.version, m.author)).size(10.0).color(Color32::from_rgb(120, 120, 130)));
-                                    });
-                                });
-                                ui.separator();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if secondary_button(ui, 72.0, 28.0, "Close", true) {
+                                *open = false;
                             }
                         });
-                    }
-                });
-
-                ui.add_space(12.0);
-
-                // Buttons row
-                ui.horizontal(|ui| {
-                    if ui.button("📂 Open Mods Folder").clicked() {
-                        let _ = std::fs::create_dir_all(mods_dir);
-                        open_folder(mods_dir);
-                    }
-                    if ui.button("📁 Open Installation Directory").clicked() {
-                        if let Some(game_dir) = game_dir {
-                            open_folder(game_dir);
-                        } else {
-                            // Fallback to mods directory if game directory is not available
-                            let _ = std::fs::create_dir_all(mods_dir);
-                            open_folder(mods_dir);
-                        }
-                    }
-                    if ui.button("➕ Import Mod").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_title("Select Mod File")
-                            .add_filter("Mod files", &["zip", "7z", "mod"])
-                            .pick_file()
-                        {
-                            // TODO: Install mod from file
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("🔄 Refresh").clicked() {
-                            // TODO: Reload mods
-                        }
                     });
+                    ui.add_space(16.0);
+
+                    // Install job status banner (if active/done/error)
+                    match &install_state {
+                        crate::mods::InstallJobState::Working { label, percent, .. } => {
+                            egui::Frame::NONE
+                                .fill(BG_CARD)
+                                .stroke(Stroke::new(1.0, BORDER_STRONG))
+                                .corner_radius(CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(10, 7))
+                                .show(ui, |ui| {
+                                    ui.set_width((cw - 22.0).max(200.0));
+                                    ui.label(RichText::new(label).size(12.0).color(ACCENT_CYAN));
+                                    if let Some(pct) = percent {
+                                        ui.add_space(4.0);
+                                        ui.add(egui::ProgressBar::new(*pct as f32 / 100.0).show_percentage());
+                                    }
+                                });
+                            ui.add_space(8.0);
+                        }
+                        crate::mods::InstallJobState::Done(msg) => {
+                            egui::Frame::NONE
+                                .fill(Color32::from_rgb(16, 48, 36))
+                                .stroke(Stroke::new(1.0, Color32::from_rgb(54, 170, 118)))
+                                .corner_radius(CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.set_width((cw - 22.0).max(200.0));
+                                    ui.label(RichText::new(msg).size(12.0).color(Color32::from_rgb(162, 246, 198)));
+                                });
+                            ui.add_space(8.0);
+                        }
+                        crate::mods::InstallJobState::Error(err) => {
+                            egui::Frame::NONE
+                                .fill(Color32::from_rgb(66, 20, 28))
+                                .stroke(Stroke::new(1.0, Color32::from_rgb(206, 78, 90)))
+                                .corner_radius(CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.set_width((cw - 22.0).max(200.0));
+                                    ui.label(RichText::new(err).size(12.0).color(Color32::from_rgb(255, 192, 198)));
+                                });
+                            ui.add_space(8.0);
+                        }
+                        crate::mods::InstallJobState::Idle => {}
+                    }
+
+                    let banner_h = if matches!(install_state, crate::mods::InstallJobState::Idle) { 0.0 } else { 44.0 };
+                    let list_h = (win_h - 156.0 - banner_h).max(140.0);
+
+                    if runtime.active_tab == 0 {
+                        // TAB 0: INSTALLED MODS
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Active Mods Folder:").size(11.5).color(TEXT_SECONDARY));
+                            ui.label(
+                                RichText::new(truncate_label(&active_mods_dir.display().to_string(), 52))
+                                    .size(11.0)
+                                    .monospace()
+                                    .color(ACCENT_CYAN),
+                            );
+                        });
+                        ui.add_space(8.0);
+
+                        egui::ScrollArea::vertical()
+                            .id_salt("blueorb_installed_mods_scroll")
+                            .max_height(list_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let inner_w = (ui.available_width() - 6.0).max(260.0);
+                                if runtime.installed.is_empty() {
+                                    frosted_card(ui, inner_w, |ui, _| {
+                                        ui.vertical_centered(|ui| {
+                                            ui.add_space(24.0);
+                                            ui.label(RichText::new("No community mods installed yet").size(14.0).strong().color(TEXT_PRIMARY));
+                                            ui.add_space(6.0);
+                                            ui.label(
+                                                RichText::new("Switch to 'Browse GameBanana' to download ORAS mods directly, or import a local .zip archive.")
+                                                    .size(12.0)
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                            ui.add_space(14.0);
+                                            if primary_button(ui, 196.0, 32.0, "Browse GameBanana Mods") {
+                                                runtime.active_tab = 1;
+                                                if matches!(runtime.catalog_state(), crate::mods::CatalogState::Idle) {
+                                                    runtime.fetch_catalog(runtime.search_query.clone(), 1);
+                                                }
+                                            }
+                                            ui.add_space(18.0);
+                                        });
+                                    });
+                                } else {
+                                    let mut toggle_idx: Option<(usize, bool)> = None;
+                                    let mut remove_idx: Option<usize> = None;
+                                    for (idx, m) in runtime.installed.iter().enumerate() {
+                                        frosted_card(ui, inner_w, |ui, _| {
+                                            ui.horizontal(|ui| {
+                                                ui.vertical(|ui| {
+                                                    ui.set_max_width((inner_w - 220.0).max(120.0));
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(&m.name).size(13.5).strong().color(TEXT_PRIMARY),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!("v{}  ·  by {}", m.version, m.author))
+                                                            .size(11.0)
+                                                            .color(TEXT_SECONDARY),
+                                                    );
+                                                });
+                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                    if danger_button(ui, 72.0, 26.0, "Remove") {
+                                                        remove_idx = Some(idx);
+                                                    }
+                                                    ui.add_space(6.0);
+                                                    let status_lbl = if m.enabled { "Enabled" } else { "Disabled" };
+                                                    let clicked = if m.enabled {
+                                                        primary_button(ui, 78.0, 26.0, status_lbl)
+                                                    } else {
+                                                        secondary_button(ui, 78.0, 26.0, status_lbl, true)
+                                                    };
+                                                    if clicked {
+                                                        toggle_idx = Some((idx, !m.enabled));
+                                                    }
+                                                    if !m.source_url.is_empty() {
+                                                        ui.add_space(6.0);
+                                                        if secondary_button(ui, 54.0, 26.0, "Page", true) {
+                                                            ui.ctx().open_url(egui::OpenUrl::new_tab(&m.source_url));
+                                                        }
+                                                    }
+                                                });
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                    }
+                                    if let Some((idx, enabled)) = toggle_idx {
+                                        if let Some(m) = runtime.installed.get_mut(idx) {
+                                            if let Err(err) = crate::mods::set_mod_enabled(data_dir, m, enabled) {
+                                                if let Ok(mut st) = runtime.install_state.lock() {
+                                                    *st = crate::mods::InstallJobState::Error(err);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Some(idx) = remove_idx {
+                                        let removed = runtime.installed.remove(idx);
+                                        if let Err(err) = crate::mods::remove_installed_mod(data_dir, &removed) {
+                                            if let Ok(mut st) = runtime.install_state.lock() {
+                                                *st = crate::mods::InstallJobState::Error(err);
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if primary_button(ui, 134.0, 30.0, "Import .zip Mod") {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_title("Select Mod Archive (.zip)")
+                                    .add_filter("ZIP Mod Archive", &["zip"])
+                                    .pick_file()
+                                {
+                                    runtime.import_local_archive(path, data_dir.to_path_buf());
+                                }
+                            }
+                            ui.add_space(6.0);
+                            if secondary_button(ui, 128.0, 30.0, "Open Mods Folder", true) {
+                                let _ = std::fs::create_dir_all(&active_mods_dir);
+                                open_folder(&active_mods_dir);
+                            }
+                            ui.add_space(6.0);
+                            if secondary_button(ui, 136.0, 30.0, "Open Install Folder", true) {
+                                let _ = std::fs::create_dir_all(data_dir);
+                                open_folder(data_dir);
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if secondary_button(ui, 82.0, 30.0, "Refresh", true) {
+                                    runtime.reload(data_dir);
+                                }
+                            });
+                        });
+                    } else {
+                        // TAB 1: BROWSE GAMEBANANA (ORAS API v11)
+                        let mut trigger_search = false;
+                        ui.horizontal(|ui| {
+                            let input_w = (cw - 196.0).max(160.0);
+                            let resp = ui.add_sized(
+                                Vec2::new(input_w, 28.0),
+                                egui::TextEdit::singleline(&mut runtime.search_query)
+                                    .hint_text("Search GameBanana ORAS mods (e.g. Shiny, Texture, Music)..."),
+                            );
+                            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                trigger_search = true;
+                            }
+                            ui.add_space(6.0);
+                            if primary_button(ui, 86.0, 28.0, "Search") {
+                                trigger_search = true;
+                            }
+                            ui.add_space(4.0);
+                            if secondary_button(ui, 80.0, 28.0, "Reset", true) {
+                                runtime.search_query.clear();
+                                runtime.fetch_catalog(String::new(), 1);
+                            }
+                        });
+                        if trigger_search {
+                            runtime.fetch_catalog(runtime.search_query.clone(), 1);
+                        }
+                        ui.add_space(8.0);
+
+                        let cat_state = runtime.catalog_state();
+                        let page_data = runtime.catalog_snapshot();
+                        let busy = runtime.is_busy_installing();
+
+                        egui::ScrollArea::vertical()
+                            .id_salt("blueorb_gb_mods_scroll")
+                            .max_height(list_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let inner_w = (ui.available_width() - 6.0).max(260.0);
+                                match cat_state {
+                                    crate::mods::CatalogState::Idle | crate::mods::CatalogState::Loading => {
+                                        frosted_card(ui, inner_w, |ui, _| {
+                                            ui.vertical_centered(|ui| {
+                                                ui.add_space(36.0);
+                                                ui.label(RichText::new("Loading mods from GameBanana...").size(13.5).color(ACCENT_CYAN));
+                                                ui.add_space(36.0);
+                                            });
+                                        });
+                                    }
+                                    crate::mods::CatalogState::Error(ref err) => {
+                                        frosted_card(ui, inner_w, |ui, _| {
+                                            ui.vertical_centered(|ui| {
+                                                ui.add_space(20.0);
+                                                ui.label(RichText::new("Could not load GameBanana catalog").size(13.5).strong().color(Color32::from_rgb(255, 162, 168)));
+                                                ui.add_space(6.0);
+                                                ui.label(RichText::new(err).size(11.5).color(TEXT_SECONDARY));
+                                                ui.add_space(12.0);
+                                                if secondary_button(ui, 110.0, 28.0, "Retry", true) {
+                                                    runtime.fetch_catalog(runtime.active_query.clone(), runtime.page);
+                                                }
+                                                ui.add_space(16.0);
+                                            });
+                                        });
+                                    }
+                                    crate::mods::CatalogState::Loaded => {
+                                        if page_data.mods.is_empty() {
+                                            frosted_card(ui, inner_w, |ui, _| {
+                                                ui.vertical_centered(|ui| {
+                                                    ui.add_space(32.0);
+                                                    ui.label(RichText::new("No matching mods found on GameBanana.").size(13.5).color(TEXT_SECONDARY));
+                                                    ui.add_space(32.0);
+                                                });
+                                            });
+                                        } else {
+                                            let mut to_install: Option<crate::mods::OnlineMod> = None;
+                                            for item in &page_data.mods {
+                                                let already = runtime.is_online_mod_installed(item.id);
+                                                frosted_card(ui, inner_w, |ui, _| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.set_max_width((inner_w - 190.0).max(120.0));
+                                                            ui.add(
+                                                                egui::Label::new(
+                                                                    RichText::new(&item.name).size(13.2).strong().color(TEXT_PRIMARY),
+                                                                )
+                                                                .truncate(),
+                                                            );
+                                                            ui.label(
+                                                                RichText::new(format!(
+                                                                    "{}  ·  by {}  ·  {} likes  ·  {} views",
+                                                                    item.category, item.author, item.likes, item.views
+                                                                ))
+                                                                .size(11.0)
+                                                                .color(TEXT_SECONDARY),
+                                                            );
+                                                        });
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            if already {
+                                                                let _ = secondary_button(ui, 84.0, 26.0, "Installed", false);
+                                                            } else if !item.has_files {
+                                                                let _ = secondary_button(ui, 84.0, 26.0, "No Files", false);
+                                                            } else if busy {
+                                                                let _ = secondary_button(ui, 84.0, 26.0, "Wait...", false);
+                                                            } else if primary_button(ui, 84.0, 26.0, "Install") {
+                                                                to_install = Some(item.clone());
+                                                            }
+                                                            ui.add_space(6.0);
+                                                            if secondary_button(ui, 60.0, 26.0, "Web", true) {
+                                                                ui.ctx().open_url(egui::OpenUrl::new_tab(&item.profile_url));
+                                                            }
+                                                        });
+                                                    });
+                                                });
+                                                ui.add_space(7.0);
+                                            }
+                                            if let Some(item) = to_install {
+                                                runtime.start_install_gamebanana(item, data_dir.to_path_buf());
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "GameBanana ORAS  ·  {} mods total",
+                                    page_data.total_count
+                                ))
+                                .size(11.5)
+                                .color(TEXT_SECONDARY),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let can_next = !page_data.is_complete && !page_data.mods.is_empty();
+                                if secondary_button(ui, 72.0, 28.0, "Next", can_next) {
+                                    runtime.fetch_catalog(runtime.active_query.clone(), runtime.page + 1);
+                                }
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(format!("Page {}", runtime.page))
+                                        .size(12.0)
+                                        .monospace()
+                                        .color(TEXT_PRIMARY),
+                                );
+                                ui.add_space(8.0);
+                                if secondary_button(ui, 72.0, 28.0, "Prev", runtime.page > 1) {
+                                    runtime.fetch_catalog(runtime.active_query.clone(), runtime.page.saturating_sub(1).max(1));
+                                }
+                            });
+                        });
+                    }
                 });
-            });
         });
 }
 

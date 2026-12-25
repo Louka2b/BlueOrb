@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+#[cfg(target_os = "macos")]
 use gilrs::Button;
 
 use crate::pro_controller::Report;
@@ -22,7 +23,8 @@ pub struct GcDeviceReport {
 #[cfg(target_os = "macos")]
 mod imp {
     use std::ffi::{CStr, c_char, c_void};
-    use gilrs::Button;
+    #[cfg(target_os = "macos")]
+use gilrs::Button;
     use crate::pro_controller::Report;
     use super::GcDeviceReport;
 

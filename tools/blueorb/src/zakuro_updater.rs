@@ -553,8 +553,32 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     Ok(())
 }
 
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn build_windows_update_script(new_s: &str, cur_s: &str, work_s: &str) -> String {
+    // Avoid `timeout` (fails immediately when stdin is NUL) and avoid `goto` inside
+    // parenthesized `if (...)` blocks (leaks cmd.exe heap memory on every loop iteration).
+    format!(
+        "@echo off\r\n\
+         set /a retries=0\r\n\
+         :wait\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
+         move /Y \"{new_s}\" \"{cur_s}\" >nul 2>&1\r\n\
+         if not errorlevel 1 goto done\r\n\
+         set /a retries+=1\r\n\
+         if %retries% lss 60 goto wait\r\n\
+         del /F /Q \"{new_s}\" >nul 2>&1\r\n\
+         exit /b 1\r\n\
+         :done\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
+         start \"\" \"{cur_s}\"\r\n\
+         rmdir /S /Q \"{work_s}\" >nul 2>&1\r\n"
+    )
+}
+
 #[cfg(target_os = "windows")]
 fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
     let exe = std::env::current_exe().map_err(|e| format!("Cannot locate running exe: {e}"))?;
     let parent = exe.parent().ok_or_else(|| "Invalid executable directory.".to_owned())?;
     let staged_exe = parent.join("BlueOrb.exe.update_tmp");
@@ -567,14 +591,16 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     let new_s = staged_exe.to_string_lossy().to_string();
     let work_s = work_dir.to_string_lossy().to_string();
     let bat_path = work_dir.join("apply_update.bat");
-    let bat = format!(
-        "@echo off\r\nset /a retries=0\r\n:wait\r\ntimeout /t 1 /nobreak >nul\r\nmove /Y \"{new_s}\" \"{cur_s}\" >nul 2>&1\r\nif errorlevel 1 (\r\n    set /a retries+=1\r\n    if %retries% lss 30 goto wait\r\n    echo Update failed: could not replace executable after 30 attempts\r\n    exit /b 1\r\n)\r\ntimeout /t 2 /nobreak >nul\r\nstart \"\" \"{cur_s}\"\r\nrmdir /S /Q \"{work_s}\" >nul 2>&1\r\n"
-    );
+    let bat = build_windows_update_script(&new_s, &cur_s, &work_s);
     fs::write(&bat_path, bat).map_err(|e| format!("Could not write Windows update script: {e}"))?;
 
-    silent_command("cmd")
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    Command::new("cmd")
         .args(["/C"])
         .arg(&bat_path)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -809,5 +835,18 @@ mod tests {
         assert!(verify_sha256_bytes(data, &good).is_ok());
         assert!(verify_sha256_bytes(b"tampered", &good).is_err());
         assert!(verify_sha256_bytes(data, "short").is_err());
+    }
+
+    #[test]
+    fn windows_update_script_avoids_timeout_and_block_goto() {
+        let bat = build_windows_update_script(
+            r"C:\Games\BlueOrb\BlueOrb.exe.update_tmp",
+            r"C:\Games\BlueOrb\BlueOrb.exe",
+            r"C:\Temp\blueorb_update_1",
+        );
+        assert!(!bat.contains("timeout "), "timeout fails immediately with Stdio::null()");
+        assert!(!bat.contains("if errorlevel 1 ("), "goto inside parenthesized if leaks cmd.exe RAM");
+        assert!(bat.contains("ping -n 2 127.0.0.1 >nul"));
+        assert!(bat.contains("start \"\" \"C:\\Games\\BlueOrb\\BlueOrb.exe\""));
     }
 }

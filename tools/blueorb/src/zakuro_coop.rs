@@ -232,6 +232,7 @@ pub struct RenderPeer {
     pub party_count: u8,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct CoopFrame {
     pub local_zone: Option<u16>,
@@ -2660,6 +2661,7 @@ fn project_point(
     Some((Pos2::new(sx, sy), c[2]))
 }
 
+#[allow(dead_code)]
 fn validate_gm_slot(mem: &mut Memory, slot_addr: u32) -> Option<(u32, u32, u32, u16)> {
     validate_gm_slot_mode(mem, slot_addr, true)
 }
