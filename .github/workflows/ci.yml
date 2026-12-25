@@ -43,10 +43,24 @@ jobs:
       - name: Install Latest Stable Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust Dependencies
+      - name: Cache Rust Dependencies (BlueOrb CLI)
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: tools/blueorb
+
+      - name: Cache Recomp SDK & Zakuro Release Target
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/recomp_sdk/3dsrecomp
+            build/recomp_sdk/zakuro
+            build/recomp_sdk/MoltenVK
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-${{ matrix.target }}-recomp-sdk-v2-${{ hashFiles('tools/blueorb/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-recomp-sdk-v2-
 
       - name: Install System Libraries (Linux)
         if: runner.os == 'Linux'
