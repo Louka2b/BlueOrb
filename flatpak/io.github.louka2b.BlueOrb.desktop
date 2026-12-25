@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=BlueOrb
+Comment=Native PC port for Pokémon Alpha Sapphire and Omega Ruby
+Exec=BlueOrb
+Icon=io.github.louka2b.BlueOrb
+Categories=Game;Emulator;
+Keywords=Pokemon;Alpha Sapphire;Omega Ruby;3DS;Recomp;
+Terminal=false
+StartupWMClass=BlueOrb

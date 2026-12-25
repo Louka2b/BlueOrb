@@ -30,9 +30,11 @@ impl From<String> for Failure {
     }
 }
 
-/// Is BlueOrb run by RecompLauncher, which installs its updates itself?
+/// Is BlueOrb managed by RecompLauncher or Flatpak, which installs its updates itself?
 pub fn managed_by_launcher() -> bool {
     std::env::var("RECOMPLAUNCHER").is_ok_and(|v| v == "1")
+        || std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
+        || std::env::var("BLUEORB_FLATPAK").is_ok_and(|v| v == "1")
 }
 
 /// The folder RecompLauncher gives BlueOrb for everything it writes.

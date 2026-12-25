@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.louka2b.BlueOrb</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>CC-BY-NC-4.0</project_license>
+
+  <name>BlueOrb</name>
+  <summary>Native PC port for Pokémon Alpha Sapphire and Omega Ruby</summary>
+
+  <developer id="io.github.louka2b">
+    <name>Louka2b</name>
+  </developer>
+
+  <description>
+    <p>
+      BlueOrb is a static ahead-of-time (AOT) PC port and HD / Ultrawide runtime for
+      Pokémon Alpha Sapphire and Pokémon Omega Ruby (Nintendo 3DS). Supply your own
+      legally dumped, decrypted .3ds ROM on first launch to compile it into native
+      desktop machine code.
+    </p>
+    <ul>
+      <li>Simultaneous support for both Pokémon Alpha Sapphire and Pokémon Omega Ruby</li>
+      <li>Internal 3D resolution scaling up to 4K+ (8x), No Outlines (HD), and true Hor+ Ultrawide (16:9, 21:9, 32:9)</li>
+      <li>Detachable dual-window touch screen and automatic controller schematics (Xbox, PlayStation, Switch, Steam Deck)</li>
+      <li>Built-in Mods Manager with GameBanana browser, Action Replay cheats, and optional version-exclusive encounters</li>
+      <li>Portable, Default, or Custom storage modes with save-preserving updates</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.louka2b.BlueOrb.desktop</launchable>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>BlueOrb launcher artwork for Pokémon Alpha Sapphire and Omega Ruby</caption>
+      <image>https://raw.githubusercontent.com/Louka2b/BlueOrb/main/tools/blueorb/src/launcher_bg.jpg</image>
+    </screenshot>
+  </screenshots>
+
+  <url type="homepage">https://github.com/Louka2b/BlueOrb</url>
+  <url type="bugtracker">https://github.com/Louka2b/BlueOrb/issues</url>
+  <url type="vcs-browser">https://github.com/Louka2b/BlueOrb</url>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.68" date="2026-12-25">
+      <description>
+        <p>Dual Alpha Sapphire and Omega Ruby support, GameBanana Mods Manager, portable and custom install modes, inline Action Replay Cheats tab, and faster AOT recompilation.</p>
+      </description>
+    </release>
+  </releases>
+</component>
