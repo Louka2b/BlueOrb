@@ -38,7 +38,6 @@ pub const TITLE_USUN: u64 = 0x0004_0000_001B_5000;
 pub const TITLE_UMOON: u64 = 0x0004_0000_001B_5100;
 pub const TITLE_BANK: u64 = 0x0004_0000_000C_9B00;
 const POKEBANK_ICON_URL: &str = "https://archives.bulbagarden.net/media/upload/f/f7/HOME_Bank_icon.png";
-const POKEBANK_ICON_FALLBACK_URL: &str = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/cherish-ball.png";
 
 static GAME_SETTINGS_MODAL: OnceLock<Mutex<Option<(u64, u8)>>> = OnceLock::new();
 static COVER_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -702,7 +701,6 @@ fn get_or_request_bank_icon(
             }
             if let Some(bytes) = fetch_url_bytes(POKEBANK_ICON_URL)
                 .filter(|b| decode_cover_image(b).is_some())
-                .or_else(|| fetch_url_bytes(POKEBANK_ICON_FALLBACK_URL).filter(|b| decode_cover_image(b).is_some()))
             {
                 let _ = fs::create_dir_all(&dir);
                 let _ = fs::write(dir.join(format!("{TITLE_BANK:016X}.img")), &bytes);
@@ -908,50 +906,63 @@ fn paint_original_cover_art(painter: &egui::Painter, rect: Rect, spec: &PokemonT
 
 fn paint_bank_icon_tile(painter: &egui::Painter, rect: Rect) {
     let r = CornerRadius::same(9);
-    // Rich cyan-to-sapphire gradient tile
+    // Warm orange-to-deep-amber Pokémon Bank gradient tile (crisp at Retina 2x)
     let cp = painter.with_clip_rect(rect);
     paint_vertical_gradient(
         &cp,
         rect,
-        Color32::from_rgb(34, 202, 245),
-        Color32::from_rgb(24, 92, 214),
+        Color32::from_rgb(255, 164, 38),
+        Color32::from_rgb(224, 92, 18),
     );
-    // Subtle top glossy sheen
-    let sheen = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + rect.height() * 0.48));
+    // Top glossy sheen
+    let sheen = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + rect.height() * 0.44));
     paint_vertical_gradient(
         &cp,
         sheen,
-        Color32::from_rgba_unmultiplied(255, 255, 255, 58),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 62),
         Color32::from_rgba_unmultiplied(255, 255, 255, 0),
     );
 
-    // Crisp vector cloud silhouette (3 overlapping soft circles + flat base pill)
     let c = rect.center();
-    let s = (rect.width().min(rect.height()) / 34.0).clamp(0.65, 1.35);
-    let cloud_col = Color32::from_rgba_unmultiplied(255, 255, 255, 242);
-    let base_y = c.y + 4.5 * s;
-    cp.circle_filled(Pos2::new(c.x - 6.5 * s, base_y - 2.2 * s), 5.2 * s, cloud_col);
-    cp.circle_filled(Pos2::new(c.x + 6.5 * s, base_y - 1.8 * s), 4.8 * s, cloud_col);
-    cp.circle_filled(Pos2::new(c.x - 0.5 * s, base_y - 6.0 * s), 6.4 * s, cloud_col);
-    cp.rect_filled(
-        Rect::from_min_max(
-            Pos2::new(c.x - 7.0 * s, base_y - 3.0 * s),
-            Pos2::new(c.x + 7.0 * s, base_y + 2.8 * s),
-        ),
+    let s = (rect.width().min(rect.height()) / 34.0).clamp(0.65, 1.4);
+
+    // Crisp white storage box silhouette at bottom half
+    let box_rect = Rect::from_center_size(
+        Pos2::new(c.x, c.y + 5.5 * s),
+        Vec2::new(20.0 * s, 11.5 * s),
+    );
+    cp.rect_filled(box_rect, CornerRadius::same(3), Color32::from_rgb(246, 248, 252));
+    cp.rect_stroke(
+        box_rect,
         CornerRadius::same(3),
-        cloud_col,
+        Stroke::new(1.1 * s, Color32::from_rgb(168, 62, 10)),
+        StrokeKind::Inside,
     );
 
-    // Tiny cyan storage core dot inside the cloud
-    let core = Pos2::new(c.x, base_y - 2.6 * s);
-    cp.circle_filled(core, 3.0 * s, Color32::from_rgb(24, 110, 224));
-    cp.circle_filled(core, 1.5 * s, Color32::from_rgb(160, 240, 255));
+    // Iconic red-and-white Poké Ball rising cleanly out of the Bank box
+    let ball_c = Pos2::new(c.x, c.y - 3.2 * s);
+    let ball_r = 8.4 * s;
+    cp.circle_filled(ball_c, ball_r, Color32::from_rgb(250, 252, 255));
+    // Red upper hemisphere
+    let top_clip = cp.with_clip_rect(Rect::from_min_max(
+        Pos2::new(ball_c.x - ball_r - 1.0, ball_c.y - ball_r - 1.0),
+        Pos2::new(ball_c.x + ball_r + 1.0, ball_c.y),
+    ));
+    top_clip.circle_filled(ball_c, ball_r, Color32::from_rgb(232, 46, 46));
+    // Dark outline + center band + center button
+    cp.circle_stroke(ball_c, ball_r, Stroke::new(1.5 * s, Color32::from_rgb(38, 34, 38)));
+    cp.line_segment(
+        [Pos2::new(ball_c.x - ball_r + 0.5, ball_c.y), Pos2::new(ball_c.x + ball_r - 0.5, ball_c.y)],
+        Stroke::new(1.8 * s, Color32::from_rgb(38, 34, 38)),
+    );
+    cp.circle_filled(ball_c, 2.8 * s, Color32::from_rgb(38, 34, 38));
+    cp.circle_filled(ball_c, 1.6 * s, Color32::WHITE);
 
     // Specular glass border
     painter.rect_stroke(
         rect,
         r,
-        Stroke::new(1.1, Color32::from_rgba_unmultiplied(255, 255, 255, 95)),
+        Stroke::new(1.1, Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
         StrokeKind::Inside,
     );
 }
