@@ -77,6 +77,10 @@ jobs:
             libxcb-shape0-dev \
             libxcb-xfixes0-dev \
             libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
             libwayland-dev \
             libgl1-mesa-dev \
             libegl1-mesa-dev \
@@ -138,9 +142,33 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          mkdir -p release-assets BlueOrb.AppDir/usr/bin
+          mkdir -p release-assets BlueOrb.AppDir/usr/bin BlueOrb.AppDir/usr/lib
           cp dist/BlueOrb/BlueOrb BlueOrb.AppDir/usr/bin/BlueOrb
           chmod +x BlueOrb.AppDir/usr/bin/BlueOrb
+          # Bundle runtime-dlopen'd XKB/X11/Wayland helper libs so the AppImage runs on minimal Linux systems (AppImageHub / Fedora / SteamOS)
+          for lib in \
+            libxkbcommon.so.0 \
+            libxkbcommon-x11.so.0 \
+            libxcb-xkb.so.1 \
+            libxcb-render.so.0 \
+            libxcb-shape.so.0 \
+            libxcb-xfixes.so.0 \
+            libXcursor.so.1 \
+            libXi.so.6 \
+            libXrandr.so.2 \
+            libXrender.so.1 \
+            libXfixes.so.3 \
+            libwayland-client.so.0 \
+            libwayland-cursor.so.0 \
+            libwayland-egl.so.1; do
+            src=$(ldconfig -p | awk -v name="$lib" '$1 == name && /x86-64/ { print $NF; exit }')
+            if [[ -n "${src:-}" && -f "$src" ]]; then
+              cp -L "$src" "BlueOrb.AppDir/usr/lib/$lib"
+              base="${lib%%.so*}.so"
+              ln -sf "$lib" "BlueOrb.AppDir/usr/lib/$base"
+            fi
+          done
+          ls -la BlueOrb.AppDir/usr/lib/
           cp dist/BlueOrb/AppIcon.png BlueOrb.AppDir/blueorb.png
           cp recomplauncher.json BlueOrb.AppDir/recomplauncher.json
           ln -sf blueorb.png BlueOrb.AppDir/.DirIcon
@@ -148,7 +176,7 @@ jobs:
           [Desktop Entry]
           Type=Application
           Name=BlueOrb
-          Comment=Native AOT Port for Pokemon Alpha Sapphire
+          Comment=Native AOT Port for Pokemon Alpha Sapphire & Omega Ruby
           Exec=BlueOrb
           Icon=blueorb
           Categories=Game;
@@ -157,6 +185,7 @@ jobs:
           cat > BlueOrb.AppDir/AppRun << 'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
+          export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           exec "$HERE/usr/bin/BlueOrb" "$@"
           EOF
           chmod +x BlueOrb.AppDir/AppRun
