@@ -2300,7 +2300,7 @@ pub fn draw_install_location_modal(
 
     let portable_preview = crate::storage::portable_data_dir()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "./BlueOrbData".to_owned());
+        .unwrap_or_else(|| "./BlueOrb".to_owned());
     let default_preview = crate::storage::system_default_data_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "System AppData".to_owned());
@@ -2600,11 +2600,27 @@ pub fn draw_mods_modal(
                                 } else {
                                     let mut toggle_idx: Option<(usize, bool)> = None;
                                     let mut remove_idx: Option<usize> = None;
+                                    let installed_icons: Vec<Option<egui::TextureId>> = runtime
+                                        .installed
+                                        .clone()
+                                        .iter()
+                                        .map(|m| {
+                                            runtime.mod_icon_id(
+                                                ctx,
+                                                &m.id,
+                                                Some(&m.install_path),
+                                                Some(&m.thumbnail_url),
+                                            )
+                                        })
+                                        .collect();
                                     for (idx, m) in runtime.installed.iter().enumerate() {
+                                        let icon_id = installed_icons.get(idx).copied().flatten();
                                         frosted_card(ui, inner_w, |ui, _| {
                                             ui.horizontal(|ui| {
+                                                draw_mod_icon_tile(ui, icon_id, &m.name);
+                                                ui.add_space(6.0);
                                                 ui.vertical(|ui| {
-                                                    ui.set_max_width((inner_w - 220.0).max(120.0));
+                                                    ui.set_max_width((inner_w - 270.0).max(120.0));
                                                     ui.add(
                                                         egui::Label::new(
                                                             RichText::new(&m.name).size(13.5).strong().color(TEXT_PRIMARY),
@@ -2765,10 +2781,18 @@ pub fn draw_mods_modal(
                                             let mut to_install: Option<crate::mods::OnlineMod> = None;
                                             for item in &page_data.mods {
                                                 let already = runtime.is_online_mod_installed(item.id);
+                                                let icon_id = runtime.mod_icon_id(
+                                                    ctx,
+                                                    &format!("gb_{}", item.id),
+                                                    None,
+                                                    Some(&item.thumbnail_url),
+                                                );
                                                 frosted_card(ui, inner_w, |ui, _| {
                                                     ui.horizontal(|ui| {
+                                                        draw_mod_icon_tile(ui, icon_id, &item.name);
+                                                        ui.add_space(6.0);
                                                         ui.vertical(|ui| {
-                                                            ui.set_max_width((inner_w - 190.0).max(120.0));
+                                                            ui.set_max_width((inner_w - 242.0).max(120.0));
                                                             ui.add(
                                                                 egui::Label::new(
                                                                     RichText::new(&item.name).size(13.2).strong().color(TEXT_PRIMARY),
@@ -2842,6 +2866,36 @@ pub fn draw_mods_modal(
                     }
                 });
         });
+}
+
+/// Draws a crisp Apple-style 42x42 rounded mod icon tile (with monogram fallback).
+fn draw_mod_icon_tile(ui: &mut Ui, tex_id: Option<egui::TextureId>, mod_name: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.painter().rect_filled(rect, CornerRadius::same(9), BG_WELL);
+    if let Some(id) = tex_id {
+        let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+        let mut mesh = egui::Mesh::with_texture(id);
+        mesh.add_rect_with_uv(rect.shrink(1.0), uv, Color32::WHITE);
+        ui.painter().add(egui::Shape::mesh(mesh));
+    } else {
+        let initial = mod_name
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map(|c| c.to_ascii_uppercase().to_string())
+            .unwrap_or_else(|| "M".to_owned());
+        ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(8), rgba(10, 132, 255, 34));
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            initial,
+            FontId::proportional(16.0),
+            SAPPHIRE_LIGHT,
+        );
+    }
+    ui.painter().rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, BORDER_STRONG), StrokeKind::Inside);
 }
 
 /// Opens a folder in the system file manager

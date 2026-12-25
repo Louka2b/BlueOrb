@@ -4,6 +4,7 @@
 //! and connects directly to GameBanana's public API v11 (`game_id = 5877`) to browse,
 //! search, download, extract, and toggle community mods in-app.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,6 +27,8 @@ pub struct ModInfo {
     #[serde(default)]
     pub source_url: String,
     #[serde(default)]
+    pub thumbnail_url: String,
+    #[serde(default)]
     pub enabled: bool,
     #[serde(skip)]
     pub install_path: PathBuf,
@@ -38,6 +41,7 @@ pub struct OnlineMod {
     pub author: String,
     pub category: String,
     pub profile_url: String,
+    pub thumbnail_url: String,
     pub likes: u64,
     pub views: u64,
     pub has_files: bool,
@@ -81,6 +85,9 @@ pub struct ModsRuntime {
     pub catalog_state: Arc<Mutex<CatalogState>>,
     pub install_state: Arc<Mutex<InstallJobState>>,
     pub needs_reload: Arc<Mutex<bool>>,
+    icon_textures: HashMap<String, egui::TextureHandle>,
+    pending_icons: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    requested_icons: HashSet<String>,
 }
 
 impl Default for ModsRuntime {
@@ -102,7 +109,80 @@ impl ModsRuntime {
             catalog_state: Arc::new(Mutex::new(CatalogState::Idle)),
             install_state: Arc::new(Mutex::new(InstallJobState::Idle)),
             needs_reload: Arc::new(Mutex::new(false)),
+            icon_textures: HashMap::new(),
+            pending_icons: Arc::new(Mutex::new(HashMap::new())),
+            requested_icons: HashSet::new(),
         }
+    }
+
+    /// Returns a cached square egui texture for a mod icon (loading from local disk or fetching
+    /// asynchronously from GameBanana's preview image URL without ever blocking the UI).
+    pub fn mod_icon_id(
+        &mut self,
+        ctx: &egui::Context,
+        key: &str,
+        local_dir: Option<&Path>,
+        url: Option<&str>,
+    ) -> Option<egui::TextureId> {
+        // Drain any newly fetched icon bytes into egui textures
+        if let Ok(mut pending) = self.pending_icons.try_lock() {
+            if !pending.is_empty() {
+                for (k, bytes) in pending.drain() {
+                    if let Some(img) = decode_square_thumbnail(&bytes) {
+                        let tex = ctx.load_texture(format!("mod_icon_{k}"), img, egui::TextureOptions::LINEAR);
+                        self.icon_textures.insert(k, tex);
+                    }
+                }
+            }
+        }
+
+        if let Some(tex) = self.icon_textures.get(key) {
+            return Some(tex.id());
+        }
+
+        if self.requested_icons.contains(key) {
+            return None;
+        }
+        self.requested_icons.insert(key.to_owned());
+
+        // 1. Try local cached icon inside the installed mod folder first
+        if let Some(dir) = local_dir {
+            let local_icon = dir.join("icon.img");
+            if let Ok(bytes) = fs::read(&local_icon) {
+                if let Some(img) = decode_square_thumbnail(&bytes) {
+                    let tex = ctx.load_texture(format!("mod_icon_{key}"), img, egui::TextureOptions::LINEAR);
+                    let id = tex.id();
+                    self.icon_textures.insert(key.to_owned(), tex);
+                    return Some(id);
+                }
+            }
+        }
+
+        // 2. Otherwise fetch asynchronously from the thumbnail URL
+        let Some(url_str) = url.filter(|u| !u.trim().is_empty()) else {
+            return None;
+        };
+        let url_owned = url_str.to_owned();
+        let key_owned = key.to_owned();
+        let pending = self.pending_icons.clone();
+        let ctx_clone = ctx.clone();
+        let save_to = local_dir.map(|d| d.join("icon.img"));
+
+        std::thread::Builder::new()
+            .name("blueorb-mod-icon".into())
+            .spawn(move || {
+                if let Some(bytes) = http_get_bytes(&url_owned) {
+                    if let Some(dest) = save_to {
+                        let _ = fs::write(dest, &bytes);
+                    }
+                    if let Ok(mut map) = pending.lock() {
+                        map.insert(key_owned, bytes);
+                    }
+                    ctx_clone.request_repaint();
+                }
+            })
+            .ok();
+        None
     }
 
     pub fn ensure_loaded(&mut self, data_dir: &Path) {
@@ -292,6 +372,7 @@ pub fn load_installed_mods(data_dir: &Path) -> Vec<ModInfo> {
                 version: "1.0".to_owned(),
                 description: String::new(),
                 source_url: String::new(),
+                thumbnail_url: String::new(),
                 enabled: true,
                 install_path: path,
             });
@@ -417,6 +498,40 @@ pub fn url_encode(input: &str) -> String {
         }
     }
     out
+}
+
+fn http_get_bytes(url: &str) -> Option<Vec<u8>> {
+    let out = silent_command(curl_program())
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            "15",
+            "-H",
+            "User-Agent: BlueOrb/1.0",
+            url,
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    Some(out.stdout)
+}
+
+fn decode_square_thumbnail(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let side = w.min(h);
+    let x = (w - side) / 2;
+    let y = (h - side) / 2;
+    let cropped = img.crop_imm(x, y, side, side);
+    let resized = cropped.resize_exact(84, 84, image::imageops::FilterType::Triangle).to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([84, 84], resized.as_raw()))
 }
 
 fn http_get_text(url: &str) -> Result<String, String> {
@@ -563,6 +678,7 @@ fn install_gamebanana_mod(
         &item.author,
         if chosen.version.is_empty() { "1.0" } else { &chosen.version },
         &item.profile_url,
+        &item.thumbnail_url,
     );
     let _ = fs::remove_dir_all(&work_dir);
     res
@@ -578,7 +694,7 @@ fn install_local_archive(archive_path: &Path, data_dir: &Path) -> Result<String,
         .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
         .collect();
     let mod_id = format!("local_{}", clean_id.trim_matches('_'));
-    extract_and_register_mod(archive_path, data_dir, &mod_id, &stem, "Local Import", "1.0", "")
+    extract_and_register_mod(archive_path, data_dir, &mod_id, &stem, "Local Import", "1.0", "", "")
 }
 
 fn extract_and_register_mod(
@@ -589,6 +705,7 @@ fn extract_and_register_mod(
     author: &str,
     version: &str,
     source_url: &str,
+    thumbnail_url: &str,
 ) -> Result<String, String> {
     let lower = archive_path
         .file_name()
@@ -634,9 +751,15 @@ fn extract_and_register_mod(
         version: version.to_owned(),
         description: String::new(),
         source_url: source_url.to_owned(),
+        thumbnail_url: thumbnail_url.to_owned(),
         enabled: true,
-        install_path: mod_dir,
+        install_path: mod_dir.clone(),
     };
+    if !thumbnail_url.is_empty() {
+        if let Some(bytes) = http_get_bytes(thumbnail_url) {
+            let _ = fs::write(mod_dir.join("icon.img"), bytes);
+        }
+    }
     save_mod_metadata(&info)?;
     sync_active_mods(data_dir)?;
     Ok(format!("Installed '{name}'!"))
@@ -1025,12 +1148,28 @@ pub fn parse_gamebanana_catalog(json: &str, page: u32) -> Option<CatalogPage> {
             let likes = rec.get("_nLikeCount").and_then(JsonVal::as_u64).unwrap_or(0);
             let views = rec.get("_nViewCount").and_then(JsonVal::as_u64).unwrap_or(0);
             let has_files = rec.get("_bHasFiles").and_then(JsonVal::as_bool).unwrap_or(true);
+            let thumbnail_url = rec
+                .get("_aPreviewMedia")
+                .and_then(|pm| pm.get("_aImages"))
+                .and_then(JsonVal::as_arr)
+                .and_then(|arr| arr.first())
+                .and_then(|img| {
+                    let base = img.get("_sBaseUrl").and_then(JsonVal::as_str)?;
+                    let file = img
+                        .get("_sFile100")
+                        .and_then(JsonVal::as_str)
+                        .or_else(|| img.get("_sFile220").and_then(JsonVal::as_str))
+                        .or_else(|| img.get("_sFile").and_then(JsonVal::as_str))?;
+                    Some(format!("{}/{file}", base.trim_end_matches('/')))
+                })
+                .unwrap_or_default();
             mods.push(OnlineMod {
                 id,
                 name: name.to_owned(),
                 author,
                 category,
                 profile_url,
+                thumbnail_url,
                 likes,
                 views,
                 has_files,
@@ -1088,7 +1227,15 @@ mod tests {
                     "_nLikeCount": 42,
                     "_nViewCount": 1200,
                     "_aSubmitter": { "_sName": "TrainerAlex" },
-                    "_aRootCategory": { "_sName": "Gameplay" }
+                    "_aRootCategory": { "_sName": "Gameplay" },
+                    "_aPreviewMedia": {
+                        "_aImages": [
+                            {
+                                "_sBaseUrl": "https:\/\/images.gamebanana.com\/img\/ss\/mods",
+                                "_sFile100": "100-90_preview.jpg"
+                            }
+                        ]
+                    }
                 }
             ]
         }"#;
@@ -1100,6 +1247,7 @@ mod tests {
         assert_eq!(page.mods[0].name, "Shiny Lock Removal");
         assert_eq!(page.mods[0].author, "TrainerAlex");
         assert_eq!(page.mods[0].profile_url, "https://gamebanana.com/mods/486570");
+        assert_eq!(page.mods[0].thumbnail_url, "https://images.gamebanana.com/img/ss/mods/100-90_preview.jpg");
     }
 
     #[test]

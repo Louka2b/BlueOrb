@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 const LOCATION_FILE_NAME: &str = "blueorb_location.txt";
-const PORTABLE_DATA_SUBDIR: &str = "BlueOrbData";
+const PORTABLE_DATA_SUBDIR: &str = "BlueOrb";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallMode {
@@ -66,7 +66,7 @@ pub fn portable_data_dir() -> Option<PathBuf> {
     executable_dir().map(|d| d.join(PORTABLE_DATA_SUBDIR))
 }
 
-/// Standard OS data directory (`%APPDATA%\zakuro`, `~/Library/Application Support/zakuro`, `~/.local/share/zakuro`).
+/// Standard OS data directory (`%APPDATA%\BlueOrb`, `~/Library/Application Support/BlueOrb`, `~/.local/share/BlueOrb`).
 pub fn system_default_data_dir() -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let dir = if cfg!(windows) {
@@ -76,7 +76,31 @@ pub fn system_default_data_dir() -> Option<PathBuf> {
     } else {
         var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
     };
+    dir.map(|d| d.join(PORTABLE_DATA_SUBDIR))
+}
+
+fn legacy_zakuro_data_dir() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = if cfg!(windows) {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library/Application Support"))
+    } else {
+        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
+    };
     dir.map(|d| d.join("zakuro"))
+}
+
+fn legacy_recomp_lib_dir() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = if cfg!(windows) {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library/Application Support"))
+    } else {
+        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
+    };
+    dir.map(|d| d.join("3dsrecomp"))
 }
 
 /// Standard OS config directory where the location pointer is kept when `<exe_dir>` is read-only.
@@ -141,8 +165,18 @@ pub fn resolve_root_for_mode(mode: &InstallMode) -> PathBuf {
             .unwrap_or_else(|| PathBuf::from(PORTABLE_DATA_SUBDIR)),
         InstallMode::Default => system_default_data_dir()
             .or_else(portable_data_dir)
-            .unwrap_or_else(|| PathBuf::from("zakuro")),
-        InstallMode::Custom(path) => path.clone(),
+            .unwrap_or_else(|| PathBuf::from(PORTABLE_DATA_SUBDIR)),
+        InstallMode::Custom(path) => {
+            let already_named = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(PORTABLE_DATA_SUBDIR));
+            if already_named {
+                path.clone()
+            } else {
+                path.join(PORTABLE_DATA_SUBDIR)
+            }
+        }
     }
 }
 
@@ -219,7 +253,11 @@ pub fn init(cli_data_override: Option<&Path>) -> StorageState {
     let has_legacy = legacy_system_settings_path().is_some_and(|p| p.is_file());
     let root_dir = system_default_data_dir()
         .or_else(portable_data_dir)
-        .unwrap_or_else(|| PathBuf::from("zakuro"));
+        .unwrap_or_else(|| PathBuf::from(PORTABLE_DATA_SUBDIR));
+
+    if has_legacy {
+        migrate_legacy_to_blueorb_dir(&root_dir);
+    }
 
     let st = StorageState {
         mode: InstallMode::Default,
@@ -230,17 +268,42 @@ pub fn init(cli_data_override: Option<&Path>) -> StorageState {
     st
 }
 
-fn apply_runtime_state(state: &StorageState) {
-    // Only set BLUEORB_DATA_DIR when using Portable or Custom mode;
-    // in Default mode, keep standard zakuro paths (or set BLUEORB_DATA_DIR when configured)
-    match &state.mode {
-        InstallMode::Portable | InstallMode::Custom(_) => {
-            std::env::set_var("BLUEORB_DATA_DIR", &state.root_dir);
-        }
-        InstallMode::Default => {
-            std::env::remove_var("BLUEORB_DATA_DIR");
+/// Migrates saves, settings, mods, and compiled libraries from older scattered `zakuro`/`3dsrecomp`
+/// folders into the unified `BlueOrb/` folder on first upgrade (non-destructive copy).
+fn migrate_legacy_to_blueorb_dir(target_root: &Path) {
+    let _ = fs::create_dir_all(target_root);
+    if let Some(old_settings) = legacy_system_settings_path() {
+        let new_settings = target_root.join("settings.toml");
+        if old_settings.is_file() && !new_settings.exists() {
+            let _ = fs::copy(&old_settings, &new_settings);
         }
     }
+    if let Some(old_zakuro) = legacy_zakuro_data_dir() {
+        let old_user = old_zakuro.join("user");
+        let new_user = target_root.join("user");
+        if old_user.is_dir() && !new_user.exists() {
+            let _ = copy_dir_recursive(&old_user, &new_user);
+        }
+        let old_mods = old_zakuro.join("mods");
+        let new_mods = target_root.join("mods");
+        if old_mods.is_dir() && !new_mods.exists() {
+            let _ = copy_dir_recursive(&old_mods, &new_mods);
+        }
+    }
+    if let Some(old_recomp) = legacy_recomp_lib_dir() {
+        let new_build = target_root.join("build");
+        if old_recomp.is_dir() && !new_build.exists() {
+            let _ = copy_dir_recursive(&old_recomp, &new_build);
+        }
+    }
+}
+
+fn apply_runtime_state(state: &StorageState) {
+    // Always unify all BlueOrb files (build/, mods/, user/, cache/, settings.toml) inside state.root_dir
+    std::env::set_var("BLUEORB_DATA_DIR", &state.root_dir);
+    let _ = fs::create_dir_all(state.root_dir.join("build"));
+    let _ = fs::create_dir_all(state.root_dir.join("mods"));
+    let _ = fs::create_dir_all(state.root_dir.join("user"));
     if let Ok(mut guard) = ACTIVE_STATE.write() {
         *guard = Some(state.clone());
     }
@@ -267,21 +330,16 @@ pub fn active_data_dir() -> Option<PathBuf> {
     system_default_data_dir()
 }
 
-/// Returns the settings.toml path for the active storage mode.
-/// - Portable / Custom: `<root_dir>/settings.toml`
-/// - Default: standard OS config path (`%APPDATA%\zakuro\settings.toml`, `~/.config/zakuro/settings.toml`, etc.)
+/// Returns the settings.toml path inside the unified BlueOrb installation folder.
 pub fn active_settings_path() -> Option<PathBuf> {
     if let Ok(guard) = ACTIVE_STATE.read() {
         if let Some(st) = guard.as_ref() {
-            match &st.mode {
-                InstallMode::Portable | InstallMode::Custom(_) => {
-                    return Some(st.root_dir.join("settings.toml"));
-                }
-                InstallMode::Default => return legacy_system_settings_path(),
-            }
+            return Some(st.root_dir.join("settings.toml"));
         }
     }
-    legacy_system_settings_path()
+    system_default_data_dir()
+        .map(|d| d.join("settings.toml"))
+        .or_else(legacy_system_settings_path)
 }
 
 /// Persists the chosen installation mode, creates the target folder, optionally copies saves if
@@ -325,12 +383,14 @@ pub fn set_install_mode(mode: InstallMode) -> Result<StorageState, String> {
         return Err("Could not save installation location preference.".to_owned());
     }
 
-    // Safely copy existing saves (`user/`) if switching to a fresh folder so saves are never lost
+    // Safely copy existing saves (`user/`), `mods/`, and compiled `build/` if switching to a fresh folder
     if previous.root_dir != new_root {
-        let old_user = previous.root_dir.join("user");
-        let new_user = new_root.join("user");
-        if old_user.is_dir() && !new_user.exists() {
-            let _ = copy_dir_recursive(&old_user, &new_user);
+        for sub in ["user", "mods", "build"] {
+            let old_sub = previous.root_dir.join(sub);
+            let new_sub = new_root.join(sub);
+            if old_sub.is_dir() && !new_sub.exists() {
+                let _ = copy_dir_recursive(&old_sub, &new_sub);
+            }
         }
     }
 
