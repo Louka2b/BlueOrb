@@ -17,6 +17,8 @@ const ZAKURO_STEAM_CONTROLLER_RS: &str = include_str!("zakuro_steam_controller.r
 const ZAKURO_MACOS_GC_RS: &str = include_str!("zakuro_macos_gc.rs");
 const ZAKURO_ROM_MODS_RS: &str = include_str!("zakuro_rom_mods.rs");
 const ZAKURO_CONTROLLER_UI_RS: &str = include_str!("zakuro_controller_ui.rs");
+const ZAKURO_LAUNCHER_UI_RS: &str = include_str!("zakuro_launcher_ui.rs");
+const ZAKURO_POKEBANK_RS: &str = include_str!("zakuro_pokebank.rs");
 const ZAKURO_MODS_RS: &str = include_str!("mods.rs");
 const ZAKURO_STORAGE_RS: &str = include_str!("zakuro_storage.rs");
 const CTRL_STEAM_DECK_PNG: &[u8] = include_bytes!("controllers/steam_deck.png");
@@ -179,7 +181,7 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
             ),
             (
                 "        } else if let Some(rom) = self.options.rom.clone() {\n",
-                "        } else if let Some(rom) = self.options.game.clone() {\n            self.accept_rom_file(PathBuf::from(rom));\n        } else if let Some(rom) = self.options.rom.clone() {\n",
+                "        } else if let Some(rom) = self.options.game.clone() {\n            self.accept_rom_file(PathBuf::from(rom), None);\n        } else if let Some(rom) = self.options.rom.clone() {\n",
             ),
             (
                 "        for id in ids {\n            if let Some(lib)",
@@ -199,7 +201,7 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
             ),
             (
                 "        self.active = self.settings.for_game(program_id);\n        let started = self.start_game(path);",
-                "        self.active = self.settings.for_game(program_id);\n        if let Some(dir) = self.data_dir.as_deref() {\n            if let Err(err) = mods::sync_active_mods(dir) {\n                log::warn!(\"mods sync skipped: {err}\");\n            }\n        }\n        if let Some(pid) = program_id {\n            if let Err(err) = rom_mods::sync_oras_save_language(self.data_dir.as_deref(), pid, self.active.language.code()) {\n                log::warn!(\"ORAS save language sync skipped: {err}\");\n            }\n        }\n        let started = self.start_game(path);",
+                "        self.active = self.settings.for_game(program_id);\n        if let Some(dir) = self.data_dir.as_deref() {\n            let sync_res = match program_id {\n                Some(pid) => mods::sync_active_mods_for_title(dir, pid),\n                None => mods::sync_active_mods(dir),\n            };\n            if let Err(err) = sync_res {\n                log::warn!(\"mods sync skipped: {err}\");\n            }\n        }\n        if let Some(pid) = program_id {\n            if let Err(err) = rom_mods::sync_oras_save_language(self.data_dir.as_deref(), pid, self.active.language.code()) {\n                log::warn!(\"ORAS save language sync skipped: {err}\");\n            }\n        }\n        let started = self.start_game(path);",
             ),
         ],
     )
@@ -402,8 +404,10 @@ fn patch_recomp_incremental(recomp_repo: &Path) -> Result<(), String> {
         if !src.contains("BLUEORB_INCREMENTAL_OBJ") {
             let needle = "                let path = dir.join(source);\n                let mut command = compiler.command();";
             let replacement = r#"                let path = dir.join(source);
-                // BLUEORB_INCREMENTAL_OBJ: réutiliser l'objet .o déjà compilé s'il est à jour
+                // BLUEORB_INCREMENTAL_OBJ: réutiliser l'objet .o déjà compilé s'il est à jour (reprise auto après interruption)
                 let obj_path = path.with_extension("o");
+                let obj_tmp = path.with_extension("o.tmp");
+                let _ = std::fs::remove_file(&obj_tmp);
                 let up_to_date = std::fs::metadata(&obj_path)
                     .and_then(|om| Ok((om.len(), om.modified()?)))
                     .and_then(|(olen, otime)| Ok(olen > 64 && otime >= std::fs::metadata(&path)?.modified()?))
@@ -422,6 +426,11 @@ fn patch_recomp_incremental(recomp_repo: &Path) -> Result<(), String> {
 
             if src.contains(needle) {
                 src = src.replace(needle, replacement);
+                // Write to .o.tmp and atomically rename to .o on success so killed builds never corrupt .o cache
+                src = src.replace(
+                    "                    .arg(\"-o\")\n                    .arg(path.with_extension(\"o\"))\n                    .status();\n                if !status.is_ok_and(|s| s.success()) {",
+                    "                    .arg(\"-o\")\n                    .arg(&obj_tmp)\n                    .status();\n                let ok = status.is_ok_and(|s| s.success()) && std::fs::rename(&obj_tmp, &obj_path).is_ok();\n                if !ok {\n                    let _ = std::fs::remove_file(&obj_tmp);",
+                );
                 fs::write(&compile_rs, &src).map_err(|e| e.to_string())?;
             }
         }
@@ -525,7 +534,110 @@ D2000000 00000000\n\
 60 FPS | rev3 | Reshiban | Runs game logic at 2x speed.\n\
 28C650C1 00000000";
 
+    let target_x = "= 0004000000055D00 Pokémon X (USA)\n60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n28C61A85 00000000";
+    let updated_x = "= 0004000000055D00 Pokémon X (USA)\n\
+No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
+D3000000 00000000\n\
+00361D34 00000000\n\
+00361D38 00000000\n\
+D2000000 00000000\n\
+No Outlines (HD) | update 1.5 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.5).\n\
+D3000000 00000000\n\
+00362ED8 00000000\n\
+00362EDC 00000000\n\
+D2000000 00000000\n\
+60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n\
+28C61A85 00000000";
+
+    let target_y = "= 0004000000055E00 Pokémon Y (USA)\n60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n28C61A85 00000000";
+    let updated_y = "= 0004000000055E00 Pokémon Y (USA)\n\
+No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
+D3000000 00000000\n\
+00361D34 00000000\n\
+00361D38 00000000\n\
+D2000000 00000000\n\
+No Outlines (HD) | update 1.5 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.5).\n\
+D3000000 00000000\n\
+00362ED8 00000000\n\
+00362EDC 00000000\n\
+D2000000 00000000\n\
+60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n\
+28C61A85 00000000";
+
+    let target_sun = "= 0004000000164800 Pokémon Sun (USA)\n60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\nD3000000 30000000\n2417E569 00000000\nD2000000 00000000";
+    let updated_sun = "= 0004000000164800 Pokémon Sun (USA)\n\
+No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
+D3000000 00000000\n\
+0041B748 E320F000\n\
+D2000000 00000000\n\
+No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.1/1.2).\n\
+D3000000 00000000\n\
+0041CFCC E320F000\n\
+D2000000 00000000\n\
+60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n\
+D3000000 30000000\n\
+2417E569 00000000\n\
+D2000000 00000000\n\n\
+= 0004000000175E00 Pokémon Moon (USA)\n\
+No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
+D3000000 00000000\n\
+0041B748 E320F000\n\
+D2000000 00000000\n\
+No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.1/1.2).\n\
+D3000000 00000000\n\
+0041CFCC E320F000\n\
+D2000000 00000000\n\
+60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n\
+D3000000 30000000\n\
+2417E569 00000000\n\
+D2000000 00000000";
+
+    let target_usun = "= 00040000001B5000 Pokémon Ultra Sun (USA)\n60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\nD3000000 30000000\n23F67FE9 00000000\nD2000000 00000000";
+    let updated_usun = "= 00040000001B5000 Pokémon Ultra Sun (USA)\n\
+No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
+D3000000 00000000\n\
+0042E2B8 E320F000\n\
+D2000000 00000000\n\
+No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.2).\n\
+D3000000 00000000\n\
+0042FBA4 E320F000\n\
+D2000000 00000000\n\
+60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n\
+D3000000 30000000\n\
+23F67FE9 00000000\n\
+D2000000 00000000";
+
+    let target_umoon = "= 00040000001B5100 Pokémon Ultra Moon (USA)\n60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\nD3000000 30000000\n23F67FE9 00000000\nD2000000 00000000";
+    let updated_umoon = "= 00040000001B5100 Pokémon Ultra Moon (USA)\n\
+No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
+D3000000 00000000\n\
+0042E2B8 E320F000\n\
+D2000000 00000000\n\
+No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.2).\n\
+D3000000 00000000\n\
+0042FBA8 E320F000\n\
+D2000000 00000000\n\
+60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\n\
+D3000000 30000000\n\
+23F67FE9 00000000\n\
+D2000000 00000000";
+
     let mut next = src;
+    if next.contains(target_x) {
+        next = next.replace(target_x, updated_x);
+    }
+    if next.contains(target_y) {
+        next = next.replace(target_y, updated_y);
+    }
+    if next.contains(target_sun) {
+        next = next.replace(target_sun, updated_sun);
+    }
+    if next.contains(target_usun) {
+        next = next.replace(target_usun, updated_usun);
+    }
+    if next.contains(target_umoon) {
+        next = next.replace(target_umoon, updated_umoon);
+    }
     if next.contains(target_or) {
         next = next.replace(target_or, updated_or);
     }
@@ -1052,6 +1164,25 @@ pub fn top_aspect_scale() -> f32 {
         }
     }
 
+    // 3g. `zakuro-gpu/src/backend/vulkan_overlay.rs`: bump overlay descriptor pool capacity (256 -> 4096)
+    // so browsing large Pokémon Bank Living Dexes (807+ sprites) never hits ERROR_OUT_OF_POOL_MEMORY.
+    let vk_overlay_rs = zakuro_repo
+        .join("crates")
+        .join("zakuro-gpu")
+        .join("src")
+        .join("backend")
+        .join("vulkan_overlay.rs");
+    if vk_overlay_rs.exists() {
+        let src = read_lf(&vk_overlay_rs).map_err(|e| e.to_string())?;
+        if src.contains("const MAX_TEXTURES: u32 = 256;") {
+            let next = src.replace(
+                "const MAX_TEXTURES: u32 = 256;",
+                "const MAX_TEXTURES: u32 = 4096;",
+            );
+            fs::write(&vk_overlay_rs, next).map_err(|e| e.to_string())?;
+        }
+    }
+
     // Preserve overlay DPI / coordinate space when dragging between displays (Retina 2x <-> 1080p 1x)
     let zakuro_gpu = zakuro_repo.join("crates").join("zakuro-gpu");
     let gpu_mod_rs = zakuro_gpu.join("src").join("backend").join("mod.rs");
@@ -1226,11 +1357,11 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
         if !src.contains("blueorb_rom") {
             src = src.replace(
                 "    pub games: Option<PathBuf>,",
-                "    pub games: Option<PathBuf>,\n    pub blueorb_rom: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_rom_as: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_rom_or: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_update: Option<PathBuf>,",
+                "    pub games: Option<PathBuf>,\n    pub blueorb_rom: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_rom_as: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_rom_or: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_update: Option<PathBuf>,\n    #[serde(default)]\n    pub blueorb_library_roms: std::collections::BTreeMap<String, PathBuf>,\n    #[serde(default)]\n    pub blueorb_library_updates: std::collections::BTreeMap<String, PathBuf>,\n    #[serde(default)]\n    pub selected_title_id: u64,\n    #[serde(default)]\n    pub app_language: u8,\n    #[serde(default = \"blueorb_true\")]\n    pub fetch_boxart_covers: bool,",
             );
             src = src.replace(
                 "            games: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 3,",
-                "            games: None,\n            blueorb_rom: None,\n            blueorb_rom_as: None,\n            blueorb_rom_or: None,\n            blueorb_update: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 5,",
+                "            games: None,\n            blueorb_rom: None,\n            blueorb_rom_as: None,\n            blueorb_rom_or: None,\n            blueorb_update: None,\n            blueorb_library_roms: std::collections::BTreeMap::new(),\n            blueorb_library_updates: std::collections::BTreeMap::new(),\n            selected_title_id: 0,\n            app_language: 0,\n            fetch_boxart_covers: true,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 5,",
             );
             src = src.replace(
                 "            filter: Filter::Smooth,",
@@ -1238,7 +1369,7 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
             );
             src = src.replace(
                 "            enhancements: std::collections::BTreeMap::new(),",
-                "            enhancements: std::collections::BTreeMap::from([\n                (\"000400000011C500\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"000400000011C400\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n            ]),",
+                "            enhancements: std::collections::BTreeMap::from([\n                (\"000400000011C500\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"000400000011C400\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"0004000000055D00\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"0004000000055E00\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"0004000000164800\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"0004000000175E00\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"00040000001B5000\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n                (\"00040000001B5100\".to_owned(), vec![\"No Outlines (HD)\".to_owned()]),\n            ]),",
             );
         }
         if !src.contains("SeparateWindows") {
@@ -1470,6 +1601,8 @@ impl Hotkeys {
     fs::write(ctrl_dir.join("switch_pro.png"), CTRL_SWITCH_PRO_PNG).map_err(|e| e.to_string())?;
     fs::write(ctrl_dir.join("generic.png"), CTRL_GENERIC_PNG).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("controller_ui.rs"), ZAKURO_CONTROLLER_UI_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("launcher_ui.rs"), ZAKURO_LAUNCHER_UI_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("pokebank.rs"), ZAKURO_POKEBANK_RS).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("mods.rs"), ZAKURO_MODS_RS).map_err(|e| e.to_string())?;
 
     let zakuro_pkg_toml = zakuro_repo.join("crates").join("zakuro").join("Cargo.toml");
@@ -2067,6 +2200,8 @@ impl Hotkeys {
                     ui.add_space(14.0);
 
                     let scroll_h = (panel_h - 116.0).max(160.0);
+                    let mut effective = settings.for_game(program_id);
+                    let before_effective = effective.clone();
                     egui::ScrollArea::vertical()
                         .id_salt("blueorb_pause_scroll")
                         .max_height(scroll_h)
@@ -2090,20 +2225,20 @@ impl Hotkeys {
                                 1 => crate::controller_ui::draw_video_tab(
                                     ui,
                                     body_w,
-                                    settings,
+                                    &mut effective,
                                     active_layout,
                                     active_top_shape,
                                     true,
                                     cheats,
                                     &mut actions,
                                 ),
-                                2 => crate::controller_ui::draw_audio_tab(ui, body_w, settings),
+                                2 => crate::controller_ui::draw_audio_tab(ui, body_w, &mut effective),
                                 3 => crate::controller_ui::draw_controllers_tab(
                                     ui,
                                     body_w,
                                     &self.connected_controllers,
                                     &mut self.controller_ui,
-                                    settings,
+                                    &mut effective,
                                     &mut self.rebinding,
                                     &mut self.rebinding_pad,
                                     &mut self.rebinding_hotkey,
@@ -2123,7 +2258,7 @@ impl Hotkeys {
                                 _ => crate::controller_ui::draw_general_tab(
                                     ui,
                                     body_w,
-                                    settings,
+                                    &mut effective,
                                     &self.update_status,
                                     self.discord_state,
                                     &mut actions,
@@ -2131,39 +2266,100 @@ impl Hotkeys {
                             }
                             ui.add_space(8.0);
                         });
+
+                    if effective != before_effective {
+                        if let Some(pid) = program_id {
+                            // Save per-game video/language/engine overrides strictly to this title's profile
+                            let own = settings.per_game.entry(game_key(pid)).or_default();
+                            if effective.resolution != before_effective.resolution {
+                                own.resolution = Some(effective.resolution);
+                            }
+                            if effective.hardware_rasterizer != before_effective.hardware_rasterizer {
+                                own.hardware_rasterizer = Some(effective.hardware_rasterizer);
+                            }
+                            if effective.texture_packs != before_effective.texture_packs {
+                                own.texture_packs = Some(effective.texture_packs);
+                            }
+                            if effective.frame_interpolation != before_effective.frame_interpolation {
+                                own.frame_interpolation = Some(effective.frame_interpolation);
+                            }
+                            if effective.fast_forward_speed != before_effective.fast_forward_speed {
+                                own.fast_forward_speed = Some(effective.fast_forward_speed);
+                            }
+                            if effective.scale != before_effective.scale {
+                                own.scale = Some(effective.scale);
+                            }
+                            if effective.layout != before_effective.layout {
+                                own.layout = Some(effective.layout);
+                            }
+                            if effective.orientation != before_effective.orientation {
+                                own.orientation = Some(effective.orientation);
+                            }
+                            if effective.filter != before_effective.filter {
+                                own.filter = Some(effective.filter);
+                            }
+                            if effective.integer_scale != before_effective.integer_scale {
+                                own.integer_scale = Some(effective.integer_scale);
+                            }
+                            if effective.top_shape != before_effective.top_shape {
+                                own.top_shape = Some(effective.top_shape);
+                            }
+                            if effective.stereo != before_effective.stereo {
+                                own.stereo = Some(effective.stereo);
+                            }
+                            if effective.depth_3d != before_effective.depth_3d {
+                                own.depth_3d = Some(effective.depth_3d);
+                            }
+                            if effective.language != before_effective.language {
+                                own.language = Some(effective.language);
+                            }
+                            if effective.recompiled != before_effective.recompiled {
+                                own.recompiled = Some(effective.recompiled);
+                            }
+                        }
+                        // Propagate shared hardware/UI settings back to global settings
+                        settings.renderer = effective.renderer;
+                        settings.swap_eyes = effective.swap_eyes;
+                        settings.volume = effective.volume;
+                        settings.mute = effective.mute;
+                        settings.show_fps = effective.show_fps;
+                        settings.camera = effective.camera;
+                        settings.camera_picture = effective.camera_picture;
+                        settings.microphone = effective.microphone;
+                        settings.keys = effective.keys;
+                        settings.pad = effective.pad;
+                        settings.hotkeys = effective.hotkeys;
+                        settings.stick_deadzone = effective.stick_deadzone;
+                        settings.vibration_enabled = effective.vibration_enabled;
+                        settings.vibration_intensity = effective.vibration_intensity;
+                        settings.glyph_style = effective.glyph_style;
+                        settings.controller_profile = effective.controller_profile;
+                        settings.controller_model_override = effective.controller_model_override;
+                        settings.active_controller_id = effective.active_controller_id;
+                        settings.auto_update = effective.auto_update;
+                        settings.discord_rpc = effective.discord_rpc;
+                        settings.discord_client_id = effective.discord_client_id;
+                        settings.oras_include_omega_ruby = effective.oras_include_omega_ruby;
+                        settings.oras_level_trade_evos = effective.oras_level_trade_evos;
+                        actions.push(Action::Settings);
+                    }
                 });
             });
 
-        if *settings != before_settings {
-            if let Some(pid) = program_id {
-                if let Some(own) = settings.per_game.get_mut(&game_key(pid)) {
-                    if own.resolution.is_some() {
-                        own.resolution = Some(settings.resolution);
-                    }
-                    if own.frame_interpolation.is_some() {
-                        own.frame_interpolation = Some(settings.frame_interpolation);
-                    }
-                    if own.fast_forward_speed.is_some() {
-                        own.fast_forward_speed = Some(settings.fast_forward_speed);
-                    }
-                    if own.scale.is_some() {
-                        own.scale = Some(settings.scale);
-                    }
-                    if own.filter.is_some() {
-                        own.filter = Some(settings.filter);
-                    }
-                    if own.integer_scale.is_some() {
-                        own.integer_scale = Some(settings.integer_scale);
-                    }
-                    // Always apply language setting, even if not previously set
-                    own.language = Some(settings.language);
-                }
-            }
-            actions.push(Action::Settings);
-        }
+        let _ = before_settings;
         crate::controller_ui::draw_feedback_modal(&ctx, &mut self.feedback_open, &mut self.feedback_copied_at);
         let data_dir = crate::storage::active_data_dir().unwrap_or_else(|| std::path::PathBuf::from("BlueOrbData"));
-        crate::controller_ui::draw_mods_modal(&ctx, &mut self.mods_open, &mut self.mods, &data_dir);
+        let active_tid = program_id.unwrap_or_else(|| crate::launcher_ui::active_selected_title(settings));
+        let active_spec = crate::launcher_ui::spec_for_title(active_tid);
+        crate::controller_ui::draw_mods_modal(
+            &ctx,
+            &mut self.mods_open,
+            &mut self.mods,
+            &data_dir,
+            active_tid,
+            active_spec.full_name,
+            active_spec.gamebanana_id,
+        );
         actions
     }
 
@@ -2214,17 +2410,29 @@ impl Hotkeys {
                     ui.set_min_width(inner_w);
                     ui.set_max_width(inner_w);
 
-                    // ORAS Top Navigation Bar
+                    // Launcher App Settings Navigation Bar (App & Artwork + Controllers; in-game settings are per-game!)
+                    if self.settings_tab != 0 && self.settings_tab != 3 {
+                        self.settings_tab = 0;
+                    }
+                    let fr = settings.app_language == 1;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Settings").size(18.5).strong().color(Color32::WHITE));
+                        ui.label(
+                            RichText::new(if fr { "Paramètres BlueOrb" } else { "App Settings" })
+                                .size(18.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
                         ui.add_space(14.0);
-                        let tabs = [(0u8, "General"), (1, "Video"), (2, "Audio"), (3, "Controllers")];
-                        let pill_w = (inner_w - 260.0).clamp(220.0, 380.0);
+                        let tabs = [
+                            (0u8, if fr { "App & Jaquettes" } else { "App & Artwork" }),
+                            (3u8, if fr { "Manettes" } else { "Controllers" }),
+                        ];
+                        let pill_w = (inner_w - 280.0).clamp(200.0, 320.0);
                         if let Some(t) = crate::controller_ui::segmented_pill(ui, pill_w, 32.0, self.settings_tab, &tabs, "top_settings_tabs") {
                             self.settings_tab = t;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::controller_ui::secondary_button(ui, 72.0, 30.0, "Done", true) {
+                            if crate::controller_ui::secondary_button(ui, 72.0, 30.0, if fr { "Fermer" } else { "Done" }, true) {
                                 close_requested = true;
                             }
                             ui.add_space(10.0);
@@ -2247,7 +2455,7 @@ impl Hotkeys {
                         .show(ui, |ui| {
                             let width = (ui.available_width() - 8.0).max(260.0);
                             match self.settings_tab {
-                                0 => crate::controller_ui::draw_general_tab(
+                                0 => crate::controller_ui::draw_app_settings_tab(
                                     ui,
                                     width,
                                     settings,
@@ -2462,12 +2670,12 @@ impl Hotkeys {
                 std::process::exit(1);
             }
         } else if let Some(rom) = self.settings.blueorb_rom.clone().filter(|p| p.is_file()) {
-            self.accept_rom_file(rom);
+            self.accept_rom_file(rom, None);
         }"#;
             src = src.replace(start_needle, start_rep);
 
             let set_layout_needle = "    fn set_layout(&mut self, layout: Screens) {";
-            let set_layout_rep = r#"    fn accept_rom_file(&mut self, path: PathBuf) {
+            let set_layout_rep = r#"    fn accept_rom_file(&mut self, path: PathBuf, expected_title: Option<u64>) {
         let title = match zakuro_fs::Title::load(&path) {
             Ok(t) => t,
             Err(err) => {
@@ -2478,7 +2686,35 @@ impl Hotkeys {
             }
         };
         let program_id = title.program_id();
+        let Some(spec) = launcher_ui::POKEMON_3DS_GAMES.iter().find(|g| g.title_id == program_id) else {
+            self.menus.message = Some(format!(
+                "Unsupported ROM (Title ID {program_id:016X}).\n\nPlease select a decrypted Pokémon Alpha Sapphire, Omega Ruby, X, or Y ROM (.3ds)."
+            ));
+            return;
+        };
+        if spec.wip {
+            self.menus.message = Some(format!(
+                "{} ({program_id:016X}) is Work in Progress and not yet supported.\n\nCurrently supported: Pokémon Alpha Sapphire, Omega Ruby, X & Y.",
+                spec.full_name
+            ));
+            return;
+        }
+        if let Some(exp) = expected_title {
+            if exp != program_id {
+                let exp_spec = launcher_ui::spec_for_title(exp);
+                self.menus.message = Some(format!(
+                    "Wrong ROM selected!\n\nYou selected {} ({program_id:016X}), but the active game slot is {} ({exp:016X}).\n\nPlease pick the matching ROM or select {} first.",
+                    spec.full_name,
+                    exp_spec.full_name,
+                    spec.full_name,
+                ));
+                return;
+            }
+        }
+        let tid_hex = format!("{program_id:016X}");
         self.settings.blueorb_rom = Some(path.clone());
+        self.settings.selected_title_id = program_id;
+        self.settings.blueorb_library_roms.insert(tid_hex.clone(), path.clone());
         if program_id == rom_mods::AS_TITLE_ID {
             self.settings.blueorb_rom_as = Some(path.clone());
         } else if program_id == rom_mods::OR_TITLE_ID {
@@ -2489,8 +2725,7 @@ impl Hotkeys {
                 self.settings.games = Some(parent.to_path_buf());
             }
         }
-        let tid_hex = format!("{program_id:016X}");
-        if (program_id == 0x0004_0000_0011_C500 || program_id == 0x0004_0000_0011_C400)
+        if launcher_ui::POKEMON_3DS_GAMES.iter().any(|g| g.title_id == program_id)
             && !self.settings.enhancements.contains_key(&tid_hex)
         {
             self.settings.enhancements.insert(tid_hex, vec!["No Outlines (HD)".to_owned()]);
@@ -2509,9 +2744,27 @@ impl Hotkeys {
                 self.menus.message = Some(error);
             }
         } else {
-            self.menus.menu_open = false;
-            self.game = None;
-            self.recompile(vec![Wanted { program_id, path }], true);
+            self.request_recompile(Wanted { program_id, path });
+        }
+    }
+
+    fn request_recompile(&mut self, wanted: Wanted) {
+        self.menus.menu_open = false;
+        self.game = None;
+        let st = storage::current_state();
+        if prepare::managed_by_launcher() || !st.needs_first_run_prompt {
+            self.recompile(vec![wanted], true);
+        } else {
+            self.menus.install_loc_choice = match st.mode {
+                storage::InstallMode::Portable => 0,
+                storage::InstallMode::Default => 1,
+                storage::InstallMode::Custom(ref p) => {
+                    self.menus.install_loc_custom = Some(p.clone());
+                    2
+                }
+            };
+            self.pending_recompile = Some(wanted);
+            self.menus.install_loc_open = true;
         }
     }
 
@@ -2520,59 +2773,40 @@ impl Hotkeys {
             Ok(u) => u,
             Err(err) => {
                 self.menus.message = Some(format!(
-                    "Could not open game update ({err}).\n\nPlease select a decrypted Nintendo 3DS Update (.cia), such as Pokémon Alpha Sapphire Update 1.4."
+                    "Could not open game update ({err}).\n\nPlease select a decrypted Nintendo 3DS Update (.cia), such as ORAS 1.4, X/Y 1.5, or Sun/Moon/USUM 1.2."
                 ));
                 return;
             }
         };
-        if let Some(rom) = self.settings.blueorb_rom.as_ref().filter(|p| p.is_file()) {
-            if let Ok(title) = zakuro_fs::Title::load(rom) {
-                if (upd.title_id & 0xFFFF_FFFF) != (title.program_id() & 0xFFFF_FFFF) {
-                    self.menus.message = Some(format!(
-                        "This update ({:016X}) does not match the selected ROM ({:016X}).",
-                        upd.title_id,
-                        title.program_id()
-                    ));
-                    return;
-                }
-            }
-        }
+        let Some(spec) = launcher_ui::POKEMON_3DS_GAMES
+            .iter()
+            .find(|g| (g.title_id & 0xFFFF_FFFF) == (upd.title_id & 0xFFFF_FFFF))
+        else {
+            self.menus.message = Some(format!(
+                "Unsupported game update ({:016X}).\n\nPlease select a decrypted update (.cia) for one of the 8 supported 3DS Pokémon games.",
+                upd.title_id
+            ));
+            return;
+        };
+        let target_tid = spec.title_id;
         let ver = zakuro_fs::version_name(upd.version);
         let fname = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "update.cia".to_owned());
-        self.settings.blueorb_update = Some(path);
+        self.settings
+            .blueorb_library_updates
+            .insert(launcher_ui::title_key(target_tid), path);
+        self.settings.selected_title_id = target_tid;
         self.settings.save();
         self.menus.message = Some(format!(
-            "Game update v{ver} ({fname}) attached.\n\nIf the game was already compiled, click Recompile to apply the update (your saves stay untouched)."
+            "{} update v{ver} ({fname}) attached.\n\nIf the game was already compiled, click Recompile to apply the update (your saves stay untouched).",
+            spec.full_name
         ));
     }
 
-    fn apply_official_rom_icon(&self, rom_path: &Path) {
-        let Ok(title) = zakuro_fs::Title::load(rom_path) else { return };
-        let Some(smdh) = title.exefs_file("icon").and_then(library::Smdh::parse) else { return };
-        if smdh.icon.len() != 48 * 48 * 4 {
-            return;
-        }
-        let rgba64 = blueorb_upscale_smdh_rgba(&smdh.icon, 64);
-        if let Ok(win_icon) = winit::window::Icon::from_rgba(rgba64, 64, 64) {
-            if let Some(w) = &self.window {
-                w.set_window_icon(Some(win_icon.clone()));
-            }
-            if let Some(bw) = &self.bottom_window {
-                bw.set_window_icon(Some(win_icon));
-            }
-        }
-        let icon48 = smdh.icon;
-        let game_title = if smdh.name.is_empty() {
-            "Pokémon Alpha Sapphire".to_owned()
-        } else {
-            smdh.name
-        };
-        std::thread::spawn(move || {
-            blueorb_persist_official_bundle_icon(&icon48, &game_title);
-        });
+    fn apply_official_rom_icon(&self, _rom_path: &Path) {
+        // Multi-game launcher: keep BlueOrb's own app/window icon instead of overwriting it with a single game's icon.
     }
 
     /// Removes everything BlueOrb generated outside the app (native library, build cache, downloaded toolchain).
@@ -2615,7 +2849,7 @@ impl Hotkeys {
             }
         };
 
-        let mut ids: Vec<u64> = vec![0x0004_0000_0011_C500, 0x0004_0000_0011_C400];
+        let mut ids: Vec<u64> = launcher_ui::POKEMON_3DS_GAMES.iter().map(|g| g.title_id).collect();
         if let Some(rom) = self.settings.blueorb_rom.as_ref() {
             if let Ok(title) = zakuro_fs::Title::load(rom) {
                 ids.push(title.program_id());
@@ -2676,9 +2910,12 @@ impl Hotkeys {
         }"#;
             src = src.replace(set_layout_needle, set_layout_rep);
 
-            // Allow `start_game` to use explicitly selected `.cia` game update (e.g. Update 1.4)
+            // Allow `start_game` to use explicitly selected per-title `.cia` game update (never cross-contaminating other titles)
             let start_upd_needle = r#"        // a recording starts the clock at a known time, for playing it back"#;
-            let start_upd_rep = r#"        if let Some(explicit_update) = self.active.blueorb_update.clone().filter(|p| p.is_file()) {
+            let start_upd_rep = r#"        if let Some(explicit_update) = zakuro_fs::Title::load(path)
+            .ok()
+            .and_then(|t| launcher_ui::update_for_title(&self.active, t.program_id()))
+        {
             config.update = Some(explicit_update);
         }
         // a recording starts the clock at a known time, for playing it back"#;
@@ -2689,7 +2926,7 @@ impl Hotkeys {
             let update = game.update.as_ref().map(|update| update.path.as_path());
             self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain));
         }"#;
-            let next_recomp_rep = r#"        let explicit_upd = self.settings.blueorb_update.clone().filter(|p| p.is_file());
+            let next_recomp_rep = r#"        let explicit_upd = launcher_ui::update_for_title(&self.settings, wanted.program_id);
         if let Some(game) = self.library.games.iter().find(|game| game.path == wanted.path) {
             let update = explicit_upd.as_deref().or_else(|| game.update.as_ref().map(|update| update.path.as_path()));
             self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain));
@@ -2716,7 +2953,9 @@ impl Hotkeys {
             let poll_done_rep = r#"                Stage::Done => {
                     self.library.recompiled(program_id);
                     if self.game.is_none() {
-                        if let Some(rom) = self.settings.blueorb_rom.clone().filter(|p| p.is_file()) {
+                        if let Some(rom) = launcher_ui::rom_for_title(&self.settings, program_id)
+                            .or_else(|| self.settings.blueorb_rom.clone().filter(|p| p.is_file()))
+                        {
                             self.apply_official_rom_icon(&rom);
                             if let Err(error) = self.play(&rom) {
                                 self.menus.message = Some(error);
@@ -2763,7 +3002,7 @@ impl Hotkeys {
             // Glisser-déposer direct d'un fichier .3ds ou Update .cia sur la fenêtre principale !
             src = src.replace(
                 "            WindowEvent::RedrawRequested => self.step(event_loop),",
-                "            WindowEvent::DroppedFile(path) => {\n                if self.game.is_none() || self.menus.menu_open {\n                    let is_cia = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(\"cia\"));\n                    if is_cia {\n                        self.accept_update_file(path);\n                    } else {\n                        self.accept_rom_file(path);\n                    }\n                }\n            }\n            WindowEvent::RedrawRequested => self.step(event_loop),",
+                "            WindowEvent::DroppedFile(path) => {\n                if self.game.is_none() || self.menus.menu_open {\n                    let is_cia = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(\"cia\"));\n                    if is_cia {\n                        self.accept_update_file(path);\n                    } else {\n                        self.accept_rom_file(path, None);\n                    }\n                }\n            }\n            WindowEvent::RedrawRequested => self.step(event_loop),",
             );
 
             let key_needle = "                KeyCode::F9 => self.set_layout(self.active.layout.next()),";
@@ -2830,7 +3069,12 @@ impl Hotkeys {
                     .add_filter("Nintendo 3DS ROM (.3ds, .cci, .cxi)", &["3ds", "cci", "cxi"])
                     .pick_file();
                 if let Some(file) = picked {
-                    self.accept_rom_file(file);
+                    let expected = if self.game.is_some() {
+                        None
+                    } else {
+                        Some(launcher_ui::active_selected_title(&self.settings))
+                    };
+                    self.accept_rom_file(file, expected);
                 }
             }
             Action::PickUpdateFile => {
@@ -2843,6 +3087,8 @@ impl Hotkeys {
                 }
             }
             Action::ClearUpdateFile => {
+                let tid = launcher_ui::active_selected_title(&self.settings);
+                self.settings.blueorb_library_updates.remove(&launcher_ui::title_key(tid));
                 self.settings.blueorb_update = None;
                 self.settings.save();
             }
@@ -2867,6 +3113,16 @@ impl Hotkeys {
                             format!("Install location set to {} ({})", state.mode.label(), state.root_dir.display()),
                             Instant::now(),
                         ));
+                        if let Some(wanted) = self.pending_recompile.take() {
+                            let _ = rom_mods::sync_oras_mods(
+                                &wanted.path,
+                                wanted.program_id,
+                                self.data_dir.as_deref(),
+                                self.settings.oras_include_omega_ruby,
+                                self.settings.oras_level_trade_evos,
+                            );
+                            self.recompile(vec![wanted], true);
+                        }
                     }
                     Err(err) => {
                         self.menus.message = Some(err);
@@ -2885,6 +3141,26 @@ impl Hotkeys {
             src = src.replace(
                 "Some(game) => format!(\"Zakuro - {} - {}\", game.name, game.system.status_line()),\n                    None => \"Zakuro\".to_owned(),",
                 "Some(game) => game.name.clone(),\n                    None => \"BlueOrb\".to_owned(),",
+            );
+            src = src.replace(
+                "        let size = self.window_size();\n        let mut attributes = Window::default_attributes().with_title(\"Zakuro\")",
+                "        let size = if self.game.is_none() && self.options.game.is_none() && self.options.rom.is_none() {\n            winit::dpi::LogicalSize::new(1080u32, 820u32).into()\n        } else {\n            self.window_size()\n        };\n        let mut attributes = Window::default_attributes().with_title(\"BlueOrb\").with_window_icon(blueorb_initial_window_icon(self.settings.blueorb_rom.as_deref()))",
+            );
+            src = src.replace(
+                "        if started.is_err() {\n            self.active = self.settings.clone();\n        }\n        self.apply_layout();\n        started",
+                "        if started.is_err() {\n            self.active = self.settings.clone();\n        }\n        self.apply_layout();\n        if started.is_ok() {\n            if let Some(window) = &self.window {\n                if window.fullscreen().is_none() && !window.is_maximized() {\n                    if let Some(phys) = window.request_inner_size(self.window_size()) {\n                        if let Some(backend) = &mut self.backend {\n                            backend.resize(phys.width, phys.height);\n                        }\n                    }\n                }\n            }\n        }\n        started",
+            );
+            src = src.replace(
+                "                Some(window) if !window.is_maximized() => {\n                    let _ = window.request_inner_size(self.window_size());\n                }",
+                "                Some(window) if !window.is_maximized() => {\n                    if let Some(phys) = window.request_inner_size(self.window_size()) {\n                        if let Some(backend) = &mut self.backend {\n                            backend.resize(phys.width, phys.height);\n                        }\n                    }\n                }",
+            );
+            src = src.replace(
+                "        self.menus.menu_open = false;\n        self.active = self.settings.clone();",
+                "        self.menus.menu_open = false;\n        self.active = self.settings.clone();\n        if let Some(window) = &self.window {\n            if window.fullscreen().is_none() && !window.is_maximized() {\n                if let Some(phys) = window.request_inner_size(winit::dpi::LogicalSize::new(1080u32, 820u32)) {\n                    if let Some(backend) = &mut self.backend {\n                        backend.resize(phys.width, phys.height);\n                    }\n                }\n            }\n        }",
+            );
+            src = src.replace(
+                "    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {\n        if let Some(window) = &self.window {\n            window.request_redraw();\n        }\n    }",
+                "    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {\n        if self.game.is_some() {\n            event_loop.set_control_flow(ControlFlow::Poll);\n        } else {\n            // Pace launcher at 60 Hz so resizing is silky-smooth and idle CPU/GPU stays near 0%\n            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)));\n        }\n        if let Some(window) = &self.window {\n            window.request_redraw();\n        }\n    }",
             );
             src = src.replace(
                 "Window::default_attributes().with_title(\"Zakuro\")",
@@ -3705,7 +3981,7 @@ impl Hotkeys {
             );
             src = src.replace(
                 "        self.coop.tick(self.room.as_ref(), hosting_info, self.menus.multiplayer_open && self.room.is_none());",
-                "        self.coop.tick(self.room.as_ref(), hosting_info, self.menus.multiplayer_open && self.room.is_none());\n        let rpc_frame = self.coop.build_frame(&self.settings, self.room.as_ref());\n        self.discord.update(\n            self.settings.discord_rpc,\n            &self.settings.discord_client_id,\n            discord::RpcSnapshot {\n                in_game: self.game.is_some(),\n                zone_id: rpc_frame.local_zone,\n                in_battle: rpc_frame.local_in_battle,\n                in_cutscene: rpc_frame.local_in_cutscene,\n                party_count: rpc_frame.local_party_count,\n                coop_members: self.room.as_ref().map_or(0, |r| r.members().len()),\n                is_leader: rpc_frame.local_is_leader,\n            },\n        );\n        self.menus.discord_state = self.discord.state();",
+                "        self.coop.tick(self.room.as_ref(), hosting_info, self.menus.multiplayer_open && self.room.is_none());\n        let rpc_frame = self.coop.build_frame(&self.settings, self.room.as_ref());\n        self.discord.update(\n            self.settings.discord_rpc,\n            &self.settings.discord_client_id,\n            discord::RpcSnapshot {\n                in_game: self.game.is_some(),\n                title_id: self.program_id(),\n                zone_id: rpc_frame.local_zone,\n                in_battle: rpc_frame.local_in_battle,\n                in_cutscene: rpc_frame.local_in_cutscene,\n                party_count: rpc_frame.local_party_count,\n                coop_members: self.room.as_ref().map_or(0, |r| r.members().len()),\n                is_leader: rpc_frame.local_is_leader,\n            },\n        );\n        self.menus.discord_state = self.discord.state();",
             );
             fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
         }
@@ -3762,11 +4038,11 @@ impl Hotkeys {
             );
             src = src.replace(
                 "    discord: discord::DiscordRpcRuntime,",
-                "    discord: discord::DiscordRpcRuntime,\n    modifiers: winit::keyboard::ModifiersState,",
+                "    discord: discord::DiscordRpcRuntime,\n    modifiers: winit::keyboard::ModifiersState,\n    pending_recompile: Option<Wanted>,",
             );
             src = src.replace(
                 "        discord: discord::DiscordRpcRuntime::new(),",
-                "        discord: discord::DiscordRpcRuntime::new(),\n        modifiers: winit::keyboard::ModifiersState::empty(),",
+                "        discord: discord::DiscordRpcRuntime::new(),\n        modifiers: winit::keyboard::ModifiersState::empty(),\n        pending_recompile: None,",
             );
             src = src.replace(
                 "                WindowEvent::Focused(false) => {\n                    self.bottom_mouse_down = false;\n                    self.fast_forward_key = false;\n                    self.keyboard.release();\n                }",
@@ -3914,7 +4190,7 @@ impl Hotkeys {
             src = src.replace(two_arms, "");
             src = src.replace(
                 "                KeyCode::Escape if self.game.is_some() => {",
-                "                KeyCode::Escape if self.game.is_none() => {\n                    self.menus.settings_open = !self.menus.settings_open;\n                    return;\n                }\n                KeyCode::Escape if self.game.is_some() => {",
+                "                KeyCode::Escape if self.game.is_none() => {\n                    if self.menus.mods_open || self.menus.feedback_open || self.menus.install_loc_open || self.menus.recompile_prompt.is_some() || launcher_ui::is_any_modal_open() {\n                        return;\n                    }\n                    self.menus.settings_open = !self.menus.settings_open;\n                    return;\n                }\n                KeyCode::Escape if self.game.is_some() => {",
             );
             src = src.replace(
                 "if settings.coop_enabled && (!menus.menu_open || coop_frame.room_connected || !coop_frame.peers.is_empty()) {",
@@ -3938,7 +4214,7 @@ impl Hotkeys {
             fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
         }
         if !src.contains("mod controller_ui;") {
-            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod mods;");
+            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod launcher_ui;\nmod pokebank;\nmod mods;");
             src = src.replace(
                 "        self.gamepads.set_buttons(self.settings.pad.clone());",
                 "        self.gamepads.set_buttons(self.settings.pad.clone());\n        self.gamepads.set_deadzone(self.settings.stick_deadzone);\n        self.gamepads.set_active_device(self.settings.active_controller_id.clone());",
@@ -3956,8 +4232,8 @@ impl Hotkeys {
                 "        self.menus.connected_controllers = self.gamepads.connected_devices();\n        let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);",
             );
             src = src.replace(
-                "        for button in self.gamepads.poll() {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((_, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                }\n                self.apply_settings();\n            }",
-                "        let rebinding_pad_now = self.menus.rebinding_pad.is_some();\n        for button in self.gamepads.poll_with_rebind(rebinding_pad_now) {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((action_name, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                    self.menus.toast = Some((format!(\"Bound {action_name} -> {}\", gamepad::button_name(button)), Instant::now()));\n                }\n                self.apply_settings();\n            }",
+                "        for button in self.gamepads.poll() {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((_, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                }\n                self.apply_settings();\n            } else if button == gilrs::Button::Mode && self.game.is_some() {\n                self.menus.menu_open = !self.menus.menu_open;\n                self.keyboard.release();\n            }\n        }",
+                "        let rebinding_pad_now = self.menus.rebinding_pad.is_some();\n        for button in self.gamepads.poll_with_rebind(rebinding_pad_now) {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((action_name, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                    self.menus.toast = Some((format!(\"Bound {action_name} -> {}\", gamepad::button_name(button)), Instant::now()));\n                }\n                self.apply_settings();\n            } else if button == gilrs::Button::Mode && self.game.is_some() {\n                self.menus.menu_open = !self.menus.menu_open;\n                self.keyboard.release();\n            } else if self.game.is_none() {\n                launcher_ui::handle_gamepad_button(\n                    button,\n                    &mut self.settings,\n                    &mut self.menus.settings_open,\n                    &mut self.menus.mods_open,\n                    &mut self.menus.feedback_open,\n                    &mut self.menus.install_loc_open,\n                );\n            }\n        }\n        if self.game.is_none() && !rebinding_pad_now {\n            let pad_state = self.gamepads.apply(zakuro_core::services::hid::InputState::default());\n            let modal_open = self.menus.settings_open || self.menus.mods_open || self.menus.feedback_open || self.menus.install_loc_open;\n            launcher_ui::handle_gamepad_stick(pad_state.circle_x, pad_state.circle_y, &mut self.settings, modal_open);\n        }",
             );
             src = src.replace(
                 "                if let Some((_, key)) = self.settings.keys.all_mut().into_iter().nth(index) {\n                    *key = code;\n                }\n                self.apply_settings();",
@@ -3984,7 +4260,7 @@ impl Hotkeys {
             );
             src = src.replace(
                 "            Action::Play(path) => {\n                if let Err(error) = self.play(&path) {\n                    self.menus.message = Some(error);\n                }\n            }",
-                "            Action::Play(path) => {\n                let pid = self.library.games.iter().find(|g| g.path == path).map(|g| g.program_id)\n                    .or_else(|| zakuro_fs::Title::load(&path).ok().map(|t| t.program_id()));\n                if let Some(pid) = pid {\n                    let _ = rom_mods::sync_oras_mods(&path, pid, self.data_dir.as_deref(), self.settings.oras_include_omega_ruby, self.settings.oras_level_trade_evos);\n                    let already_recompiled = self.linked.is_some_and(|l| l.program_id() == pid)\n                        || zakuro_core::recompiled::installed(pid).is_some();\n                    if !already_recompiled {\n                        self.menus.menu_open = false;\n                        self.game = None;\n                        self.recompile(vec![Wanted { program_id: pid, path }], true);\n                    } else if self.settings.last_recompiled_version < controller_ui::BLUEORB_RECOMP_VERSION {\n                        self.menus.recompile_prompt = Some((pid, path));\n                    } else if let Err(error) = self.play(&path) {\n                        self.menus.message = Some(error);\n                    }\n                } else if let Err(error) = self.play(&path) {\n                    self.menus.message = Some(error);\n                }\n            }\n            Action::ForceRecompileRom(path) => {\n                let pid = self.library.games.iter().find(|g| g.path == path).map(|g| g.program_id)\n                    .or_else(|| zakuro_fs::Title::load(&path).ok().map(|t| t.program_id()));\n                if let Some(pid) = pid {\n                    if let Some(old_lib) = zakuro_core::recompiled::installed(pid) {\n                        let _ = std::fs::remove_file(&old_lib);\n                    }\n                    let _ = rom_mods::sync_oras_mods(&path, pid, self.data_dir.as_deref(), self.settings.oras_include_omega_ruby, self.settings.oras_level_trade_evos);\n                    self.menus.menu_open = false;\n                    self.game = None;\n                    self.recompile(vec![Wanted { program_id: pid, path }], true);\n                }\n            }\n            Action::LaunchWithoutRecompile(path) => {\n                self.settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;\n                self.settings.save();\n                let pid = self.library.games.iter().find(|g| g.path == path).map(|g| g.program_id)\n                    .or_else(|| zakuro_fs::Title::load(&path).ok().map(|t| t.program_id()));\n                if let Some(pid) = pid {\n                    let _ = rom_mods::sync_oras_mods(&path, pid, self.data_dir.as_deref(), self.settings.oras_include_omega_ruby, self.settings.oras_level_trade_evos);\n                }\n                if let Err(error) = self.play(&path) {\n                    self.menus.message = Some(error);\n                }\n            }",
+                "            Action::Play(path) => {\n                let pid = self.library.games.iter().find(|g| g.path == path).map(|g| g.program_id)\n                    .or_else(|| zakuro_fs::Title::load(&path).ok().map(|t| t.program_id()));\n                if let Some(pid) = pid {\n                    let _ = rom_mods::sync_oras_mods(&path, pid, self.data_dir.as_deref(), self.settings.oras_include_omega_ruby, self.settings.oras_level_trade_evos);\n                    let already_recompiled = self.linked.is_some_and(|l| l.program_id() == pid)\n                        || zakuro_core::recompiled::installed(pid).is_some();\n                    if !already_recompiled {\n                        self.request_recompile(Wanted { program_id: pid, path });\n                    } else if self.settings.last_recompiled_version < controller_ui::BLUEORB_RECOMP_VERSION {\n                        self.menus.recompile_prompt = Some((pid, path));\n                    } else if let Err(error) = self.play(&path) {\n                        self.menus.message = Some(error);\n                    }\n                } else if let Err(error) = self.play(&path) {\n                    self.menus.message = Some(error);\n                }\n            }\n            Action::ForceRecompileRom(path) => {\n                let pid = self.library.games.iter().find(|g| g.path == path).map(|g| g.program_id)\n                    .or_else(|| zakuro_fs::Title::load(&path).ok().map(|t| t.program_id()));\n                if let Some(pid) = pid {\n                    if let Some(old_lib) = zakuro_core::recompiled::installed(pid) {\n                        let _ = std::fs::remove_file(&old_lib);\n                    }\n                    let _ = rom_mods::sync_oras_mods(&path, pid, self.data_dir.as_deref(), self.settings.oras_include_omega_ruby, self.settings.oras_level_trade_evos);\n                    self.request_recompile(Wanted { program_id: pid, path });\n                }\n            }\n            Action::LaunchWithoutRecompile(path) => {\n                self.settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;\n                self.settings.save();\n                let pid = self.library.games.iter().find(|g| g.path == path).map(|g| g.program_id)\n                    .or_else(|| zakuro_fs::Title::load(&path).ok().map(|t| t.program_id()));\n                if let Some(pid) = pid {\n                    let _ = rom_mods::sync_oras_mods(&path, pid, self.data_dir.as_deref(), self.settings.oras_include_omega_ruby, self.settings.oras_level_trade_evos);\n                }\n                if let Err(error) = self.play(&path) {\n                    self.menus.message = Some(error);\n                }\n            }",
             );
             fs::write(&lib_rs, src).map_err(|e| e.to_string())?;
         }
@@ -4179,8 +4455,7 @@ fn apply_blueorb_console_theme(ctx: &egui::Context) {
 }
 "#;
 
-const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launcher with edge-to-edge twilight ocean vista,
-    /// floating glass header, and bottom Hero Launch Dock.
+const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed Apple Dark Glass 8-game Nintendo 3DS Pokémon launcher.
     pub fn library(&mut self, ui: &mut egui::Ui, library: &Library, settings: &mut Settings, jobs: &[Job], waiting: &[Wanted]) -> Vec<Action> {
         // BLUEORB_LAUNCHER_UI_V3
         let mut actions = Vec::new();
@@ -4189,598 +4464,54 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
             idle(library.games.iter().map(Game::wanted), jobs, waiting),
         );
 
-        let active_job = jobs.iter().find(|j| !j.stage().finished());
-        let failed_job = jobs.iter().rev().find_map(|j| match j.stage() {
-            Stage::Failed(err) if err != "cancelled" => Some((j.program_id, err)),
-            _ => None,
-        });
-        let hovering_file = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let show_install_apps = can_install_to_applications();
 
-        let saved_rom_owned = settings.blueorb_rom.as_ref().filter(|p| p.is_file()).cloned();
-        let saved_rom = saved_rom_owned.as_ref();
-        let matched_game = saved_rom.and_then(|rom| {
-            library.games.iter().find(|g| &g.path == rom).or_else(|| library.games.first())
-        });
-        let game_icon_id = matched_game.and_then(|g| {
-            let rgba = g.icon.as_deref().filter(|px| px.len() == ICON_SIZE * ICON_SIZE * 4)?;
-            let tex = self.icons.entry(g.path.clone()).or_insert_with(|| {
-                let img = egui::ColorImage::from_rgba_unmultiplied([ICON_SIZE, ICON_SIZE], rgba);
-                ui.ctx().load_texture(format!("game_icon_{:016x}", g.program_id), img, egui::TextureOptions::LINEAR)
-            });
-            Some(tex.id())
-        });
-
-        // Edge-to-edge full-bleed canvas
         let ws_frame = egui::Frame::NONE
-            .fill(Color32::from_rgb(7, 13, 24))
+            .fill(Color32::from_rgb(12, 14, 20))
             .inner_margin(egui::Margin::ZERO);
 
         egui::CentralPanel::default().frame(ws_frame).show(ui, |ui| {
-            let full_rect = ui.max_rect();
-            let ocean_tex = self.icons.entry(PathBuf::from("__blueorb_ocean_bg__")).or_insert_with(|| {
-                let img = blueorb_load_ocean_scenery();
-                ui.ctx().load_texture("blueorb_ocean_bg", img, egui::TextureOptions::LINEAR)
-            });
-            let tex_size = ocean_tex.size();
-            let uv = cover(full_rect.size(), tex_size);
-            ui.painter().image(ocean_tex.id(), full_rect, uv, Color32::WHITE);
-
-            // Smooth vertical edge gradients: keep center (24%..50%) completely untouched
-            let h = full_rect.height();
-            let top_grad_rect = egui::Rect::from_min_max(
-                full_rect.min,
-                egui::pos2(full_rect.right(), full_rect.top() + h * 0.24),
-            );
-            paint_vertical_gradient(
-                ui.painter(),
-                top_grad_rect,
-                Color32::from_rgba_unmultiplied(10, 11, 15, 168),
-                Color32::from_rgba_unmultiplied(10, 11, 15, 0),
-            );
-
-            let mid_hero_rect = egui::Rect::from_min_max(
-                egui::pos2(full_rect.left(), full_rect.top() + h * 0.50),
-                egui::pos2(full_rect.right(), full_rect.top() + h * 0.78),
-            );
-            paint_vertical_gradient(
-                ui.painter(),
-                mid_hero_rect,
-                Color32::from_rgba_unmultiplied(10, 11, 15, 0),
-                Color32::from_rgba_unmultiplied(10, 11, 15, 176),
-            );
-
-            let bot_anchor_rect = egui::Rect::from_min_max(
-                egui::pos2(full_rect.left(), full_rect.top() + h * 0.78),
-                full_rect.max,
-            );
-            paint_vertical_gradient(
-                ui.painter(),
-                bot_anchor_rect,
-                Color32::from_rgba_unmultiplied(10, 11, 15, 176),
-                Color32::from_rgba_unmultiplied(10, 11, 15, 240),
-            );
-
-            // Floating Top Header
-            let pad_x = 24.0;
-            let header_rect = egui::Rect::from_min_max(
-                egui::pos2(full_rect.left() + pad_x, full_rect.top() + 18.0),
-                egui::pos2(full_rect.right() - pad_x, full_rect.top() + 54.0),
-            );
-            ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), egui::Sense::hover());
-                    paint_diveball_emblem(ui.painter(), icon_rect.center(), 12.0);
-                    ui.label(RichText::new("BlueOrb").size(17.5).strong().color(Color32::WHITE));
-
-                    egui::Frame::NONE
-                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 20))
-                        .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 42)))
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::symmetric(8, 2))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("ORAS · NATIVE AOT")
-                                    .size(10.0)
-                                    .strong()
-                                    .monospace()
-                                    .color(Color32::from_rgb(235, 240, 248)),
-                            );
-                        });
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        
-                        // Version du build
-                        let short_commit = crate::updater::UpdaterRuntime::short_commit();
-                        ui.label(
-                            RichText::new(format!("build {short_commit}"))
-                                .size(10.5)
-                                .monospace()
-                                .color(Color32::from_rgb(140, 160, 190)),
-                        );
-                        
-                        let rom_btn_lbl = if saved_rom.is_some() { "Change ROM…" } else { "Open ROM…" };
-                        if launcher_glass_button(ui, rom_btn_lbl, active_job.is_none()) {
-                            actions.push(Action::PickRomFile);
-                        }
-                        if launcher_glass_button(ui, "Mods", true) {
-                            self.mods_open = true;
-                        }
-                        if launcher_glass_button(ui, "Settings", true) {
-                            self.settings_open = true;
-                        }
-                        if launcher_glass_button(ui, "Feedback", true) {
-                            self.feedback_open = true;
-                        }
-                        if show_install_apps && launcher_glass_button(ui, "Install to /Applications", true) {
-                            actions.push(Action::InstallToApplications);
-                        }
-                    });
+            let bg_tex = {
+                let ocean_tex = self.icons.entry(PathBuf::from("__blueorb_ocean_bg__")).or_insert_with(|| {
+                    let img = blueorb_load_ocean_scenery();
+                    ui.ctx().load_texture("blueorb_ocean_bg", img, egui::TextureOptions::LINEAR)
                 });
-            });
+                Some((ocean_tex.id(), ocean_tex.size()))
+            };
 
-            // Bottom Hero Launch Dock
-            let err_h = if failed_job.is_some() && active_job.is_none() { 44.0 } else { 0.0 };
-            let mods_h = if saved_rom.is_some() { 38.0 } else { 0.0 };
-            let dock_h = if active_job.is_some() { 154.0 } else { 116.0 + err_h + mods_h };
-            let dock_bottom = full_rect.bottom() - 18.0;
-            let dock_top = (dock_bottom - dock_h).max(header_rect.bottom() + 14.0);
-            let dock_rect = egui::Rect::from_min_max(
-                egui::pos2(full_rect.left() + pad_x, dock_top),
-                egui::pos2(full_rect.right() - pad_x, dock_bottom),
+            let launcher_actions = crate::launcher_ui::draw_multi_pokemon_launcher(
+                ui,
+                bg_tex,
+                library,
+                &mut self.icons,
+                settings,
+                jobs,
+                &self.update_status,
+                &mut self.settings_open,
+                &mut self.mods_open,
+                &mut self.feedback_open,
+                &mut self.game_settings,
+                show_install_apps,
+                &mut self.toast,
+            );
+            actions.extend(launcher_actions);
+
+            // Feedback & Support modal
+            crate::controller_ui::draw_feedback_modal(
+                ui.ctx(),
+                &mut self.feedback_open,
+                &mut self.feedback_copied_at,
             );
 
-            ui.scope_builder(egui::UiBuilder::new().max_rect(dock_rect), |ui| {
-                ui.vertical(|ui| {
-                    if let Some((_, ref err)) = failed_job.filter(|_| active_job.is_none()) {
-                        egui::Frame::NONE
-                            .fill(Color32::from_rgba_unmultiplied(78, 18, 28, 224))
-                            .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 118, 130, 128)))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(egui::Margin::symmetric(12, 7))
-                            .show(ui, |ui| {
-                                ui.set_width((dock_rect.width() - 26.0).max(160.0));
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(format!("Build failed: {err}"))
-                                            .size(12.5)
-                                            .color(Color32::from_rgb(255, 210, 214)),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                        ui.add_space(10.0);
-                    }
-
-                    if let Some(job) = active_job {
-                        ui.ctx().request_repaint();
-                        egui::Frame::NONE
-                            .fill(Color32::from_rgba_unmultiplied(9, 16, 30, 216))
-                            .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 206, 255, 72)))
-                            .corner_radius(egui::CornerRadius::same(14))
-                            .shadow(egui::Shadow {
-                                offset: [0, 8],
-                                blur: 24,
-                                spread: 0,
-                                color: Color32::from_rgba_unmultiplied(0, 6, 18, 130),
-                            })
-                            .inner_margin(egui::Margin::same(18))
-                            .show(ui, |ui| {
-                                let cw = (dock_rect.width() - 38.0).max(200.0);
-                                ui.set_min_width(cw);
-                                ui.set_max_width(cw);
-
-                                let stage = job.stage();
-                                let mins = job.elapsed().as_secs() / 60;
-                                let secs = job.elapsed().as_secs() % 60;
-                                let pct = (stage.fraction().clamp(0.0, 1.0) * 100.0).round() as u32;
-                                let step_txt = match &stage {
-                                    Stage::Downloading(p) => format!("Downloading portable Zig C toolchain ({:.0}%)", p * 100.0),
-                                    Stage::Generating => "Translating ARM11 & CRO modules to native C…".to_owned(),
-                                    Stage::Compiling { done, total } => format!("Compiling native object units ({done} / {total})"),
-                                    Stage::Installing => "Linking native library…".to_owned(),
-                                    Stage::Done => "Launching game…".to_owned(),
-                                    Stage::Failed(e) => format!("Failed: {e}"),
-                                };
-
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 12.0;
-                                    let (tile_rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), egui::Sense::hover());
-                                    if ui.is_rect_visible(tile_rect) {
-                                        ui.painter().rect_filled(
-                                            tile_rect,
-                                            egui::CornerRadius::same(10),
-                                            Color32::from_rgba_unmultiplied(16, 28, 48, 230),
-                                        );
-                                        ui.painter().rect_stroke(
-                                            tile_rect,
-                                            egui::CornerRadius::same(10),
-                                            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 206, 255, 84)),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        if let Some(tex_id) = game_icon_id {
-                                            ui.painter().image(
-                                                tex_id,
-                                                tile_rect.shrink(3.0),
-                                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                                Color32::WHITE,
-                                            );
-                                        } else {
-                                            paint_diveball_emblem(ui.painter(), tile_rect.center(), 15.0);
-                                        }
-                                    }
-
-                                    ui.vertical(|ui| {
-                                        ui.set_max_width((cw - 240.0).max(120.0));
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&job.name).size(16.0).strong().color(Color32::WHITE),
-                                            )
-                                            .truncate(),
-                                        );
-                                        ui.add_space(2.0);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&step_txt).size(12.5).color(Color32::from_rgb(176, 196, 222)),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.spacing_mut().item_spacing.x = 12.0;
-                                        if launcher_glass_button(ui, "Cancel", true) {
-                                            actions.push(Action::CancelRecompile(job.program_id));
-                                        }
-                                        ui.label(
-                                            RichText::new(format!("{mins:02}:{secs:02}"))
-                                                .size(12.5)
-                                                .monospace()
-                                                .color(Color32::from_rgb(154, 174, 202)),
-                                        );
-                                        ui.label(
-                                            RichText::new(format!("{pct}%"))
-                                                .size(18.0)
-                                                .strong()
-                                                .color(Color32::from_rgb(112, 206, 255)),
-                                        );
-                                    });
-                                });
-
-                                ui.add_space(12.0);
-                                let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(cw, 10.0), egui::Sense::hover());
-                                if ui.is_rect_visible(bar_rect) {
-                                    paint_horizontal_progress_bar(ui.painter(), bar_rect, stage.fraction());
-                                }
-                            });
-                    } else {
-                        // Hero Row: Game Icon + Title/Status on left, Primary Play CTA on right
-                        let rom_is_recompiled = matched_game.is_some_and(|g| g.recompiled);
-                        let hero_title = if let Some(rom) = saved_rom {
-                            matched_game
-                                .map(|g| g.name.clone())
-                                .filter(|n| !n.trim().is_empty())
-                                .unwrap_or_else(|| {
-                                    rom.file_stem()
-                                        .map(|s| s.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| "BlueOrb".to_owned())
-                                })
-                        } else {
-                            "BlueOrb".to_owned()
-                        };
-
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 16.0;
-
-                            // 58x58 Hero Icon Tile
-                            let (tile_rect, _) = ui.allocate_exact_size(Vec2::splat(58.0), egui::Sense::hover());
-                            if ui.is_rect_visible(tile_rect) {
-                                ui.painter().rect_filled(
-                                    tile_rect.translate(Vec2::new(0.0, 3.0)),
-                                    egui::CornerRadius::same(14),
-                                    Color32::from_rgba_unmultiplied(0, 6, 18, 120),
-                                );
-                                ui.painter().rect_filled(
-                                    tile_rect,
-                                    egui::CornerRadius::same(14),
-                                    Color32::from_rgba_unmultiplied(12, 20, 36, 232),
-                                );
-                                ui.painter().rect_stroke(
-                                    tile_rect,
-                                    egui::CornerRadius::same(14),
-                                    egui::Stroke::new(1.2, Color32::from_rgba_unmultiplied(164, 212, 255, 96)),
-                                    egui::StrokeKind::Inside,
-                                );
-                                if let Some(tex_id) = game_icon_id {
-                                    ui.painter().image(
-                                        tex_id,
-                                        tile_rect.shrink(5.0),
-                                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                        Color32::WHITE,
-                                    );
-                                } else {
-                                    paint_diveball_emblem(ui.painter(), tile_rect.center(), 21.5);
-                                }
-                            }
-
-                            let cta_reserved = if saved_rom.is_some() { 408.0 } else { 208.0 };
-                            let text_max_w = (dock_rect.width() - cta_reserved - 82.0).max(140.0);
-
-                            ui.vertical(|ui| {
-                                ui.set_max_width(text_max_w);
-                                ui.add_space(4.0);
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&hero_title).size(23.0).strong().color(Color32::WHITE),
-                                    )
-                                    .truncate(),
-                                );
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 7.0;
-                                    if saved_rom.is_some() {
-                                        let needs_recomp_update = rom_is_recompiled
-                                            && settings.last_recompiled_version < crate::controller_ui::BLUEORB_RECOMP_VERSION;
-                                        let (dot_col, status_txt) = if needs_recomp_update {
-                                            (
-                                                Color32::from_rgb(92, 164, 242),
-                                                "BlueOrb Updated  ·  Recompile recommended (saves kept)",
-                                            )
-                                        } else if rom_is_recompiled {
-                                            (
-                                                Color32::from_rgb(64, 224, 148),
-                                                "Ready to Play  ·  Native HD & Ultrawide",
-                                            )
-                                        } else {
-                                            (
-                                                Color32::from_rgb(88, 188, 255),
-                                                "Ready to Compile  ·  Automatic Native AOT Build",
-                                            )
-                                        };
-                                        let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(9.0), egui::Sense::hover());
-                                        if ui.is_rect_visible(dot_rect) {
-                                            ui.painter().circle_filled(
-                                                dot_rect.center(),
-                                                4.2,
-                                                Color32::from_rgba_unmultiplied(dot_col.r(), dot_col.g(), dot_col.b(), 64),
-                                            );
-                                            ui.painter().circle_filled(dot_rect.center(), 3.0, dot_col);
-                                        }
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(status_txt).size(13.0).color(Color32::from_rgb(198, 214, 234)),
-                                            )
-                                            .truncate(),
-                                        );
-                                    } else {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new("Drop a decrypted .3ds ROM anywhere in this window, or click Select ROM.")
-                                                    .size(13.0)
-                                                    .color(Color32::from_rgb(186, 204, 228)),
-                                            )
-                                            .truncate(),
-                                        );
-                                    }
-                                });
-                            });
-
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                if let Some(rom) = saved_rom {
-                                    if launcher_hero_cta(ui, 152.0, 46.0, "Play", true) {
-                                        actions.push(Action::Play(rom.clone()));
-                                    }
-                                    if launcher_secondary_hero_button(ui, 118.0, 46.0, "Recompile") {
-                                        actions.push(Action::ForceRecompileRom(rom.clone()));
-                                    }
-                                    if launcher_secondary_hero_button(ui, 108.0, 46.0, "Browse…") {
-                                        actions.push(Action::PickRomFile);
-                                    }
-                                } else if launcher_hero_cta(ui, 196.0, 46.0, "Select .3ds ROM…", false) {
-                                    actions.push(Action::PickRomFile);
-                                }
-                            });
-                        });
-
-                        if saved_rom.is_some() {
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                // Dual-game switcher: Alpha Sapphire | Omega Ruby
-                                let as_rom = settings.blueorb_rom_as.as_ref().filter(|p| p.is_file()).cloned();
-                                let or_rom = settings.blueorb_rom_or.as_ref().filter(|p| p.is_file()).cloned();
-                                let active_is_or = saved_rom.is_some_and(|r| or_rom.as_ref() == Some(r))
-                                    || matched_game.is_some_and(|g| g.program_id == crate::rom_mods::OR_TITLE_ID);
-                                let cur_ver: u8 = if active_is_or { 1 } else { 0 };
-                                let ver_opts = [
-                                    (0u8, if as_rom.is_some() { "Alpha Sapphire" } else { "+ Alpha Sapphire" }),
-                                    (1u8, if or_rom.is_some() { "Omega Ruby" } else { "+ Omega Ruby" }),
-                                ];
-                                if let Some(picked_ver) = crate::controller_ui::segmented_pill(ui, 232.0, 26.0, cur_ver, &ver_opts, "launcher_oras_ver") {
-                                    if picked_ver == 0 {
-                                        if let Some(p) = as_rom {
-                                            settings.blueorb_rom = Some(p);
-                                            actions.push(Action::Settings);
-                                        } else {
-                                            actions.push(Action::PickRomFile);
-                                        }
-                                    } else if let Some(p) = or_rom {
-                                        settings.blueorb_rom = Some(p);
-                                        actions.push(Action::Settings);
-                                    } else {
-                                        actions.push(Action::PickRomFile);
-                                    }
-                                }
-                                let mut changed = false;
-                                changed |= crate::controller_ui::launcher_mod_pill(
-                                    ui,
-                                    "Version Exclusives (AS + OR)",
-                                    &mut settings.oras_include_omega_ruby,
-                                );
-                                changed |= crate::controller_ui::launcher_mod_pill(
-                                    ui,
-                                    "Trade Evolutions -> Level Up",
-                                    &mut settings.oras_level_trade_evos,
-                                );
-                                if changed {
-                                    actions.push(Action::Settings);
-                                }
-                                let active_upd = settings.blueorb_update.as_ref().filter(|p| p.is_file());
-                                if let Some(upd_path) = active_upd {
-                                    let short_name = upd_path
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| "Update.cia".to_owned());
-                                    let lbl = if short_name.chars().count() > 26 {
-                                        let cut: String = short_name.chars().take(23).collect();
-                                        format!("Update: {cut}…")
-                                    } else {
-                                        format!("Update: {short_name}")
-                                    };
-                                    let btn = egui::Button::new(
-                                        RichText::new(lbl).size(11.5).strong().color(Color32::WHITE),
-                                    )
-                                    .fill(Color32::from_rgb(24, 92, 178))
-                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(102, 174, 248)))
-                                    .corner_radius(egui::CornerRadius::same(7));
-                                    if ui.add_sized(Vec2::new(0.0, 26.0), btn).clicked() {
-                                        actions.push(Action::PickUpdateFile);
-                                    }
-                                    let clr = egui::Button::new(
-                                        RichText::new("x").size(11.5).strong().color(Color32::from_rgb(220, 232, 248)),
-                                    )
-                                    .fill(Color32::from_rgba_unmultiplied(24, 42, 68, 220))
-                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 160, 210, 96)))
-                                    .corner_radius(egui::CornerRadius::same(7));
-                                    if ui.add_sized(Vec2::new(24.0, 26.0), clr).on_hover_text("Remove game update (.cia)").clicked() {
-                                        actions.push(Action::ClearUpdateFile);
-                                    }
-                                } else {
-                                    let btn = egui::Button::new(
-                                        RichText::new("+ Update .cia (1.4)").size(11.5).color(Color32::from_rgb(208, 224, 244)),
-                                    )
-                                    .fill(Color32::from_rgba_unmultiplied(16, 30, 52, 224))
-                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(116, 156, 206, 86)))
-                                    .corner_radius(egui::CornerRadius::same(7));
-                                    if ui.add_sized(Vec2::new(0.0, 26.0), btn).on_hover_text("Attach decrypted 3DS Update 1.4 (.cia)").clicked() {
-                                        actions.push(Action::PickUpdateFile);
-                                    }
-                                }
-                            });
-                        }
-                    }
-
-                    // Micro Footer Strip
-                    ui.add_space(12.0);
-                    let div_y = ui.cursor().top();
-                    ui.painter().line_segment(
-                        [egui::pos2(dock_rect.left(), div_y), egui::pos2(dock_rect.right(), div_y)],
-                        egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(160, 206, 255, 28)),
-                    );
-                    ui.add_space(9.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        launcher_key_hint(ui, "Esc", "Settings");
-                        launcher_key_hint(ui, if cfg!(target_os = "macos") { "⌘6" } else { "F6" }, "Ultrawide");
-                        launcher_key_hint(ui, if cfg!(target_os = "macos") { "⌘7" } else { "F7" }, "Dual Screen");
-                        launcher_key_hint(ui, if cfg!(target_os = "macos") { "⌘⇧F" } else { "F11" }, "Fullscreen");
-
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let arch_lbl = format!("{}  ·  Vulkan", std::env::consts::ARCH);
-                            ui.label(
-                                RichText::new(arch_lbl)
-                                    .size(11.5)
-                                    .monospace()
-                                    .color(Color32::from_rgb(138, 158, 188)),
-                            );
-                        });
-                    });
-                });
-            });
-
-            // Floating Toast
-            if let Some((text, since)) = &self.toast {
-                if since.elapsed() < std::time::Duration::from_millis(2600) {
-                    let ctx = ui.ctx().clone();
-                    egui::Area::new(egui::Id::new("launcher_toast"))
-                        .order(egui::Order::Foreground)
-                        .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 62.0))
-                        .interactable(false)
-                        .show(&ctx, |ui| {
-                            egui::Frame::NONE
-                                .fill(Color32::from_rgba_unmultiplied(10, 19, 36, 232))
-                                .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 206, 255, 85)))
-                                .corner_radius(egui::CornerRadius::same(16))
-                                .inner_margin(egui::Margin::symmetric(16, 7))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(text).size(13.0).color(Color32::from_rgb(236, 244, 255)));
-                                });
-                        });
-                    ctx.request_repaint();
-                } else {
-                    self.toast = None;
-                }
-            }
-            crate::controller_ui::draw_feedback_modal(ui.ctx(), &mut self.feedback_open, &mut self.feedback_copied_at);
-            if let Some(recomp_act) = crate::controller_ui::draw_recompile_prompt_modal(ui.ctx(), &mut self.recompile_prompt, settings) {
+            // Recompile prompt modal (after BlueOrb update)
+            if let Some(recomp_act) = crate::controller_ui::draw_recompile_prompt_modal(
+                ui.ctx(),
+                &mut self.recompile_prompt,
+                settings,
+            ) {
                 actions.push(recomp_act);
             }
 
-            // Full-Window Drag-and-Drop Overlay
-            if hovering_file {
-                let ctx = ui.ctx().clone();
-                egui::Area::new(egui::Id::new("blueorb_drop_overlay"))
-                    .order(egui::Order::Foreground)
-                    .fixed_pos(full_rect.min)
-                    .interactable(false)
-                    .show(&ctx, |ui| {
-                        ui.set_min_size(full_rect.size());
-                        ui.set_max_size(full_rect.size());
-                        ui.painter().rect_filled(
-                            full_rect,
-                            egui::CornerRadius::ZERO,
-                            Color32::from_rgba_unmultiplied(7, 20, 42, 184),
-                        );
-                        let drop_card = egui::Rect::from_center_size(
-                            full_rect.center(),
-                            Vec2::new((full_rect.width() - 64.0).clamp(260.0, 440.0), 172.0),
-                        );
-                        ui.painter().rect_filled(
-                            drop_card,
-                            egui::CornerRadius::same(16),
-                            Color32::from_rgba_unmultiplied(12, 28, 54, 230),
-                        );
-                        ui.painter().rect_stroke(
-                            drop_card,
-                            egui::CornerRadius::same(16),
-                            egui::Stroke::new(2.0, Color32::from_rgb(96, 192, 255)),
-                            egui::StrokeKind::Inside,
-                        );
-                        paint_diveball_emblem(
-                            ui.painter(),
-                            egui::pos2(drop_card.center().x, drop_card.top() + 46.0),
-                            22.0,
-                        );
-                        ui.painter().text(
-                            egui::pos2(drop_card.center().x, drop_card.center().y + 12.0),
-                            egui::Align2::CENTER_CENTER,
-                            "Drop .3ds ROM to Launch",
-                            egui::FontId::proportional(20.0),
-                            Color32::WHITE,
-                        );
-                        ui.painter().text(
-                            egui::pos2(drop_card.center().x, drop_card.center().y + 42.0),
-                            egui::Align2::CENTER_CENTER,
-                            "Automatic native recompilation will begin immediately",
-                            egui::FontId::proportional(13.0),
-                            Color32::from_rgb(168, 214, 255),
-                        );
-                    });
-            }
-            
             // First-launch Install Location modal (Portable / Default / Custom)
             if let Some(loc_act) = crate::controller_ui::draw_install_location_modal(
                 ui.ctx(),
@@ -4791,9 +4522,19 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
                 actions.push(loc_act);
             }
 
-            // Draw mods modal
+            // Per-game Mods modal (Installed + GameBanana API v11)
             let data_dir = crate::storage::active_data_dir().unwrap_or_else(|| std::path::PathBuf::from("BlueOrbData"));
-            crate::controller_ui::draw_mods_modal(ui.ctx(), &mut self.mods_open, &mut self.mods, &data_dir);
+            let active_tid = crate::launcher_ui::active_selected_title(settings);
+            let active_spec = crate::launcher_ui::spec_for_title(active_tid);
+            crate::controller_ui::draw_mods_modal(
+                ui.ctx(),
+                &mut self.mods_open,
+                &mut self.mods,
+                &data_dir,
+                active_spec.title_id,
+                active_spec.full_name,
+                active_spec.gamebanana_id,
+            );
         });
         actions
     }
@@ -5500,6 +5241,7 @@ fn blueorb_load_ocean_scenery() -> egui::ColorImage {
     egui::ColorImage::filled([2, 2], Color32::from_rgb(10, 20, 38))
 }
 
+#[allow(dead_code)]
 fn paint_diveball_emblem(painter: &egui::Painter, center: egui::Pos2, r: f32) {
     // Clean geometric Dive-Ball vector icon painted directly via egui primitives
     painter.circle_filled(center, r, Color32::from_rgb(232, 238, 246));
@@ -5539,6 +5281,7 @@ fn paint_diveball_emblem(painter: &egui::Painter, center: egui::Pos2, r: f32) {
     painter.circle_filled(center, r * 0.14, Color32::from_rgb(56, 182, 255));
 }
 
+#[allow(dead_code)]
 fn paint_vertical_gradient(painter: &egui::Painter, rect: egui::Rect, top: Color32, bottom: Color32) {
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.left_top(), top);
@@ -5550,6 +5293,7 @@ fn paint_vertical_gradient(painter: &egui::Painter, rect: egui::Rect, top: Color
     painter.add(egui::Shape::mesh(mesh));
 }
 
+#[allow(dead_code)]
 fn paint_horizontal_progress_bar(painter: &egui::Painter, rect: egui::Rect, fraction: f32) {
     let rounding = egui::CornerRadius::same(5);
     painter.rect_filled(rect, rounding, Color32::from_rgb(12, 24, 38));
@@ -6239,24 +5983,8 @@ fn blueorb_move_bundle_to_applications_now() {
         std::process::exit(0);
     }
 }
-/// Returns the official Alpha Sapphire ROM icon if a recompiled ROM is already configured,
-/// or the procedural Sapphire Dive-Ball launcher icon prior to recompilation.
-fn blueorb_initial_window_icon(rom_path: Option<&Path>) -> Option<winit::window::Icon> {
-    if let Some(rom) = rom_path.filter(|p| p.is_file()) {
-        if let Ok(title) = zakuro_fs::Title::load(rom) {
-            let pid = title.program_id();
-            if zakuro_core::recompiled::installed(pid).is_some() {
-                if let Some(smdh) = title.exefs_file("icon").and_then(library::Smdh::parse) {
-                    if smdh.icon.len() == 48 * 48 * 4 {
-                        let rgba = blueorb_upscale_smdh_rgba(&smdh.icon, 64);
-                        if let Ok(ic) = winit::window::Icon::from_rgba(rgba, 64, 64) {
-                            return Some(ic);
-                        }
-                    }
-                }
-            }
-        }
-    }
+/// Always returns BlueOrb's own launcher icon (never overwritten by a single game's ROM icon).
+fn blueorb_initial_window_icon(_rom_path: Option<&Path>) -> Option<winit::window::Icon> {
     let rgba = blueorb_render_diveball_rgba(64);
     winit::window::Icon::from_rgba(rgba, 64, 64).ok()
 }
@@ -6312,6 +6040,7 @@ fn blueorb_render_diveball_rgba(size: usize) -> Vec<u8> {
 }
 
 /// Smooth 2x EPX + bilinear squircle upscaler turning the ROM's official 48x48 SMDH icon into crisp HD RGBA.
+#[allow(dead_code)]
 fn blueorb_upscale_smdh_rgba(src48: &[u8], out_size: usize) -> Vec<u8> {
     let sim = |a: &[u8], b: &[u8]| -> bool {
         (a[0] as i32 - b[0] as i32).abs() * 3
@@ -6382,6 +6111,7 @@ fn blueorb_upscale_smdh_rgba(src48: &[u8], out_size: usize) -> Vec<u8> {
     dst
 }
 
+#[allow(dead_code)]
 fn blueorb_encode_png(size: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     use image::ImageEncoder;
     let mut out = Vec::new();
@@ -6392,6 +6122,7 @@ fn blueorb_encode_png(size: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Replaces the bundle's placeholder icon on disk with the user's official ROM SMDH icon once recompiled.
+#[allow(dead_code)]
 fn blueorb_persist_official_bundle_icon(icon48: &[u8], game_title: &str) {
     // RecompLauncher replaces the program's own files on every update, nothing is written next to it
     if prepare::managed_by_launcher() {

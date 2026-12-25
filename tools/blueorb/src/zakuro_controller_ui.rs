@@ -510,6 +510,7 @@ pub fn toggle_row(ui: &mut Ui, width: f32, title: &str, subtitle: &str, value: &
     changed
 }
 
+#[allow(dead_code)]
 pub fn launcher_mod_pill(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     let est_w = (label.chars().count() as f32 * 6.9 + 52.0).clamp(160.0, 280.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(est_w, 28.0), Sense::click());
@@ -744,6 +745,208 @@ pub fn screen_layout_card(ui: &mut Ui, size: Vec2, title: &str, subtitle: &str, 
         tp.text(Pos2::new(rect.left() + 58.0, rect.center().y + 9.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(11.0), TEXT_SECONDARY);
     }
     resp.clicked()
+}
+
+/// Draws the Launcher-only App Settings tab (App language, Artwork/Covers, Install Location, Updates, Discord).
+/// In-game Video, Audio, Cheats, and Game Language settings are strictly per-game inside the Pause menu / Right-click menu.
+pub fn draw_app_settings_tab(
+    ui: &mut Ui,
+    width: f32,
+    settings: &mut Settings,
+    update_status: &UpdateStatus,
+    discord_state: RpcConnectionState,
+    actions: &mut Vec<Action>,
+) {
+    let fr = settings.app_language == 1;
+
+    // 1. App Language & Appearance
+    frosted_card(ui, width, |ui, cw| {
+        section_title(
+            ui,
+            if fr { "Langue de l'application & Jaquettes" } else { "App Language & Artwork" },
+            Some(if fr {
+                "Réglages du launcher BlueOrb (indépendants des réglages en jeu)."
+            } else {
+                "BlueOrb launcher preferences (separate from per-game in-game settings)."
+            }),
+        );
+        ui.label(
+            RichText::new(if fr { "Langue de l'interface BlueOrb" } else { "Launcher Interface Language" })
+                .size(12.2)
+                .color(TEXT_SECONDARY),
+        );
+        ui.add_space(5.0);
+        let ui_langs = [(0u8, "English"), (1u8, "Français")];
+        if let Some(lang) = segmented_pill(ui, cw, 30.0, settings.app_language, &ui_langs, "app_ui_lang") {
+            settings.app_language = lang;
+        }
+        ui.add_space(10.0);
+        toggle_row(
+            ui,
+            cw,
+            if fr { "Télécharger les jaquettes 3DS automatiquement" } else { "Auto-Download 3DS Boxart Covers" },
+            if fr {
+                "Récupère les jaquettes 3DS côté utilisateur depuis GameTDB (sinon affiche les covers originales ou custom)."
+            } else {
+                "Fetches 3DS boxart locally from GameTDB (turn off to use original artwork or custom covers)."
+            },
+            &mut settings.fetch_boxart_covers,
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let covers_dir = crate::storage::active_data_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from("BlueOrbData"))
+                .join("covers");
+            if secondary_button(
+                ui,
+                158.0,
+                28.0,
+                if fr { "Ouvrir dossier Covers" } else { "Open Covers Folder" },
+                true,
+            ) {
+                let _ = std::fs::create_dir_all(&covers_dir);
+                open_folder(&covers_dir);
+            }
+            ui.add_space(8.0);
+            if secondary_button(
+                ui,
+                148.0,
+                28.0,
+                if fr { "Actualiser jaquettes" } else { "Refresh Covers" },
+                true,
+            ) {
+                crate::launcher_ui::clear_cover_cache();
+            }
+        });
+    });
+
+    ui.add_space(12.0);
+    // 2. Installation & Storage
+    if !crate::prepare::managed_by_launcher() {
+        let storage = crate::storage::current_state();
+        frosted_card(ui, width, |ui, cw| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(if fr { "Installation & Stockage" } else { "Installation & Storage" })
+                        .size(14.5)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("Mode: {}", storage.mode.label()))
+                            .size(11.5)
+                            .strong()
+                            .monospace()
+                            .color(ACCENT_CYAN),
+                    );
+                });
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(if fr {
+                    "Emplacement des sauvegardes, mods, jaquettes et fichiers compilés BlueOrb."
+                } else {
+                    "Where BlueOrb stores settings, saves, mods, covers, and compiled files."
+                })
+                .size(11.5)
+                .color(TEXT_SECONDARY),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(if fr { "Dossier" } else { "Location" }).size(12.0).color(TEXT_SECONDARY));
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(truncate_label(&storage.root_dir.display().to_string(), 54))
+                        .size(11.5)
+                        .monospace()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if secondary_button(ui, 108.0, 26.0, if fr { "Ouvrir dossier" } else { "Open Folder" }, true) {
+                        actions.push(Action::OpenDataDir);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            let mode_idx: u8 = match storage.mode {
+                crate::storage::InstallMode::Portable => 0,
+                crate::storage::InstallMode::Default => 1,
+                crate::storage::InstallMode::Custom(_) => 2,
+            };
+            let mode_opts = [
+                (0u8, if fr { "Portable (à côté de l'app)" } else { "Portable (Next to App)" }),
+                (1u8, if fr { "Défaut système" } else { "Default System" }),
+                (2u8, if fr { "Dossier personnalisé..." } else { "Custom Folder..." }),
+            ];
+            if let Some(choice) = segmented_pill(ui, cw, 30.0, mode_idx, &mode_opts, "app_install_mode") {
+                match choice {
+                    0 => actions.push(Action::SetInstallMode(crate::storage::InstallMode::Portable)),
+                    1 => actions.push(Action::SetInstallMode(crate::storage::InstallMode::Default)),
+                    _ => {
+                        if let Some(dir) = rfd::FileDialog::new()
+                            .set_title("Choose BlueOrb Installation Folder")
+                            .pick_folder()
+                        {
+                            actions.push(Action::SetInstallMode(crate::storage::InstallMode::Custom(dir)));
+                        }
+                    }
+                }
+            }
+            if mode_idx == 2 {
+                ui.add_space(6.0);
+                if secondary_button(
+                    ui,
+                    190.0,
+                    26.0,
+                    if fr { "Changer de dossier personnalisé..." } else { "Change Custom Folder..." },
+                    true,
+                ) {
+                    if let Some(dir) = rfd::FileDialog::new()
+                        .set_title("Choose BlueOrb Installation Folder")
+                        .pick_folder()
+                    {
+                        actions.push(Action::SetInstallMode(crate::storage::InstallMode::Custom(dir)));
+                    }
+                }
+            }
+        });
+        ui.add_space(12.0);
+    }
+
+    // 3. Updates
+    frosted_card(ui, width, |ui, _| {
+        actions.extend(crate::updater::draw_pause_update_section(ui, update_status, &mut settings.auto_update));
+    });
+
+    ui.add_space(12.0);
+    // 4. Discord RPC
+    frosted_card(ui, width, |ui, _| {
+        crate::discord::draw_discord_rpc_section(ui, &mut settings.discord_rpc, &mut settings.discord_client_id, discord_state);
+    });
+
+    ui.add_space(12.0);
+    // 5. Maintenance
+    frosted_card(ui, width, |ui, cw| {
+        section_title(
+            ui,
+            if fr { "Maintenance" } else { "Maintenance" },
+            Some(if fr {
+                "Nettoie le cache de compilation sans jamais toucher à tes sauvegardes."
+            } else {
+                "Clears native build cache and compiler without deleting save files."
+            }),
+        );
+        if secondary_button(
+            ui,
+            cw,
+            32.0,
+            if fr { "Nettoyer les fichiers temporaires de build..." } else { "Clean Residual Build Files..." },
+            true,
+        ) {
+            actions.push(Action::CleanResiduals);
+        }
+    });
 }
 
 pub fn draw_general_tab(
@@ -2093,7 +2296,7 @@ fn draw_device_chip(
     interactive && resp.clicked()
 }
 
-fn truncate_label(s: &str, max_chars: usize) -> String {
+pub fn truncate_label(s: &str, max_chars: usize) -> String {
     let count = s.chars().count();
     if count <= max_chars {
         s.to_owned()
@@ -2516,7 +2719,7 @@ pub fn draw_install_location_modal(
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let can_confirm = *selected_mode != 2 || custom_path.is_some();
-                            if can_confirm && primary_button(ui, 160.0, 32.0, "Continue") {
+                            if can_confirm && primary_button(ui, 140.0, 32.0, "Continue") {
                                 let mode = match *selected_mode {
                                     0 => crate::storage::InstallMode::Portable,
                                     1 => crate::storage::InstallMode::Default,
@@ -2525,27 +2728,41 @@ pub fn draw_install_location_modal(
                                 *open = false;
                                 result_action = Some(Action::SetInstallMode(mode));
                             } else if !can_confirm {
-                                let _ = secondary_button(ui, 160.0, 32.0, "Pick a Folder First", false);
+                                let _ = secondary_button(ui, 140.0, 32.0, "Pick a Folder First", false);
+                            }
+                            if secondary_button(ui, 88.0, 32.0, "Cancel", true) {
+                                *open = false;
                             }
                         });
                     });
+                    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        *open = false;
+                    }
                 });
         });
 
     result_action
 }
 
-/// Draws the Mods modal window (Installed Mods + GameBanana Online Browser).
+/// Draws the Mods modal window (Installed Mods + GameBanana Online Browser) with an in-modal
+/// selector for all 8 Nintendo 3DS Pokémon games.
 pub fn draw_mods_modal(
     ctx: &egui::Context,
     open: &mut bool,
     runtime: &mut crate::mods::ModsRuntime,
     data_dir: &std::path::Path,
+    initial_title_id: u64,
+    _initial_game_name: &str,
+    initial_gamebanana_id: u64,
 ) {
     if !*open {
         return;
     }
-    runtime.ensure_loaded(data_dir);
+    runtime.sync_external_game(initial_title_id, initial_gamebanana_id);
+    let active_spec = crate::launcher_ui::spec_for_title(runtime.active_title_id);
+    let title_id = active_spec.title_id;
+    let game_name = active_spec.full_name;
+    runtime.ensure_loaded(data_dir, title_id);
 
     let screen = ctx.content_rect();
     let mut close = false;
@@ -2567,7 +2784,7 @@ pub fn draw_mods_modal(
 
     let win_w = (screen.width() - 32.0).clamp(380.0, 740.0);
     let win_h = (screen.height() - 32.0).clamp(320.0, 560.0);
-    let active_mods_dir = crate::mods::active_mods_dir(data_dir);
+    let active_mods_dir = crate::mods::active_mods_dir(data_dir, title_id);
 
     let install_state = runtime.install_state();
     if matches!(install_state, crate::mods::InstallJobState::Working { .. })
@@ -2594,23 +2811,72 @@ pub fn draw_mods_modal(
 
                     // Top bar
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Mods Manager").size(17.5).strong().color(Color32::WHITE));
-                        ui.add_space(12.0);
-                        let tabs = [(0u8, "Installed"), (1u8, "Browse GameBanana")];
-                        let pill_w = (cw - 240.0).clamp(200.0, 310.0);
-                        if let Some(t) = segmented_pill(ui, pill_w, 30.0, runtime.active_tab, &tabs, "mods_tabs") {
-                            runtime.active_tab = t;
-                            if t == 1 && matches!(runtime.catalog_state(), crate::mods::CatalogState::Idle) {
-                                runtime.fetch_catalog(runtime.search_query.clone(), 1);
-                            }
-                        }
+                        ui.label(
+                            RichText::new(format!("Mods · {game_name}"))
+                                .size(16.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if secondary_button(ui, 72.0, 28.0, "Close", true) {
                                 *open = false;
                             }
+                            ui.add_space(10.0);
+                            let tabs = [(0u8, "Installed"), (1u8, "Browse GameBanana")];
+                            let pill_w = 246.0f32.min((cw - 240.0).max(170.0));
+                            if let Some(t) = segmented_pill(ui, pill_w, 28.0, runtime.active_tab, &tabs, "mods_tabs") {
+                                runtime.active_tab = t;
+                                if t == 1 && matches!(runtime.catalog_state(), crate::mods::CatalogState::Idle) {
+                                    runtime.fetch_catalog(runtime.search_query.clone(), 1);
+                                }
+                            }
                         });
                     });
-                    ui.add_space(16.0);
+                    ui.add_space(10.0);
+
+                    // Per-game selector bar (all 8 Nintendo 3DS Pokémon titles)
+                    egui::ScrollArea::horizontal()
+                        .id_salt("blueorb_mods_game_picker")
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for spec in &crate::launcher_ui::POKEMON_3DS_GAMES {
+                                    let selected = runtime.active_title_id == spec.title_id;
+                                    let fill = if selected {
+                                        spec.accent
+                                    } else {
+                                        BG_WELL
+                                    };
+                                    let stroke = if selected {
+                                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 80))
+                                    } else {
+                                        Stroke::new(1.0, BORDER_SUBTLE)
+                                    };
+                                    let lum = 0.299 * spec.accent.r() as f32
+                                        + 0.587 * spec.accent.g() as f32
+                                        + 0.114 * spec.accent.b() as f32;
+                                    let txt_col = if selected {
+                                        if lum > 185.0 { Color32::from_rgb(16, 18, 24) } else { Color32::WHITE }
+                                    } else {
+                                        TEXT_SECONDARY
+                                    };
+                                    let btn = egui::Button::new(
+                                        RichText::new(spec.short_name).size(11.5).color(txt_col),
+                                    )
+                                    .fill(fill)
+                                    .stroke(stroke)
+                                    .corner_radius(CornerRadius::same(8));
+                                    if ui.add(btn.min_size(Vec2::new(0.0, 25.0))).clicked() && !selected {
+                                        runtime.set_active_game(spec.title_id, spec.gamebanana_id);
+                                        runtime.ensure_loaded(data_dir, spec.title_id);
+                                        if runtime.active_tab == 1 {
+                                            runtime.fetch_catalog(runtime.search_query.clone(), 1);
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                    ui.add_space(10.0);
 
                     // Install job status banner (if active/done/error)
                     match &install_state {
@@ -2658,7 +2924,7 @@ pub fn draw_mods_modal(
                     }
 
                     let banner_h = if matches!(install_state, crate::mods::InstallJobState::Idle) { 0.0 } else { 44.0 };
-                    let list_h = (win_h - 156.0 - banner_h).max(140.0);
+                    let list_h = (win_h - 190.0 - banner_h).max(120.0);
 
                     if runtime.active_tab == 0 {
                         // TAB 0: INSTALLED MODS
@@ -2686,7 +2952,7 @@ pub fn draw_mods_modal(
                                             ui.label(RichText::new("No community mods installed yet").size(14.0).strong().color(TEXT_PRIMARY));
                                             ui.add_space(6.0);
                                             ui.label(
-                                                RichText::new("Switch to 'Browse GameBanana' to download ORAS mods directly, or import a local .zip archive.")
+                                                RichText::new(format!("Switch to 'Browse GameBanana' to download {game_name} mods directly, or import a local .zip archive."))
                                                     .size(12.0)
                                                     .color(TEXT_SECONDARY),
                                             );
@@ -2763,7 +3029,7 @@ pub fn draw_mods_modal(
                                     }
                                     if let Some((idx, enabled)) = toggle_idx {
                                         if let Some(m) = runtime.installed.get_mut(idx) {
-                                            if let Err(err) = crate::mods::set_mod_enabled(data_dir, m, enabled) {
+                                            if let Err(err) = crate::mods::set_mod_enabled(data_dir, title_id, m, enabled) {
                                                 if let Ok(mut st) = runtime.install_state.lock() {
                                                     *st = crate::mods::InstallJobState::Error(err);
                                                 }
@@ -2772,7 +3038,7 @@ pub fn draw_mods_modal(
                                     }
                                     if let Some(idx) = remove_idx {
                                         let removed = runtime.installed.remove(idx);
-                                        if let Err(err) = crate::mods::remove_installed_mod(data_dir, &removed) {
+                                        if let Err(err) = crate::mods::remove_installed_mod(data_dir, title_id, &removed) {
                                             if let Ok(mut st) = runtime.install_state.lock() {
                                                 *st = crate::mods::InstallJobState::Error(err);
                                             }
@@ -2789,7 +3055,7 @@ pub fn draw_mods_modal(
                                     .add_filter("ZIP Mod Archive", &["zip"])
                                     .pick_file()
                                 {
-                                    runtime.import_local_archive(path, data_dir.to_path_buf());
+                                    runtime.import_local_archive(path, data_dir.to_path_buf(), title_id);
                                 }
                             }
                             ui.add_space(6.0);
@@ -2804,7 +3070,7 @@ pub fn draw_mods_modal(
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if secondary_button(ui, 82.0, 30.0, "Refresh", true) {
-                                    runtime.reload(data_dir);
+                                    runtime.reload(data_dir, title_id);
                                 }
                             });
                         });
@@ -2816,7 +3082,7 @@ pub fn draw_mods_modal(
                             let resp = ui.add_sized(
                                 Vec2::new(input_w, 28.0),
                                 egui::TextEdit::singleline(&mut runtime.search_query)
-                                    .hint_text("Search GameBanana ORAS mods (e.g. Shiny, Texture, Music)..."),
+                                    .hint_text(format!("Search GameBanana {game_name} mods (e.g. Shiny, Texture, Music)...")),
                             );
                             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                                 trigger_search = true;
@@ -2931,7 +3197,7 @@ pub fn draw_mods_modal(
                                                 ui.add_space(7.0);
                                             }
                                             if let Some(item) = to_install {
-                                                runtime.start_install_gamebanana(item, data_dir.to_path_buf());
+                                                runtime.start_install_gamebanana(item, data_dir.to_path_buf(), title_id);
                                             }
                                         }
                                     }
@@ -2942,7 +3208,7 @@ pub fn draw_mods_modal(
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "GameBanana ORAS  ·  {} mods total",
+                                    "GameBanana · {game_name}  ·  {} mods total",
                                     page_data.total_count
                                 ))
                                 .size(11.5)

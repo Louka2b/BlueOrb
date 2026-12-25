@@ -1,0 +1,2159 @@
+//! BlueOrb Pokémon Bank — Local Cross-Game PC Box Storage & Backward-Transfer Conflict Resolver.
+//!
+//! - Strictly accesses **PC Boxes ONLY** (never touches the player's Party/Team).
+//! - Supports Gen 6 & Gen 7 saves: Pokémon Alpha Sapphire (`000400000011C500`), Pokémon Omega Ruby
+//!   (`000400000011C400`), Pokémon X (`0004000000055D00`), Pokémon Y (`0004000000055E00`),
+//!   Pokémon Sun (`0004000000164800`), and Pokémon Moon (`0004000000175E00`).
+//! - Validates existing Block CRC-16 (CCITT for Gen 6, CRC16Invert for Gen 7) before any write,
+//!   creates `.bank.bak` backups, and writes atomically.
+//! - Supports forward transfers (Gen 6 -> Gen 7 PK6->PK7 sanitization) and backward transfers
+//!   (Gen 7 -> Gen 6, ORAS -> X/Y) with automatic conflict detection (Gen 7-only species blocker,
+//!   Alolan forms, exclusive held items, moves, abilities, Beast Ball) and an interactive resolver
+//!   offering **Auto-Fix & Move**, **Auto-Fix & Copy (Keep Original)**, or **Cancel**.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+
+use sha2::{Digest, Sha256};
+
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke,
+    StrokeKind, TextureHandle, Ui, Vec2,
+};
+
+use crate::controller_ui::{
+    self, ACCENT_CYAN, BG_CARD, BG_WELL, BORDER_STRONG, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY,
+};
+use crate::launcher_ui::{
+    POKEMON_3DS_GAMES, TITLE_AS, TITLE_MOON, TITLE_OR, TITLE_SUN, TITLE_UMOON, TITLE_USUN,
+    TITLE_X, TITLE_Y,
+};
+
+pub const PK6_STORED_SIZE: usize = 232;
+pub const SLOTS_PER_BOX: usize = 30;
+pub const GEN6_BOX_COUNT: usize = 31;
+pub const GEN7_BOX_COUNT: usize = 32;
+pub const BANK_BOX_COUNT: usize = 100;
+pub const GEN6_PC_BOX_DATA_LEN: usize = GEN6_BOX_COUNT * SLOTS_PER_BOX * PK6_STORED_SIZE; // 0x34AD0
+pub const GEN7_PC_BOX_DATA_LEN: usize = GEN7_BOX_COUNT * SLOTS_PER_BOX * PK6_STORED_SIZE; // 0x36600
+
+const SAV6AO_SIZE: usize = 0x76000;
+const SAV6AO_PC_OFFSET: usize = 0x33000;
+const SAV6XY_SIZE: usize = 0x65600;
+const SAV6XY_PC_OFFSET: usize = 0x22600;
+const SAV7SM_SIZE: usize = 0x6BE00;
+const SAV7SM_PC_OFFSET: usize = 0x04E00;
+const SAV7USUM_SIZE: usize = 0x6CC00;
+const SAV7USUM_PC_OFFSET: usize = 0x05200;
+const MAX_SPECIES_GEN7_USUM: u16 = 807;
+
+/// Standard Gen 6/7 PK6/PK7 4-block shuffle permutation table (24 entries).
+const BLOCK_POS: [[usize; 4]; 24] = [
+    [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 3, 1, 2], [0, 2, 3, 1], [0, 3, 2, 1],
+    [1, 0, 2, 3], [1, 0, 3, 2], [2, 0, 1, 3], [3, 0, 1, 2], [2, 0, 3, 1], [3, 0, 2, 1],
+    [1, 2, 0, 3], [1, 3, 0, 2], [2, 1, 0, 3], [3, 1, 0, 2], [2, 3, 0, 1], [3, 2, 0, 1],
+    [1, 2, 3, 0], [1, 3, 2, 0], [2, 1, 3, 0], [3, 1, 2, 0], [2, 3, 1, 0], [3, 2, 1, 0],
+];
+
+const SUPPORTED_BANK_TITLES: [u64; 8] = [
+    TITLE_AS,
+    TITLE_OR,
+    TITLE_X,
+    TITLE_Y,
+    TITLE_SUN,
+    TITLE_MOON,
+    TITLE_USUN,
+    TITLE_UMOON,
+];
+
+#[inline]
+fn is_gen7_title(title_id: u64) -> bool {
+    title_id == TITLE_SUN
+        || title_id == TITLE_MOON
+        || title_id == TITLE_USUN
+        || title_id == TITLE_UMOON
+}
+
+#[inline]
+fn is_usum_title(title_id: u64) -> bool {
+    title_id == TITLE_USUN || title_id == TITLE_UMOON
+}
+
+#[inline]
+fn box_count_for_title(title_id: u64) -> usize {
+    if is_gen7_title(title_id) {
+        GEN7_BOX_COUNT
+    } else {
+        GEN6_BOX_COUNT
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PK6 Crypto, Checksum, Parsing & Backward-Transfer Conflict Engine
+// ---------------------------------------------------------------------------
+
+#[inline]
+fn read_u16(buf: &[u8], off: usize) -> u16 {
+    u16::from_le_bytes([buf[off], buf[off + 1]])
+}
+
+#[inline]
+fn read_u32(buf: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+}
+
+#[inline]
+fn write_u16(buf: &mut [u8], off: usize, v: u16) {
+    buf[off..off + 2].copy_from_slice(&v.to_le_bytes());
+}
+
+fn crc16_ccitt(data: &[u8]) -> u16 {
+    let mut top: u8 = 0xFF;
+    let mut bot: u8 = 0xFF;
+    for &b in data {
+        let mut x = b ^ top;
+        x ^= x >> 4;
+        top = bot ^ (x >> 3) ^ (x << 4);
+        bot = x ^ (x << 5);
+    }
+    ((top as u16) << 8) | (bot as u16)
+}
+
+/// Reflected CRC-16/IBM inverted, matching PKHeX `Checksums.CRC16Invert` for Gen 7 3DS saves.
+fn crc16_invert(data: &[u8]) -> u16 {
+    let mut chk: u16 = 0xFFFF;
+    for &b in data {
+        chk ^= b as u16;
+        for _ in 0..8 {
+            if (chk & 1) != 0 {
+                chk = (chk >> 1) ^ 0xA001;
+            } else {
+                chk >>= 1;
+            }
+        }
+    }
+    !chk
+}
+
+fn pk6_checksum(dec: &[u8; PK6_STORED_SIZE]) -> u16 {
+    let mut sum: u16 = 0;
+    let mut off = 8;
+    while off < PK6_STORED_SIZE {
+        sum = sum.wrapping_add(read_u16(dec, off));
+        off += 2;
+    }
+    sum
+}
+
+pub fn is_empty_pk6_slot(raw: &[u8]) -> bool {
+    if raw.len() < PK6_STORED_SIZE {
+        return true;
+    }
+    let ec = read_u32(raw, 0);
+    let chk = read_u16(raw, 6);
+    ec == 0 && chk == 0 && raw[8..24].iter().all(|&b| b == 0)
+}
+
+/// Decrypts and unshuffles a 232-byte stored Gen 6 `PK6` slot.
+/// Properly handles both raw-zero slots and Gen 6 LCRNG-encrypted empty slots (`encrypt_pk6(&[0; 232])`).
+pub fn decrypt_pk6(raw: &[u8; PK6_STORED_SIZE]) -> Option<[u8; PK6_STORED_SIZE]> {
+    if is_empty_pk6_slot(raw) {
+        return None;
+    }
+    let ec = read_u32(raw, 0);
+    let mut buf = *raw;
+    let mut seed = ec;
+    let mut off = 8;
+    while off < PK6_STORED_SIZE {
+        seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x0000_6073);
+        let v = read_u16(&buf, off) ^ ((seed >> 16) as u16);
+        write_u16(&mut buf, off, v);
+        off += 2;
+    }
+
+    let sv = (((ec >> 13) & 31) % 24) as usize;
+    let order = BLOCK_POS[sv];
+    let mut out = [0u8; PK6_STORED_SIZE];
+    out[0..8].copy_from_slice(&buf[0..8]);
+    for i in 0..4 {
+        let src = 8 + order[i] * 56;
+        let dst = 8 + i * 56;
+        out[dst..dst + 56].copy_from_slice(&buf[src..src + 56]);
+    }
+
+    let species = read_u16(&out, 8);
+    if species == 0 || species > MAX_SPECIES_GEN7_USUM {
+        return None;
+    }
+    // Verify checksum so corrupted/garbage slots are never treated as valid Pokémon
+    if pk6_checksum(&out) != read_u16(&out, 6) {
+        return None;
+    }
+    Some(out)
+}
+
+/// Updates checksum, shuffles blocks, and encrypts a 232-byte decrypted `PK6` back for storage.
+pub fn encrypt_pk6(dec: &[u8; PK6_STORED_SIZE]) -> [u8; PK6_STORED_SIZE] {
+    let mut clean = *dec;
+    let chk = pk6_checksum(&clean);
+    write_u16(&mut clean, 6, chk);
+
+    let ec = read_u32(&clean, 0);
+    let sv = (((ec >> 13) & 31) % 24) as usize;
+    let order = BLOCK_POS[sv];
+
+    let mut shuffled = [0u8; PK6_STORED_SIZE];
+    shuffled[0..8].copy_from_slice(&clean[0..8]);
+    for i in 0..4 {
+        let src = 8 + i * 56;
+        let dst = 8 + order[i] * 56;
+        shuffled[dst..dst + 56].copy_from_slice(&clean[src..src + 56]);
+    }
+
+    let mut seed = ec;
+    let mut off = 8;
+    while off < PK6_STORED_SIZE {
+        seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x0000_6073);
+        let v = read_u16(&shuffled, off) ^ ((seed >> 16) as u16);
+        write_u16(&mut shuffled, off, v);
+        off += 2;
+    }
+    shuffled
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct Pk6Summary {
+    pub species: u16,
+    pub held_item: u16,
+    pub form: u8,
+    pub is_shiny: bool,
+    pub is_egg: bool,
+    pub nickname: String,
+    pub moves: [u16; 4],
+    pub origin_game: u8,
+}
+
+pub fn summarize_pk6(dec: &[u8; PK6_STORED_SIZE]) -> Pk6Summary {
+    let species = read_u16(dec, 8);
+    let held_item = read_u16(dec, 10);
+    let tid = read_u16(dec, 12);
+    let sid = read_u16(dec, 14);
+    let pid = read_u32(dec, 0x18);
+    let form = (dec[0x1D] >> 3) & 0x1F;
+    let iv32 = read_u32(dec, 0x74);
+    let is_egg = ((iv32 >> 30) & 1) != 0;
+    let psv = ((pid >> 16) as u16) ^ (pid as u16);
+    let tsv = tid ^ sid;
+    let is_shiny = (psv ^ tsv) < 16;
+
+    let mut u16s = Vec::with_capacity(12);
+    for i in 0..12 {
+        let ch = read_u16(dec, 0x40 + i * 2);
+        if ch == 0 {
+            break;
+        }
+        u16s.push(ch);
+    }
+    let nickname = String::from_utf16_lossy(&u16s).trim().to_owned();
+    let moves = [
+        read_u16(dec, 0x5A),
+        read_u16(dec, 0x5C),
+        read_u16(dec, 0x5E),
+        read_u16(dec, 0x60),
+    ];
+    let origin_game = dec[0xDF];
+
+    Pk6Summary {
+        species,
+        held_item,
+        form,
+        is_shiny,
+        is_egg,
+        nickname: if nickname.is_empty() { format!("#{species:03}") } else { nickname },
+        moves,
+        origin_game,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferConflict {
+    /// Gen 7-exclusive Pokémon (#722-#802) cannot exist in Gen 6 at all (not auto-fixable).
+    IncompatibleSpecies { species: u16 },
+    ExclusiveHeldItem { item_id: u16 },
+    ExclusiveMove { slot: usize, move_id: u16 },
+    ExclusiveRelearnMove { slot: usize, move_id: u16 },
+    ExclusiveForm { species: u16, form: u8 },
+    ExclusiveAbility { ability_id: u8 },
+    ExclusiveBall { ball_id: u8 },
+}
+
+impl TransferConflict {
+    pub fn is_blocking(&self) -> bool {
+        matches!(self, TransferConflict::IncompatibleSpecies { .. })
+    }
+
+    pub fn describe(&self, fr: bool) -> String {
+        match *self {
+            TransferConflict::IncompatibleSpecies { species } => {
+                if fr {
+                    format!("Espèce #{species:03} (Gen 7 Alola) inexistante en Gen 6 — transfert impossible vers ce jeu.")
+                } else {
+                    format!("Species #{species:03} (Gen 7 Alola) does not exist in Gen 6 — cannot be transferred to this game.")
+                }
+            }
+            TransferConflict::ExclusiveHeldItem { item_id } => {
+                if fr {
+                    format!("Objet tenu #{item_id} inexistant dans ce jeu — sera retiré.")
+                } else {
+                    format!("Held Item #{item_id} does not exist in this game — will be removed.")
+                }
+            }
+            TransferConflict::ExclusiveMove { slot, move_id } => {
+                let name = newer_move_name(move_id);
+                if fr {
+                    format!("Attaque {} ({name}, #{move_id}) inexistante dans ce jeu — sera remplacée.", slot + 1)
+                } else {
+                    format!("Move {} ({name}, #{move_id}) does not exist in this game — will be replaced.", slot + 1)
+                }
+            }
+            TransferConflict::ExclusiveRelearnMove { slot, move_id } => {
+                if fr {
+                    format!("Attaque œuf/relearn {} (#{move_id}) inexistante dans ce jeu — sera effacée.", slot + 1)
+                } else {
+                    format!("Relearn Move {} (#{move_id}) does not exist in this game — will be cleared.", slot + 1)
+                }
+            }
+            TransferConflict::ExclusiveForm { species, form } => {
+                if fr {
+                    format!("Forme alternative #{form} (Pokémon #{species:03}) absente de ce jeu — repassera en forme de base.")
+                } else {
+                    format!("Alternate Form #{form} (Pokémon #{species:03}) does not exist in this game — will reset to base form.")
+                }
+            }
+            TransferConflict::ExclusiveAbility { ability_id } => {
+                if fr {
+                    format!("Talent #{ability_id} (Gen 7) inexistant en Gen 6 — sera réinitialisé.")
+                } else {
+                    format!("Ability #{ability_id} (Gen 7) does not exist in Gen 6 — will be reset.")
+                }
+            }
+            TransferConflict::ExclusiveBall { ball_id } => {
+                if fr {
+                    format!("Poké Ball #{ball_id} (Ultra Ball / Gen 7) inexistante en Gen 6 — convertie en Poké Ball.")
+                } else {
+                    format!("Poké Ball #{ball_id} (Beast Ball / Gen 7) does not exist in Gen 6 — will become Poké Ball.")
+                }
+            }
+        }
+    }
+}
+
+fn newer_move_name(move_id: u16) -> &'static str {
+    match move_id {
+        618 => "Origin Pulse",
+        619 => "Precipice Blades",
+        620 => "Dragon Ascent",
+        621 => "Hyperspace Fury",
+        _ => "Newer-Gen Move",
+    }
+}
+
+fn is_alolan_form_species(species: u16) -> bool {
+    matches!(
+        species,
+        19 | 20 | 26 | 27 | 28 | 37 | 38 | 50 | 51 | 52 | 53 | 74 | 75 | 76 | 88 | 89 | 103 | 105
+    )
+}
+
+/// Checks if a decrypted PK6/PK7 has any backward-transfer conflicts for `target_title_id`.
+pub fn check_transfer_conflicts(dec: &[u8; PK6_STORED_SIZE], target_title_id: u64) -> Vec<TransferConflict> {
+    let mut conflicts = Vec::new();
+    // Moving into Ultra Sun / Ultra Moon (newest 3DS titles) has zero backward conflicts
+    if is_usum_title(target_title_id) {
+        return conflicts;
+    }
+
+    let species = read_u16(dec, 8);
+    let item = read_u16(dec, 10);
+    let ability = dec[0x14];
+    let form = (dec[0x1D] >> 3) & 0x1F;
+    let ball = dec[0xDC];
+
+    // USUM -> Sun/Moon backward transfer checks
+    if is_gen7_title(target_title_id) {
+        // USUM-exclusive species (#803 Poipole .. #807 Zeraora) cannot exist in Sun/Moon
+        if species > 802 {
+            conflicts.push(TransferConflict::IncompatibleSpecies { species });
+        }
+        // USUM-exclusive items (> 920: Solganium Z, Lunalium Z, Ultranecrozium Z, etc.)
+        if item > 920 {
+            conflicts.push(TransferConflict::ExclusiveHeldItem { item_id: item });
+        }
+        // USUM-exclusive moves (> 719: Mind Blown, Plasma Fists, Photon Geyser, etc.)
+        for slot in 0..4 {
+            let mv = read_u16(dec, 0x5A + slot * 2);
+            if mv > 719 {
+                conflicts.push(TransferConflict::ExclusiveMove { slot, move_id: mv });
+            }
+        }
+        for slot in 0..4 {
+            let rmv = read_u16(dec, 0x6A + slot * 2);
+            if rmv > 719 {
+                conflicts.push(TransferConflict::ExclusiveRelearnMove { slot, move_id: rmv });
+            }
+        }
+        // USUM-exclusive forms: Own Tempo Rockruff (744 form 1), Dusk Lycanroc (745 form 2),
+        // Necrozma forms (800 form >= 1), Partner Cap Pikachu (25 form 7), and USUM Totem forms.
+        let is_usum_totem = match (species, form) {
+            (20, 2) | (105, 2) | (735, 1) | (738, 1) | (743, 1) | (752, 1) | (754, 1) | (758, 1)
+            | (777, 1) | (778, 2..=3) | (784, 1) => true,
+            _ => false,
+        };
+        let bad_usum_form = (species == 744 && form >= 1)
+            || (species == 745 && form >= 2)
+            || (species == 800 && form >= 1)
+            || (species == 25 && form >= 7)
+            || is_usum_totem;
+        if bad_usum_form {
+            conflicts.push(TransferConflict::ExclusiveForm { species, form });
+        }
+        return conflicts;
+    }
+
+    let is_xy = target_title_id == TITLE_X || target_title_id == TITLE_Y;
+
+    // Gen 7-exclusive species (#722 Rowlet .. #807 Zeraora) cannot exist in Gen 6
+    if species > 721 {
+        conflicts.push(TransferConflict::IncompatibleSpecies { species });
+    }
+
+    let max_item = if is_xy { 717 } else { 775 };
+    if item > max_item {
+        conflicts.push(TransferConflict::ExclusiveHeldItem { item_id: item });
+    }
+
+    let max_move = if is_xy { 617 } else { 621 };
+    for slot in 0..4 {
+        let mv = read_u16(dec, 0x5A + slot * 2);
+        if mv > max_move {
+            conflicts.push(TransferConflict::ExclusiveMove { slot, move_id: mv });
+        }
+    }
+    for slot in 0..4 {
+        let rmv = read_u16(dec, 0x6A + slot * 2);
+        if rmv > max_move {
+            conflicts.push(TransferConflict::ExclusiveRelearnMove { slot, move_id: rmv });
+        }
+    }
+
+    // Gen 7-exclusive abilities (> 191)
+    if ability > 191 {
+        conflicts.push(TransferConflict::ExclusiveAbility { ability_id: ability });
+    }
+
+    // Gen 7-exclusive balls (Beast Ball = 26)
+    if ball > 25 {
+        conflicts.push(TransferConflict::ExclusiveBall { ball_id: ball });
+    }
+
+    // Gen 7-exclusive forms (Alolan regional forms, Ash-Greninja 658, Zygarde 10%/Complete 718, Cap Pikachu 25)
+    // plus ORAS-only forms for X/Y (Cosplay Pikachu 25, Primal Kyogre/Groudon, Hoopa Unbound 720)
+    let bad_gen7_form = form >= 1
+        && (is_alolan_form_species(species) || species == 658 || species == 718);
+    let bad_oras_form = is_xy
+        && form >= 1
+        && (species == 25 || species == 720 || species == 382 || species == 383);
+    let cap_pika_in_oras = !is_xy && species == 25 && form >= 1 && dec[0xDF] >= 30;
+    if bad_gen7_form || bad_oras_form || cap_pika_in_oras {
+        conflicts.push(TransferConflict::ExclusiveForm { species, form });
+    }
+
+    conflicts
+}
+
+/// Prepares a PK6/PK7 for insertion into `target_title_id`:
+/// - Forward (Gen 6 -> Gen 7 SM): performs PKHeX-compatible PK6->PK7 sanitization.
+/// - Backward (Gen 7 -> Gen 6 or ORAS -> X/Y): resolves all fixable conflicts and strips Gen 7-only bytes.
+pub fn resolve_transfer_conflicts(dec: &[u8; PK6_STORED_SIZE], target_title_id: u64) -> [u8; PK6_STORED_SIZE] {
+    let mut out = *dec;
+
+    // Forward conversion: Gen 6 origin -> Gen 7 (Sun/Moon or Ultra Sun/Moon)
+    if is_gen7_title(target_title_id) {
+        let origin = out[0xDF];
+        if origin < 30 {
+            // Only migrate Gen 6 1-bit markings -> Gen 7 2-bit markings if Gen 6 markings are set
+            // and Gen 7 markings are empty (avoids wiping Hyper Training / markings on Gen 7->Gen 7 moves).
+            let old_marks = out[0x2A];
+            if old_marks != 0 && read_u16(&out, 0x16) == 0 {
+                out[0x2A] = 0; // ResortEventStatus
+                let mut new_marks: u16 = 0;
+                for i in 0..6 {
+                    if ((old_marks >> i) & 1) != 0 {
+                        new_marks |= 1u16 << (i * 2);
+                    }
+                }
+                write_u16(&mut out, 0x16, new_marks);
+                out[0x72] &= 0xFC; // Clear Super Training flags
+                for b in &mut out[0x94..0x9E] {
+                    *b = 0; // Geolocations
+                }
+                for b in &mut out[0xAA..0xB0] {
+                    *b = 0; // Unused/Amie
+                }
+            }
+        }
+        // If target is USUM, no backward conflicts exist; recompute checksum and return
+        if is_usum_title(target_title_id) {
+            let chk = pk6_checksum(&out);
+            write_u16(&mut out, 6, chk);
+            return out;
+        }
+        // Otherwise target is Sun/Moon: ALWAYS fall through to resolve any USUM -> SM backward conflicts!
+    }
+
+    let conflicts = check_transfer_conflicts(&out, target_title_id);
+    for c in conflicts {
+        match c {
+            TransferConflict::IncompatibleSpecies { .. } => {}
+            TransferConflict::ExclusiveHeldItem { .. } => {
+                write_u16(&mut out, 10, 0);
+            }
+            TransferConflict::ExclusiveMove { slot, .. } => {
+                write_u16(&mut out, 0x5A + slot * 2, 0);
+                out[0x62 + slot] = 0; // PP
+                out[0x66 + slot] = 0; // PP Ups
+            }
+            TransferConflict::ExclusiveRelearnMove { slot, .. } => {
+                write_u16(&mut out, 0x6A + slot * 2, 0);
+            }
+            TransferConflict::ExclusiveForm { .. } => {
+                out[0x1D] &= 0b0000_0111; // Reset form bits (3..7) to base form 0
+            }
+            TransferConflict::ExclusiveAbility { .. } => {
+                out[0x14] = 1; // Safe Gen 6 fallback ability
+                out[0x15] = 1;
+            }
+            TransferConflict::ExclusiveBall { .. } => {
+                out[0xDC] = 4; // Standard Poké Ball
+            }
+        }
+    }
+
+    // If coming backward from Gen 7 (origin >= 30) into Gen 6, sanitize Gen 7-only fields
+    if !is_gen7_title(target_title_id) && out[0xDF] >= 30 {
+        out[0x2A] = 0; // Clear ResortEventStatus
+        out[0xDE] = 0; // Clear HyperTrainFlags
+        out[0xDF] = if target_title_id == TITLE_X {
+            24
+        } else if target_title_id == TITLE_Y {
+            25
+        } else if target_title_id == TITLE_AS {
+            26
+        } else {
+            27
+        };
+    }
+
+    // Compact remaining moves & ensure at least 1 valid move exists (Tackle = 33)
+    let mut kept_moves = [0u16; 4];
+    let mut kept_pp = [0u8; 4];
+    let mut kept_up = [0u8; 4];
+    let mut count = 0usize;
+    for i in 0..4 {
+        let mv = read_u16(&out, 0x5A + i * 2);
+        if mv != 0 {
+            kept_moves[count] = mv;
+            kept_pp[count] = out[0x62 + i];
+            kept_up[count] = out[0x66 + i];
+            count += 1;
+        }
+    }
+    if count == 0 {
+        kept_moves[0] = 33; // Tackle
+        kept_pp[0] = 35;
+    }
+    for i in 0..4 {
+        write_u16(&mut out, 0x5A + i * 2, kept_moves[i]);
+        out[0x62 + i] = kept_pp[i];
+        out[0x66 + i] = kept_up[i];
+    }
+
+    let chk = pk6_checksum(&out);
+    write_u16(&mut out, 6, chk);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Gen 6 & Gen 7 Save PC Box I/O (PC Boxes ONLY — Party/Team is NEVER touched!)
+// ---------------------------------------------------------------------------
+
+struct SavePcLayout {
+    pc_offset: usize,
+    pc_data_len: usize,
+    box_count: usize,
+    block_entry_offset: usize,
+    is_gen7: bool,
+}
+
+fn locate_pc_box_layout(save: &[u8]) -> Result<SavePcLayout, String> {
+    let (pc_offset, pc_data_len, box_count, is_gen7) = match save.len() {
+        SAV6AO_SIZE => (SAV6AO_PC_OFFSET, GEN6_PC_BOX_DATA_LEN, GEN6_BOX_COUNT, false),
+        SAV6XY_SIZE => (SAV6XY_PC_OFFSET, GEN6_PC_BOX_DATA_LEN, GEN6_BOX_COUNT, false),
+        SAV7SM_SIZE => (SAV7SM_PC_OFFSET, GEN7_PC_BOX_DATA_LEN, GEN7_BOX_COUNT, true),
+        SAV7USUM_SIZE => (SAV7USUM_PC_OFFSET, GEN7_PC_BOX_DATA_LEN, GEN7_BOX_COUNT, true),
+        other => {
+            return Err(format!(
+                "Unsupported save size: {other} bytes (expected ORAS, X/Y, Sun/Moon, or USUM)."
+            ))
+        }
+    };
+    let block_info = save.len() - 0x200;
+    let calc_crc = if is_gen7 {
+        crc16_invert(&save[pc_offset..pc_offset + pc_data_len])
+    } else {
+        crc16_ccitt(&save[pc_offset..pc_offset + pc_data_len])
+    };
+
+    // Locate the exact PC Box block descriptor by length and verify its CRC-16
+    for idx in 0..64 {
+        let entry = block_info + 0x14 + idx * 8;
+        if entry + 8 > save.len() {
+            break;
+        }
+        let blen = read_u32(save, entry) as usize;
+        let stored_crc = read_u16(save, entry + 6);
+        if blen == pc_data_len {
+            if stored_crc != calc_crc {
+                return Err("PC Box CRC-16 mismatch — refusing to modify save file.".to_owned());
+            }
+            return Ok(SavePcLayout {
+                pc_offset,
+                pc_data_len,
+                box_count,
+                block_entry_offset: entry,
+                is_gen7,
+            });
+        }
+    }
+    Err("Could not locate PC Box block descriptor in save file.".to_owned())
+}
+
+pub fn save_path_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
+    data_dir
+        .join("user")
+        .join("savedata")
+        .join(format!("{title_id:016X}"))
+        .join("main")
+}
+
+pub fn read_game_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
+    let bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
+    let layout = locate_pc_box_layout(&bytes)?;
+    let total_slots = layout.box_count * SLOTS_PER_BOX;
+    let mut slots = Vec::with_capacity(total_slots);
+    for s in 0..total_slots {
+        let off = layout.pc_offset + s * PK6_STORED_SIZE;
+        let mut raw = [0u8; PK6_STORED_SIZE];
+        raw.copy_from_slice(&bytes[off..off + PK6_STORED_SIZE]);
+        slots.push(decrypt_pk6(&raw));
+    }
+    Ok(slots)
+}
+
+pub fn write_game_pc_boxes(
+    save_path: &Path,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) -> Result<(), String> {
+    let mut bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
+    let layout = locate_pc_box_layout(&bytes)?;
+    let total_slots = layout.box_count * SLOTS_PER_BOX;
+    if slots.len() != total_slots {
+        return Err("Invalid PC slot count.".to_owned());
+    }
+
+    let empty_enc = encrypt_pk6(&[0u8; PK6_STORED_SIZE]);
+    for (s, slot) in slots.iter().enumerate() {
+        let off = layout.pc_offset + s * PK6_STORED_SIZE;
+        match slot {
+            Some(dec) => {
+                let enc = encrypt_pk6(dec);
+                bytes[off..off + PK6_STORED_SIZE].copy_from_slice(&enc);
+            }
+            None => {
+                // Gen 6/7 PC empty slots MUST be LCRNG-encrypted zeros (raw zeros become a Bad Egg!)
+                bytes[off..off + PK6_STORED_SIZE].copy_from_slice(&empty_enc);
+            }
+        }
+    }
+
+    // Recalculate PC Box Block CRC-16 (CRC16_CCITT for Gen 6, CRC16Invert for Gen 7)
+    let new_crc = if layout.is_gen7 {
+        crc16_invert(&bytes[layout.pc_offset..layout.pc_offset + layout.pc_data_len])
+    } else {
+        crc16_ccitt(&bytes[layout.pc_offset..layout.pc_offset + layout.pc_data_len])
+    };
+    write_u16(&mut bytes, layout.block_entry_offset + 6, new_crc);
+
+    // Gen 7 (Sun/Moon & Ultra Sun/Ultra Moon) verifies Block 36's MemeCrypto signature on boot!
+    if layout.is_gen7 {
+        sign_sav7_memecrypto(&mut bytes);
+    }
+
+    // Safety backup before first write
+    let backup = save_path.with_extension("bank.bak");
+    if !backup.exists() {
+        let _ = fs::copy(save_path, &backup);
+    }
+    let tmp = save_path.with_extension("bank.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Failed writing temp save: {e}"))?;
+    if fs::rename(&tmp, save_path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(save_path, &bytes).map_err(|e| format!("Failed replacing save: {e}"))?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Gen 7 (Sun/Moon & Ultra Sun/Ultra Moon) MemeCrypto Save Re-Signing (Zero-Dep Pure Rust)
+// ---------------------------------------------------------------------------
+
+const MEME_DER_3: [u8; 126] = [
+    0x30, 0x7C, 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05,
+    0x00, 0x03, 0x6B, 0x00, 0x30, 0x68, 0x02, 0x61, 0x00, 0xB6, 0x1E, 0x19, 0x20, 0x91, 0xF9, 0x0A,
+    0x8F, 0x76, 0xA6, 0xEA, 0xAA, 0x9A, 0x3C, 0xE5, 0x8C, 0x86, 0x3F, 0x39, 0xAE, 0x25, 0x3F, 0x03,
+    0x78, 0x16, 0xF5, 0x97, 0x58, 0x54, 0xE0, 0x7A, 0x9A, 0x45, 0x66, 0x01, 0xE7, 0xC9, 0x4C, 0x29,
+    0x75, 0x9F, 0xE1, 0x55, 0xC0, 0x64, 0xED, 0xDF, 0xA1, 0x11, 0x44, 0x3F, 0x81, 0xEF, 0x1A, 0x42,
+    0x8C, 0xF6, 0xCD, 0x32, 0xF9, 0xDA, 0xC9, 0xD4, 0x8E, 0x94, 0xCF, 0xB3, 0xF6, 0x90, 0x12, 0x0E,
+    0x8E, 0x6B, 0x91, 0x11, 0xAD, 0xDA, 0xF1, 0x1E, 0x7C, 0x96, 0x20, 0x8C, 0x37, 0xC0, 0x14, 0x3F,
+    0xF2, 0xBF, 0x3D, 0x7E, 0x83, 0x11, 0x41, 0xA9, 0x73, 0x02, 0x03, 0x01, 0x00, 0x01,
+];
+
+const MEME_D_3: [u8; 96] = [
+    0x77, 0x54, 0x55, 0x66, 0x8F, 0xFF, 0x3C, 0xBA, 0x30, 0x26, 0xC2, 0xD0, 0xB2, 0x6B, 0x80, 0x85,
+    0x89, 0x59, 0x58, 0x34, 0x11, 0x57, 0xAE, 0xB0, 0x3B, 0x6B, 0x04, 0x95, 0xEE, 0x57, 0x80, 0x3E,
+    0x21, 0x86, 0xEB, 0x6C, 0xB2, 0xEB, 0x62, 0xA7, 0x1D, 0xF1, 0x8A, 0x3C, 0x9C, 0x65, 0x79, 0x07,
+    0x76, 0x70, 0x96, 0x1B, 0x3A, 0x61, 0x02, 0xDA, 0xBE, 0x5A, 0x19, 0x4A, 0xB5, 0x8C, 0x32, 0x50,
+    0xAE, 0xD5, 0x97, 0xFC, 0x78, 0x97, 0x8A, 0x32, 0x6D, 0xB1, 0xD7, 0xB2, 0x8D, 0xCC, 0xCB, 0x2A,
+    0x3E, 0x01, 0x4E, 0xDB, 0xD3, 0x97, 0xAD, 0x33, 0xB8, 0xF2, 0x8C, 0xD5, 0x25, 0x05, 0x42, 0x51,
+];
+
+fn sha1_digest(chunks: &[&[u8]]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
+    let mut data = Vec::new();
+    for c in chunks {
+        data.extend_from_slice(c);
+    }
+    let bit_len = (data.len() as u64) * 8;
+    data.push(0x80);
+    while data.len() % 64 != 56 {
+        data.push(0);
+    }
+    data.extend_from_slice(&bit_len.to_be_bytes());
+    for block in data.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
+            };
+            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for i in 0..5 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h[i].to_be_bytes());
+    }
+    out
+}
+
+const AES_SBOX: [u8; 256] = [
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16,
+];
+
+fn aes128_expand_key(key: &[u8; 16]) -> [[u8; 16]; 11] {
+    const RCON: [u8; 10] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36];
+    let mut rk = [[0u8; 16]; 11];
+    rk[0] = *key;
+    for r in 1..=10 {
+        let prev = rk[r - 1];
+        let mut t = [AES_SBOX[prev[13] as usize] ^ RCON[r - 1], AES_SBOX[prev[14] as usize], AES_SBOX[prev[15] as usize], AES_SBOX[prev[12] as usize]];
+        for c in 0..4 {
+            for j in 0..4 {
+                rk[r][c * 4 + j] = prev[c * 4 + j] ^ t[j];
+            }
+            t = [rk[r][c * 4], rk[r][c * 4 + 1], rk[r][c * 4 + 2], rk[r][c * 4 + 3]];
+        }
+    }
+    rk
+}
+
+#[inline]
+fn xtime(x: u8) -> u8 {
+    (x << 1) ^ if (x & 0x80) != 0 { 0x1B } else { 0 }
+}
+
+fn aes128_encrypt_block(rk: &[[u8; 16]; 11], block: &mut [u8; 16]) {
+    for i in 0..16 {
+        block[i] ^= rk[0][i];
+    }
+    for r in 1..=10 {
+        for b in block.iter_mut() {
+            *b = AES_SBOX[*b as usize];
+        }
+        // ShiftRows (column-major)
+        let t = *block;
+        block[1] = t[5]; block[5] = t[9]; block[9] = t[13]; block[13] = t[1];
+        block[2] = t[10]; block[6] = t[14]; block[10] = t[2]; block[14] = t[6];
+        block[3] = t[15]; block[7] = t[3]; block[11] = t[7]; block[15] = t[11];
+        if r < 10 {
+            for c in 0..4 {
+                let i = c * 4;
+                let (a0, a1, a2, a3) = (block[i], block[i + 1], block[i + 2], block[i + 3]);
+                let u = a0 ^ a1 ^ a2 ^ a3;
+                block[i] ^= u ^ xtime(a0 ^ a1);
+                block[i + 1] ^= u ^ xtime(a1 ^ a2);
+                block[i + 2] ^= u ^ xtime(a2 ^ a3);
+                block[i + 3] ^= u ^ xtime(a3 ^ a0);
+            }
+        }
+        for i in 0..16 {
+            block[i] ^= rk[r][i];
+        }
+    }
+}
+
+/// 768-bit unsigned big-integer modular exponentiation (`base^exp mod modulus`), big-endian 96 bytes.
+fn rsa768_mod_pow(base_be: &[u8; 96], exp_be: &[u8; 96], mod_be: &[u8; 96]) -> [u8; 96] {
+    fn from_be(b: &[u8; 96]) -> [u32; 24] {
+        let mut out = [0u32; 24];
+        for i in 0..24 {
+            let off = 92 - i * 4;
+            out[i] = u32::from_be_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]);
+        }
+        out
+    }
+    fn to_be(a: &[u32; 24]) -> [u8; 96] {
+        let mut out = [0u8; 96];
+        for i in 0..24 {
+            let off = 92 - i * 4;
+            out[off..off + 4].copy_from_slice(&a[i].to_be_bytes());
+        }
+        out
+    }
+    fn gte(a: &[u32; 25], m: &[u32; 24]) -> bool {
+        if a[24] != 0 {
+            return true;
+        }
+        for i in (0..24).rev() {
+            if a[i] != m[i] {
+                return a[i] > m[i];
+            }
+        }
+        true
+    }
+    fn sub_m(a: &mut [u32; 25], m: &[u32; 24]) {
+        let mut borrow: i64 = 0;
+        for i in 0..24 {
+            let diff = a[i] as i64 - m[i] as i64 - borrow;
+            if diff < 0 {
+                a[i] = (diff + (1i64 << 32)) as u32;
+                borrow = 1;
+            } else {
+                a[i] = diff as u32;
+                borrow = 0;
+            }
+        }
+        a[24] = (a[24] as i64 - borrow) as u32;
+    }
+    fn mul_mod(a: &[u32; 24], b: &[u32; 24], m: &[u32; 24]) -> [u32; 24] {
+        let mut prod = [0u32; 48];
+        for i in 0..24 {
+            let mut carry: u64 = 0;
+            let ai = a[i] as u64;
+            for j in 0..24 {
+                let v = prod[i + j] as u64 + ai * (b[j] as u64) + carry;
+                prod[i + j] = v as u32;
+                carry = v >> 32;
+            }
+            prod[i + 24] = carry as u32;
+        }
+        // Binary long division mod m
+        let mut rem = [0u32; 25];
+        for limb in (0..48).rev() {
+            let w = prod[limb];
+            for bit in (0..32).rev() {
+                let mut c = (w >> bit) & 1;
+                for r in rem.iter_mut() {
+                    let next_c = *r >> 31;
+                    *r = (*r << 1) | c;
+                    c = next_c;
+                }
+                if gte(&rem, m) {
+                    sub_m(&mut rem, m);
+                }
+            }
+        }
+        let mut out = [0u32; 24];
+        out.copy_from_slice(&rem[..24]);
+        out
+    }
+
+    let m = from_be(mod_be);
+    let mut base = from_be(base_be);
+    let mut res = [0u32; 24];
+    res[0] = 1;
+
+    for byte in exp_be.iter().rev() {
+        for bit in 0..8 {
+            if (byte & (1 << bit)) != 0 {
+                res = mul_mod(&res, &base, &m);
+            }
+            base = mul_mod(&base, &base, &m);
+        }
+    }
+    to_be(&res)
+}
+
+/// Re-signs a Gen 7 (`SAV7SM` or `SAV7USUM`) save file's Block 36 `MemeCrypto` signature in-place
+/// so Pokémon Sun/Moon & Ultra Sun/Ultra Moon accept the modified save cleanly on boot.
+pub fn sign_sav7_memecrypto(save: &mut [u8]) {
+    let is_usum = save.len() == SAV7USUM_SIZE;
+    if !is_usum && save.len() != SAV7SM_SIZE {
+        return;
+    }
+    let chk_off = save.len() - 0x200;
+    let chk_len = if is_usum { 0x150 } else { 0x140 };
+    let block36_off = if is_usum { 0x6C000 } else { 0x6BA00 };
+    let meme_off = block36_off + 0x100;
+
+    // 1. Clear Block 36 signature region and ensure Block 36's CRC-16-Invert matches the cleared block
+    for b in &mut save[meme_off..meme_off + 0x80] {
+        *b = 0;
+    }
+    let b36_crc = crc16_invert(&save[block36_off..block36_off + 0x200]);
+    write_u16(save, chk_off + 0x14 + 36 * 8 + 6, b36_crc);
+
+    // 2. SHA-256 over the checksum table -> buf[0..0x20]
+    let mut buf = [0u8; 0x80];
+    let mut h256 = Sha256::new();
+    h256.update(&save[chk_off..chk_off + chk_len]);
+    buf[0..0x20].copy_from_slice(&h256.finalize());
+
+    // 3. SHA-1 over buf[0..0x78] -> first 8 bytes into buf[0x78..0x80]
+    let h1 = sha1_digest(&[&buf[0..0x78]]);
+    buf[0x78..0x80].copy_from_slice(&h1[0..8]);
+
+    // 4. AES-128 key = SHA-1(DER_3 || buf[0..0x20])[0..16]
+    let aes_key_full = sha1_digest(&[&MEME_DER_3, &buf[0..0x20]]);
+    let mut aes_key = [0u8; 16];
+    aes_key.copy_from_slice(&aes_key_full[0..16]);
+    let rk = aes128_expand_key(&aes_key);
+
+    // 5. MemeKey::AesEncrypt on sig = buf[0x20..0x80] (96 bytes = 6 x 16-byte blocks)
+    let sig = &mut buf[0x20..0x80];
+    let mut temp = [0u8; 16];
+    let mut next_xor = [0u8; 16];
+
+    for i in (0..96).step_by(16) {
+        let mut blk = [0u8; 16];
+        blk.copy_from_slice(&sig[i..i + 16]);
+        for j in 0..16 {
+            blk[j] ^= temp[j];
+        }
+        aes128_encrypt_block(&rk, &mut blk);
+        sig[i..i + 16].copy_from_slice(&blk);
+        temp = blk;
+    }
+    for j in 0..16 {
+        temp[j] ^= sig[j];
+    }
+    // GetSubKey (PKHeX's exact imperfect ROL + 0x87)
+    for i in (0..16).step_by(2) {
+        let (b1, b2) = (temp[i], temp[i + 1]);
+        next_xor[i] = b1.wrapping_mul(2).wrapping_add(b2 >> 7);
+        next_xor[i + 1] = b2.wrapping_mul(2);
+        if i + 2 < 16 {
+            next_xor[i + 1] = next_xor[i + 1].wrapping_add(temp[i + 2] >> 7);
+        }
+    }
+    if (temp[0] & 0x80) != 0 {
+        next_xor[15] ^= 0x87;
+    }
+    for i in (0..96).step_by(16) {
+        for j in 0..16 {
+            sig[i + j] ^= next_xor[j];
+        }
+    }
+    temp = [0u8; 16];
+    for i in (0..96).step_by(16).rev() {
+        let mut blk = [0u8; 16];
+        blk.copy_from_slice(&sig[i..i + 16]);
+        next_xor = blk;
+        aes128_encrypt_block(&rk, &mut blk);
+        for j in 0..16 {
+            blk[j] ^= temp[j];
+        }
+        sig[i..i + 16].copy_from_slice(&blk);
+        temp = next_xor;
+    }
+
+    // 6. Chop sign bit & RSA-768 private sign with (D_3, N_3)
+    sig[0] &= 0x7F;
+    let mut sig_arr = [0u8; 96];
+    sig_arr.copy_from_slice(sig);
+    let mut mod_arr = [0u8; 96];
+    mod_arr.copy_from_slice(&MEME_DER_3[0x19..0x19 + 96]);
+    let signed = rsa768_mod_pow(&sig_arr, &MEME_D_3, &mod_arr);
+    sig.copy_from_slice(&signed);
+
+    // 7. Write 128-byte MemeCrypto signature into Block 36 + 0x100
+    save[meme_off..meme_off + 0x80].copy_from_slice(&buf);
+}
+
+// ---------------------------------------------------------------------------
+// Local Pokémon Bank Storage (`<data_dir>/pokebank/bank.bin`)
+// ---------------------------------------------------------------------------
+
+fn bank_file_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("pokebank").join("bank.bin")
+}
+
+pub fn load_bank_slots(data_dir: &Path) -> Vec<Option<[u8; PK6_STORED_SIZE]>> {
+    let total = BANK_BOX_COUNT * SLOTS_PER_BOX;
+    let mut slots = vec![None; total];
+    let path = bank_file_path(data_dir);
+    let Ok(bytes) = fs::read(&path) else {
+        return slots;
+    };
+    let count = (bytes.len() / PK6_STORED_SIZE).min(total);
+    for i in 0..count {
+        let off = i * PK6_STORED_SIZE;
+        let mut raw = [0u8; PK6_STORED_SIZE];
+        raw.copy_from_slice(&bytes[off..off + PK6_STORED_SIZE]);
+        if !is_empty_pk6_slot(&raw) {
+            // Bank stores decrypted PK6 directly (or legacy encrypted if needed)
+            let sp = read_u16(&raw, 8);
+            if sp > 0 && sp <= MAX_SPECIES_GEN7_USUM && pk6_checksum(&raw) == read_u16(&raw, 6) {
+                slots[i] = Some(raw);
+            } else if let Some(dec) = decrypt_pk6(&raw) {
+                slots[i] = Some(dec);
+            }
+        }
+    }
+    slots
+}
+
+pub fn save_bank_slots(
+    data_dir: &Path,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) -> Result<(), String> {
+    let path = bank_file_path(data_dir);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot create pokebank folder: {e}"))?;
+    }
+    let mut out = vec![0u8; slots.len() * PK6_STORED_SIZE];
+    for (i, slot) in slots.iter().enumerate() {
+        if let Some(dec) = slot {
+            let off = i * PK6_STORED_SIZE;
+            out[off..off + PK6_STORED_SIZE].copy_from_slice(dec);
+        }
+    }
+    let tmp = path.with_extension("bin.tmp");
+    fs::write(&tmp, &out).map_err(|e| format!("Failed writing pokebank: {e}"))?;
+    if fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(&path, &out).map_err(|e| format!("Failed saving pokebank: {e}"))?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Async Pokémon Sprite Loader (cached locally in `<data_dir>/covers/sprites/`)
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct SpriteState {
+    requested: HashSet<(u16, bool)>,
+    pending: HashMap<(u16, bool), Vec<u8>>,
+}
+
+static SPRITE_STATE: OnceLock<Mutex<SpriteState>> = OnceLock::new();
+
+fn sprite_state() -> &'static Mutex<SpriteState> {
+    SPRITE_STATE.get_or_init(|| Mutex::new(SpriteState::default()))
+}
+
+fn get_or_request_sprite(
+    ctx: &egui::Context,
+    icons: &mut HashMap<PathBuf, TextureHandle>,
+    data_dir: &Path,
+    species: u16,
+    shiny: bool,
+) -> Option<egui::TextureId> {
+    if let Ok(mut st) = sprite_state().try_lock() {
+        if !st.pending.is_empty() {
+            let drained: Vec<((u16, bool), Vec<u8>)> = st.pending.drain().collect();
+            drop(st);
+            for ((sp, sh), bytes) in drained {
+                if let Ok(img) = image::load_from_memory(&bytes) {
+                    let rgba = img.to_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+                    let tag = if sh { "s" } else { "n" };
+                    let tex = ctx.load_texture(format!("pk_spr_{sp}_{tag}"), ci, egui::TextureOptions::LINEAR);
+                    icons.insert(PathBuf::from(format!("__pk_spr_{sp}_{tag}__")), tex);
+                }
+            }
+        }
+    }
+
+    let tag = if shiny { "s" } else { "n" };
+    let key = PathBuf::from(format!("__pk_spr_{species}_{tag}__"));
+    if let Some(tex) = icons.get(&key) {
+        return Some(tex.id());
+    }
+
+    {
+        let Ok(mut st) = sprite_state().lock() else { return None };
+        if !st.requested.insert((species, shiny)) {
+            return None;
+        }
+    }
+
+    let dir = data_dir.join("covers").join("sprites");
+    let ctx_clone = ctx.clone();
+    std::thread::Builder::new()
+        .name(format!("blueorb-spr-{species}"))
+        .spawn(move || {
+            let fname = if shiny { format!("s_{species}.png") } else { format!("{species}.png") };
+            let cache_path = dir.join(&fname);
+            if let Ok(bytes) = fs::read(&cache_path) {
+                if bytes.len() > 100 {
+                    if let Ok(mut st) = sprite_state().lock() {
+                        st.pending.insert((species, shiny), bytes);
+                    }
+                    ctx_clone.request_repaint();
+                    return;
+                }
+            }
+            let url = if shiny {
+                format!("https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/shiny/{species}.png")
+            } else {
+                format!("https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/{species}.png")
+            };
+            let prog = if cfg!(windows) { "curl.exe" } else { "curl" };
+            let mut cmd = Command::new(prog);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            if let Ok(out) = cmd
+                .args(["-fsSL", "--connect-timeout", "6", "--max-time", "12", "-H", "User-Agent: BlueOrb/1.0", &url])
+                .output()
+            {
+                if out.status.success() && out.stdout.len() > 100 {
+                    let _ = fs::create_dir_all(&dir);
+                    let _ = fs::write(&cache_path, &out.stdout);
+                    if let Ok(mut st) = sprite_state().lock() {
+                        st.pending.insert((species, shiny), out.stdout);
+                    }
+                    ctx_clone.request_repaint();
+                }
+            }
+        })
+        .ok();
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Interactive Apple Dark Glass Pokémon Bank Modal UI
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct PendingConflict {
+    bank_slot_idx: usize,
+    target_title_id: u64,
+    pk6: [u8; PK6_STORED_SIZE],
+    summary: Pk6Summary,
+    conflicts: Vec<TransferConflict>,
+}
+
+struct BankUiState {
+    open: bool,
+    loaded_dir: Option<PathBuf>,
+    selected_game: u64,
+    game_box: usize,
+    bank_box: usize,
+    game_slots: Option<Vec<Option<[u8; PK6_STORED_SIZE]>>>,
+    game_err: Option<String>,
+    bank_slots: Vec<Option<[u8; PK6_STORED_SIZE]>>,
+    selected_game_slot: Option<usize>,
+    selected_bank_slot: Option<usize>,
+    status_msg: Option<(String, bool)>,
+    pending_conflict: Option<PendingConflict>,
+}
+
+impl Default for BankUiState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            loaded_dir: None,
+            selected_game: TITLE_OR,
+            game_box: 0,
+            bank_box: 0,
+            game_slots: None,
+            game_err: None,
+            bank_slots: Vec::new(),
+            selected_game_slot: None,
+            selected_bank_slot: None,
+            status_msg: None,
+            pending_conflict: None,
+        }
+    }
+}
+
+static BANK_UI: OnceLock<Mutex<BankUiState>> = OnceLock::new();
+
+fn bank_ui() -> &'static Mutex<BankUiState> {
+    BANK_UI.get_or_init(|| Mutex::new(BankUiState::default()))
+}
+
+pub fn is_pokebank_open() -> bool {
+    bank_ui().lock().ok().is_some_and(|st| st.open)
+}
+
+pub fn close_pokebank() {
+    if let Ok(mut st) = bank_ui().lock() {
+        if st.pending_conflict.is_some() {
+            st.pending_conflict = None;
+        } else {
+            st.open = false;
+        }
+    }
+}
+
+pub fn step_pokebank_box(delta: i32) {
+    if let Ok(mut st) = bank_ui().lock() {
+        if !st.open || st.pending_conflict.is_some() {
+            return;
+        }
+        let max_box = box_count_for_title(st.selected_game).saturating_sub(1);
+        if delta < 0 && st.game_box > 0 {
+            st.game_box -= 1;
+            st.selected_game_slot = None;
+        } else if delta > 0 && st.game_box < max_box {
+            st.game_box += 1;
+            st.selected_game_slot = None;
+        }
+    }
+}
+
+pub fn open_pokebank(data_dir: &Path, preferred_title_id: u64) {
+    let Ok(mut st) = bank_ui().lock() else { return };
+    st.open = true;
+    st.status_msg = None;
+    st.pending_conflict = None;
+    st.selected_game_slot = None;
+    st.selected_bank_slot = None;
+
+    // Pick preferred game if it has a save, else first game with a save, else preferred
+    let chosen = if SUPPORTED_BANK_TITLES.contains(&preferred_title_id)
+        && save_path_for_title(data_dir, preferred_title_id).is_file()
+    {
+        preferred_title_id
+    } else {
+        SUPPORTED_BANK_TITLES
+            .iter()
+            .copied()
+            .find(|&tid| save_path_for_title(data_dir, tid).is_file())
+            .unwrap_or(if SUPPORTED_BANK_TITLES.contains(&preferred_title_id) {
+                preferred_title_id
+            } else {
+                TITLE_AS
+            })
+    };
+    st.selected_game = chosen;
+    st.bank_slots = load_bank_slots(data_dir);
+    st.loaded_dir = Some(data_dir.to_path_buf());
+    reload_selected_game(&mut st, data_dir);
+}
+
+fn reload_selected_game(st: &mut BankUiState, data_dir: &Path) {
+    st.selected_game_slot = None;
+    let max_box = box_count_for_title(st.selected_game).saturating_sub(1);
+    if st.game_box > max_box {
+        st.game_box = max_box;
+    }
+    let sp = save_path_for_title(data_dir, st.selected_game);
+    if !sp.is_file() {
+        st.game_slots = None;
+        st.game_err = Some("No save file found for this game yet (launch & save in-game first).".to_owned());
+        return;
+    }
+    match read_game_pc_boxes(&sp) {
+        Ok(slots) => {
+            st.game_slots = Some(slots);
+            st.game_err = None;
+        }
+        Err(err) => {
+            st.game_slots = None;
+            st.game_err = Some(err);
+        }
+    }
+}
+
+fn first_free_in_box(slots: &[Option<[u8; PK6_STORED_SIZE]>], box_idx: usize) -> Option<usize> {
+    let start = box_idx * SLOTS_PER_BOX;
+    let end = (start + SLOTS_PER_BOX).min(slots.len());
+    (start..end).find(|&i| slots[i].is_none())
+}
+
+fn first_free_anywhere(slots: &[Option<[u8; PK6_STORED_SIZE]>], preferred_box: usize) -> Option<usize> {
+    first_free_in_box(slots, preferred_box).or_else(|| slots.iter().position(Option::is_none))
+}
+
+pub fn draw_pokebank_modal(
+    ctx: &egui::Context,
+    icons: &mut HashMap<PathBuf, TextureHandle>,
+    data_dir: &Path,
+    app_language: u8,
+) {
+    let Ok(mut st) = bank_ui().lock() else { return };
+    if !st.open {
+        return;
+    }
+    let fr = app_language == 1;
+    let screen = ctx.content_rect();
+    let mut close = false;
+
+    egui::Area::new(egui::Id::new("blueorb_pokebank_scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(4, 6, 10, 186));
+            if resp.clicked() && st.pending_conflict.is_none() {
+                close = true;
+            }
+        });
+
+    let win_w = (screen.width() - 32.0).clamp(620.0, 960.0);
+    let win_h = (screen.height() - 32.0).clamp(440.0, 640.0);
+
+    egui::Area::new(egui::Id::new("blueorb_pokebank_modal"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_min_size(Vec2::new(win_w, win_h));
+            ui.set_max_size(Vec2::new(win_w, win_h));
+            let rect = Rect::from_min_size(ui.max_rect().min, Vec2::new(win_w, win_h));
+            controller_ui::paint_sapphire_backdrop(ui.painter(), rect, 14);
+
+            egui::Frame::NONE
+                .inner_margin(egui::Margin { left: 18, right: 18, top: 14, bottom: 14 })
+                .show(ui, |ui| {
+                    let cw = (win_w - 36.0).max(520.0);
+                    ui.set_min_width(cw);
+                    ui.set_max_width(cw);
+
+                    // Top bar
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Pokémon Bank")
+                                .size(18.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(if fr {
+                                "Boîtes PC uniquement (Équipe jamais touchée)"
+                            } else {
+                                "PC Boxes Only (Party/Team is never touched)"
+                            })
+                            .size(11.5)
+                            .color(ACCENT_CYAN),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if controller_ui::secondary_button(ui, 76.0, 28.0, if fr { "Fermer" } else { "Close" }, true) {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.add_space(10.0);
+
+                    // Game selector bar (AS, OR, X, Y, Sun, Moon)
+                    let mut switch_game: Option<u64> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.label(RichText::new(if fr { "Jeu :" } else { "Game:" }).size(12.0).color(TEXT_SECONDARY));
+                        for tid in SUPPORTED_BANK_TITLES {
+                            let spec = POKEMON_3DS_GAMES.iter().find(|g| g.title_id == tid).unwrap();
+                            let has_save = save_path_for_title(data_dir, tid).is_file();
+                            let selected = st.selected_game == tid;
+                            let lbl = if has_save {
+                                spec.short_name.to_owned()
+                            } else {
+                                format!("{} (no save)", spec.short_name)
+                            };
+                            let fill = if selected { spec.accent } else { BG_WELL };
+                            let btn = egui::Button::new(
+                                RichText::new(lbl)
+                                    .size(11.2)
+                                    .color(if selected { Color32::WHITE } else if has_save { TEXT_PRIMARY } else { TEXT_MUTED }),
+                            )
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, if selected { Color32::from_rgba_unmultiplied(255, 255, 255, 90) } else { BORDER_SUBTLE }))
+                            .corner_radius(CornerRadius::same(8));
+                            if ui.add(btn.min_size(Vec2::new(0.0, 26.0))).clicked() && !selected {
+                                switch_game = Some(tid);
+                            }
+                        }
+                    });
+                    if let Some(tid) = switch_game {
+                        if st.pending_conflict.is_none() {
+                            st.selected_game = tid;
+                            st.game_box = 0;
+                            reload_selected_game(&mut st, data_dir);
+                        }
+                    }
+
+                    // Status banner
+                    if let Some((ref msg, is_err)) = st.status_msg {
+                        ui.add_space(6.0);
+                        let (fill, stroke, txt_c) = if is_err {
+                            (Color32::from_rgb(66, 20, 28), Color32::from_rgb(206, 78, 90), Color32::from_rgb(255, 198, 204))
+                        } else {
+                            (Color32::from_rgb(16, 48, 36), Color32::from_rgb(54, 170, 118), Color32::from_rgb(168, 246, 202))
+                        };
+                        egui::Frame::NONE
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, stroke))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                ui.set_width((cw - 22.0).max(200.0));
+                                ui.label(RichText::new(msg).size(11.8).color(txt_c));
+                            });
+                    }
+                    ui.add_space(10.0);
+
+                    // Dual Box Panes (Left = Game PC Box, Right = Pokémon Bank Box)
+                    let pane_gap = 12.0;
+                    let pane_w = ((cw - pane_gap) * 0.5).floor();
+                    let mut do_deposit = false;
+                    let mut do_withdraw = false;
+
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = pane_gap;
+
+                        // LEFT PANE: Game PC Box
+                        controller_ui::frosted_card(ui, pane_w, |ui, icw| {
+                            ui.horizontal(|ui| {
+                                let gspec = crate::launcher_ui::spec_for_title(st.selected_game);
+                                let max_boxes = box_count_for_title(st.selected_game);
+                                ui.label(RichText::new(format!("{} PC", gspec.short_name)).size(13.5).strong().color(Color32::WHITE));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if controller_ui::secondary_button(ui, 28.0, 24.0, ">", st.game_box + 1 < max_boxes) {
+                                        st.game_box += 1;
+                                        st.selected_game_slot = None;
+                                    }
+                                    ui.label(
+                                        RichText::new(format!("Box {}/{}", st.game_box + 1, max_boxes))
+                                            .size(11.5)
+                                            .monospace()
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                    if controller_ui::secondary_button(ui, 28.0, 24.0, "<", st.game_box > 0) {
+                                        st.game_box -= 1;
+                                        st.selected_game_slot = None;
+                                    }
+                                });
+                            });
+                            ui.add_space(8.0);
+
+                            if let Some(ref err) = st.game_err {
+                                ui.add_space(40.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(RichText::new(err).size(12.0).color(TEXT_SECONDARY));
+                                });
+                                ui.add_space(40.0);
+                            } else if let Some(ref slots) = st.game_slots {
+                                let clicked = draw_box_grid(
+                                    ui,
+                                    ctx,
+                                    icons,
+                                    data_dir,
+                                    icw,
+                                    slots,
+                                    st.game_box,
+                                    st.selected_game_slot,
+                                    "game_pc",
+                                );
+                                if let Some(idx) = clicked {
+                                    st.selected_game_slot = Some(idx);
+                                    st.selected_bank_slot = None;
+                                }
+                            }
+                        });
+
+                        // RIGHT PANE: Pokémon Bank Box
+                        controller_ui::frosted_card(ui, pane_w, |ui, icw| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Pokémon Bank").size(13.5).strong().color(ACCENT_CYAN));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if controller_ui::secondary_button(ui, 28.0, 24.0, ">", st.bank_box + 1 < BANK_BOX_COUNT) {
+                                        st.bank_box += 1;
+                                        st.selected_bank_slot = None;
+                                    }
+                                    ui.label(
+                                        RichText::new(format!("Bank {}/{}", st.bank_box + 1, BANK_BOX_COUNT))
+                                            .size(11.5)
+                                            .monospace()
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                    if controller_ui::secondary_button(ui, 28.0, 24.0, "<", st.bank_box > 0) {
+                                        st.bank_box -= 1;
+                                        st.selected_bank_slot = None;
+                                    }
+                                });
+                            });
+                            ui.add_space(8.0);
+
+                            let clicked = draw_box_grid(
+                                ui,
+                                ctx,
+                                icons,
+                                data_dir,
+                                icw,
+                                &st.bank_slots,
+                                st.bank_box,
+                                st.selected_bank_slot,
+                                "bank_pc",
+                            );
+                            if let Some(idx) = clicked {
+                                st.selected_bank_slot = Some(idx);
+                                st.selected_game_slot = None;
+                            }
+                        });
+                    });
+
+                    ui.add_space(10.0);
+                    // Bottom Action Bar for the selected Pokémon
+                    egui::Frame::NONE
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0, BORDER_STRONG))
+                        .corner_radius(CornerRadius::same(11))
+                        .inner_margin(egui::Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_min_width((cw - 30.0).max(200.0));
+                            ui.horizontal(|ui| {
+                                if let Some(gidx) = st.selected_game_slot {
+                                    if let Some(pk) = st.game_slots.as_ref().and_then(|s| s.get(gidx)).and_then(|o| o.as_ref()) {
+                                        let sum = summarize_pk6(pk);
+                                        let shiny_tag = if sum.is_shiny { " ★ SHINY" } else { "" };
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "#{} {}{}  ·  Item #{}",
+                                                sum.species, sum.nickname, shiny_tag, sum.held_item
+                                            ))
+                                            .size(12.5)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                        );
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if controller_ui::primary_button(
+                                                ui,
+                                                186.0,
+                                                30.0,
+                                                if fr { "Déposer en Banque ->" } else { "Deposit to Bank ->" },
+                                            ) {
+                                                do_deposit = true;
+                                            }
+                                        });
+                                    }
+                                } else if let Some(bidx) = st.selected_bank_slot {
+                                    if let Some(pk) = st.bank_slots.get(bidx).and_then(|o| o.as_ref()) {
+                                        let sum = summarize_pk6(pk);
+                                        let shiny_tag = if sum.is_shiny { " ★ SHINY" } else { "" };
+                                        let gspec = crate::launcher_ui::spec_for_title(st.selected_game);
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "#{} {}{}  ·  Item #{}",
+                                                sum.species, sum.nickname, shiny_tag, sum.held_item
+                                            ))
+                                            .size(12.5)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                        );
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            let can_withdraw = st.game_slots.is_some();
+                                            let lbl = if fr {
+                                                format!("<- Transférer vers {}", gspec.short_name)
+                                            } else {
+                                                format!("<- Withdraw to {}", gspec.short_name)
+                                            };
+                                            if can_withdraw && controller_ui::primary_button(ui, 210.0, 30.0, &lbl) {
+                                                do_withdraw = true;
+                                            } else if !can_withdraw {
+                                                let _ = controller_ui::secondary_button(ui, 180.0, 30.0, "No Target Save", false);
+                                            }
+                                        });
+                                    }
+                                } else {
+                                    ui.label(
+                                        RichText::new(if fr {
+                                            "Clique sur un Pokémon dans le PC du jeu ou dans la Banque pour le transférer."
+                                        } else {
+                                            "Click any Pokémon in the Game PC or Pokémon Bank to transfer it."
+                                        })
+                                        .size(12.0)
+                                        .color(TEXT_SECONDARY),
+                                    );
+                                }
+                            });
+                        });
+
+                    // Execute Deposit (Game PC -> Bank)
+                    if do_deposit {
+                        if let Some(gidx) = st.selected_game_slot {
+                            if let Some(dest) = first_free_anywhere(&st.bank_slots, st.bank_box) {
+                                let pk_opt = st.game_slots.as_mut().and_then(|s| s[gidx].take());
+                                if let Some(pk) = pk_opt {
+                                    let sum = summarize_pk6(&pk);
+                                    st.bank_slots[dest] = Some(pk);
+                                    let sp = save_path_for_title(data_dir, st.selected_game);
+                                    let res = save_bank_slots(data_dir, &st.bank_slots)
+                                        .and_then(|_| write_game_pc_boxes(&sp, st.game_slots.as_ref().unwrap()));
+                                    match res {
+                                        Ok(()) => {
+                                            st.selected_game_slot = None;
+                                            st.status_msg = Some((
+                                                format!("Deposited {} into Bank Box {}!", sum.nickname, dest / SLOTS_PER_BOX + 1),
+                                                false,
+                                            ));
+                                        }
+                                        Err(e) => {
+                                            // Rollback both in memory AND on disk (bank.bin) to prevent duplication
+                                            st.bank_slots[dest] = None;
+                                            let _ = save_bank_slots(data_dir, &st.bank_slots);
+                                            if let Some(gs) = st.game_slots.as_mut() {
+                                                gs[gidx] = Some(pk);
+                                            }
+                                            st.status_msg = Some((e, true));
+                                        }
+                                    }
+                                }
+                            } else {
+                                st.status_msg = Some(("Pokémon Bank is full!".to_owned(), true));
+                            }
+                        }
+                    }
+
+                    // Execute Withdraw (Bank -> Game PC) with automatic backward-transfer conflict detection!
+                    if do_withdraw {
+                        if let Some(bidx) = st.selected_bank_slot {
+                            if let Some(pk) = st.bank_slots.get(bidx).and_then(|o| *o) {
+                                let target_tid = st.selected_game;
+                                let conflicts = check_transfer_conflicts(&pk, target_tid);
+                                if !conflicts.is_empty() {
+                                    st.pending_conflict = Some(PendingConflict {
+                                        bank_slot_idx: bidx,
+                                        target_title_id: target_tid,
+                                        pk6: pk,
+                                        summary: summarize_pk6(&pk),
+                                        conflicts,
+                                    });
+                                } else {
+                                    let prepared = resolve_transfer_conflicts(&pk, target_tid);
+                                    complete_withdraw(&mut st, data_dir, bidx, prepared, false);
+                                }
+                            }
+                        }
+                    }
+                });
+        });
+
+    // Backward-Transfer Conflict Resolver Dialog (if triggered)
+    if let Some(conflict) = st.pending_conflict.clone() {
+        let mut choice: Option<u8> = None; // 0 = cancel, 1 = auto-fix & move, 2 = auto-fix & copy (keep original)
+        let cw = 520.0f32.min((screen.width() - 40.0).max(340.0));
+        let ch = (240.0 + conflict.conflicts.len() as f32 * 22.0).min(420.0);
+
+        egui::Area::new(egui::Id::new("blueorb_bank_conflict_modal"))
+            .order(egui::Order::Tooltip)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_size(Vec2::new(cw, ch));
+                ui.set_max_size(Vec2::new(cw, ch));
+                let r = Rect::from_min_size(ui.max_rect().min, Vec2::new(cw, ch));
+                ui.painter().rect_filled(r, CornerRadius::same(14), Color32::from_rgba_unmultiplied(20, 22, 32, 252));
+                ui.painter().rect_stroke(r, CornerRadius::same(14), Stroke::new(1.5, Color32::from_rgb(255, 159, 10)), StrokeKind::Inside);
+
+                egui::Frame::NONE.inner_margin(egui::Margin::same(18)).show(ui, |ui| {
+                    let iw = (cw - 36.0).max(260.0);
+                    ui.set_min_width(iw);
+                    ui.set_max_width(iw);
+                    let target_name = crate::launcher_ui::spec_for_title(conflict.target_title_id).full_name;
+                    ui.label(
+                        RichText::new(if fr {
+                            format!("Conflit de retour arrière — {} -> {}", conflict.summary.nickname, target_name)
+                        } else {
+                            format!("Backward Transfer Conflict — {} -> {}", conflict.summary.nickname, target_name)
+                        })
+                        .size(15.0)
+                        .strong()
+                        .color(Color32::from_rgb(255, 198, 106)),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(if fr {
+                            "Ce Pokémon possède des éléments d'une version plus récente incompatibles avec ce jeu :"
+                        } else {
+                            "This Pokémon has data from a newer game that cannot exist in this older version:"
+                        })
+                        .size(12.0)
+                        .color(TEXT_SECONDARY),
+                    );
+                    ui.add_space(8.0);
+                    for c in &conflict.conflicts {
+                        ui.label(RichText::new(format!("• {}", c.describe(fr))).size(11.8).color(TEXT_PRIMARY));
+                    }
+                    let has_blocker = conflict.conflicts.iter().any(TransferConflict::is_blocking);
+                    ui.add_space(14.0);
+                    if has_blocker {
+                        if controller_ui::danger_button(
+                            ui,
+                            iw,
+                            32.0,
+                            if fr { "Fermer (garder en Banque)" } else { "Close (Keep in Bank)" },
+                        ) {
+                            choice = Some(0);
+                        }
+                    } else {
+                        if controller_ui::primary_button(
+                            ui,
+                            iw,
+                            32.0,
+                            if fr {
+                                "Corriger & Copier (garder l'original intact en Banque)"
+                            } else {
+                                "Auto-Fix & Copy (Keep Original Safe in Bank)"
+                            },
+                        ) {
+                            choice = Some(2);
+                        }
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let half = ((iw - 8.0) * 0.5).floor();
+                            if controller_ui::secondary_button(
+                                ui,
+                                half,
+                                30.0,
+                                if fr { "Corriger & Déplacer" } else { "Auto-Fix & Move" },
+                                true,
+                            ) {
+                                choice = Some(1);
+                            }
+                            if controller_ui::danger_button(ui, half, 30.0, if fr { "Annuler" } else { "Cancel" }) {
+                                choice = Some(0);
+                            }
+                        });
+                    }
+                });
+            });
+
+        if let Some(c) = choice {
+            st.pending_conflict = None;
+            if st.selected_game == conflict.target_title_id {
+                match c {
+                    1 => {
+                        let fixed = resolve_transfer_conflicts(&conflict.pk6, conflict.target_title_id);
+                        complete_withdraw(&mut st, data_dir, conflict.bank_slot_idx, fixed, false);
+                    }
+                    2 => {
+                        let fixed = resolve_transfer_conflicts(&conflict.pk6, conflict.target_title_id);
+                        complete_withdraw(&mut st, data_dir, conflict.bank_slot_idx, fixed, true);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if close || (st.pending_conflict.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+        st.open = false;
+        // Release Bank sprite GPU textures on close so VRAM stays light (reloaded instantly from disk cache next time)
+        icons.retain(|k, _| !k.to_string_lossy().starts_with("__pk_spr_"));
+        if let Ok(mut sst) = sprite_state().lock() {
+            sst.requested.clear();
+            sst.pending.clear();
+        }
+    }
+}
+
+fn complete_withdraw(
+    st: &mut BankUiState,
+    data_dir: &Path,
+    bank_slot_idx: usize,
+    pk_to_insert: [u8; PK6_STORED_SIZE],
+    keep_original_in_bank: bool,
+) {
+    let Some(ref mut gslots) = st.game_slots else {
+        st.status_msg = Some(("No target game save loaded.".to_owned(), true));
+        return;
+    };
+    let Some(dest) = first_free_anywhere(gslots, st.game_box) else {
+        st.status_msg = Some(("Target game PC is full!".to_owned(), true));
+        return;
+    };
+    let sum = summarize_pk6(&pk_to_insert);
+    let prev_bank = st.bank_slots[bank_slot_idx];
+    gslots[dest] = Some(pk_to_insert);
+    if !keep_original_in_bank {
+        st.bank_slots[bank_slot_idx] = None;
+    }
+    let sp = save_path_for_title(data_dir, st.selected_game);
+    let res = write_game_pc_boxes(&sp, gslots).and_then(|_| save_bank_slots(data_dir, &st.bank_slots));
+    match res {
+        Ok(()) => {
+            st.selected_bank_slot = None;
+            let verb = if keep_original_in_bank { "Copied (auto-fixed)" } else { "Transferred" };
+            st.status_msg = Some((
+                format!(
+                    "{verb} {} into {} PC Box {}!",
+                    sum.nickname,
+                    crate::launcher_ui::spec_for_title(st.selected_game).short_name,
+                    dest / SLOTS_PER_BOX + 1
+                ),
+                false,
+            ));
+        }
+        Err(e) => {
+            gslots[dest] = None;
+            let _ = write_game_pc_boxes(&sp, gslots);
+            st.bank_slots[bank_slot_idx] = prev_bank;
+            st.status_msg = Some((e, true));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_box_grid(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    icons: &mut HashMap<PathBuf, TextureHandle>,
+    data_dir: &Path,
+    width: f32,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+    box_idx: usize,
+    selected_slot: Option<usize>,
+    id_prefix: &str,
+) -> Option<usize> {
+    let mut clicked = None;
+    let cols = 6usize;
+    let rows = 5usize;
+    let gap = 5.0;
+    let cell_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).floor().max(40.0);
+    let cell_h = (cell_w * 0.92).clamp(40.0, 58.0).floor();
+    let base = box_idx * SLOTS_PER_BOX;
+
+    for row in 0..rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for col in 0..cols {
+                let idx = base + row * cols + col;
+                let pk_opt = slots.get(idx).and_then(|o| o.as_ref());
+                let is_sel = selected_slot == Some(idx);
+
+                let (rect, resp) = ui
+                    .push_id((id_prefix, idx), |ui| {
+                        ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click())
+                    })
+                    .inner;
+
+                if resp.clicked() && pk_opt.is_some() {
+                    clicked = Some(idx);
+                }
+
+                if ui.is_rect_visible(rect) {
+                    let bg = if is_sel {
+                        Color32::from_rgba_unmultiplied(30, 144, 255, 62)
+                    } else if resp.hovered() && pk_opt.is_some() {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+                    } else {
+                        BG_WELL
+                    };
+                    let border = if is_sel {
+                        Stroke::new(1.6, ACCENT_CYAN)
+                    } else {
+                        Stroke::new(1.0, BORDER_SUBTLE)
+                    };
+                    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+                    ui.painter().rect_stroke(rect, CornerRadius::same(8), border, StrokeKind::Inside);
+
+                    if let Some(pk) = pk_opt {
+                        let sum = summarize_pk6(pk);
+                        if let Some(tex_id) = get_or_request_sprite(ctx, icons, data_dir, sum.species, sum.is_shiny) {
+                            let img_rect = Rect::from_center_size(
+                                Pos2::new(rect.center().x, rect.center().y - 4.0),
+                                Vec2::splat((cell_h - 10.0).max(28.0)),
+                            );
+                            ui.painter().image(
+                                tex_id,
+                                img_rect,
+                                Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().text(
+                                Pos2::new(rect.center().x, rect.center().y - 4.0),
+                                Align2::CENTER_CENTER,
+                                format!("#{:03}", sum.species),
+                                FontId::monospace(10.5),
+                                TEXT_PRIMARY,
+                            );
+                        }
+                        if sum.is_shiny {
+                            ui.painter().text(
+                                Pos2::new(rect.right() - 7.0, rect.top() + 8.0),
+                                Align2::CENTER_CENTER,
+                                "*",
+                                FontId::proportional(13.0),
+                                Color32::from_rgb(255, 214, 10),
+                            );
+                        }
+                        let short_nick = controller_ui::truncate_label(&sum.nickname, 8);
+                        ui.painter().text(
+                            Pos2::new(rect.center().x, rect.bottom() - 6.0),
+                            Align2::CENTER_CENTER,
+                            short_nick,
+                            FontId::proportional(8.8),
+                            TEXT_SECONDARY,
+                        );
+                    }
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_test_pk6(species: u16, item: u16, move1: u16, form: u8) -> [u8; PK6_STORED_SIZE] {
+        let mut pk = [0u8; PK6_STORED_SIZE];
+        pk[0..4].copy_from_slice(&0x1234_5678u32.to_le_bytes()); // EC
+        write_u16(&mut pk, 8, species);
+        write_u16(&mut pk, 10, item);
+        pk[0x1D] = (form & 0x1F) << 3;
+        write_u16(&mut pk, 0x5A, move1);
+        pk[0x62] = 10;
+        // Nickname "Pika"
+        for (i, ch) in "Pika".encode_utf16().enumerate() {
+            write_u16(&mut pk, 0x40 + i * 2, ch);
+        }
+        let chk = pk6_checksum(&pk);
+        write_u16(&mut pk, 6, chk);
+        pk
+    }
+
+    #[test]
+    fn pk6_encrypt_decrypt_roundtrip_is_bit_exact() {
+        let orig = make_test_pk6(25, 0, 85, 0);
+        let enc = encrypt_pk6(&orig);
+        assert_ne!(enc[8..32], orig[8..32]);
+        let dec = decrypt_pk6(&enc).expect("decrypted PK6");
+        assert_eq!(dec, orig);
+        let sum = summarize_pk6(&dec);
+        assert_eq!(sum.species, 25);
+        assert_eq!(sum.nickname, "Pika");
+    }
+
+    #[test]
+    fn empty_pc_slot_encrypts_with_lcrng_and_decrypts_to_none() {
+        let empty_enc = encrypt_pk6(&[0u8; PK6_STORED_SIZE]);
+        // Must NOT be raw zeros (raw zeros decrypt to garbage / Bad Egg in Gen 6!)
+        assert_ne!(empty_enc, [0u8; PK6_STORED_SIZE]);
+        assert!(decrypt_pk6(&empty_enc).is_none());
+    }
+
+    #[test]
+    fn detects_and_resolves_oras_to_xy_backward_conflicts() {
+        // Cosplay Pikachu (form 2) holding ORAS Mega Stone #756 with Precipice Blades (#619)
+        let oras_pk = make_test_pk6(25, 756, 619, 2);
+        // Valid in Omega Ruby
+        assert!(check_transfer_conflicts(&oras_pk, TITLE_OR).is_empty());
+        // 3 conflicts when going backward into Pokémon X
+        let conflicts = check_transfer_conflicts(&oras_pk, TITLE_X);
+        assert_eq!(conflicts.len(), 3);
+
+        // Auto-fix resolves all 3 conflicts cleanly and keeps valid move + checksum
+        let fixed = resolve_transfer_conflicts(&oras_pk, TITLE_X);
+        assert!(check_transfer_conflicts(&fixed, TITLE_X).is_empty());
+        assert_eq!(read_u16(&fixed, 10), 0); // item removed
+        assert_eq!(read_u16(&fixed, 0x5A), 33); // Tackle fallback since all moves were cleared
+        assert_eq!((fixed[0x1D] >> 3) & 0x1F, 0); // base form restored
+        assert_eq!(read_u16(&fixed, 6), pk6_checksum(&fixed));
+    }
+
+    #[test]
+    fn gen7_to_gen6_blocks_alola_species_and_autofixes_alolan_forms() {
+        // Rowlet (#722) cannot go backward to ORAS
+        let rowlet = make_test_pk6(722, 0, 33, 0);
+        let rowlet_conflicts = check_transfer_conflicts(&rowlet, TITLE_OR);
+        assert!(rowlet_conflicts.iter().any(TransferConflict::is_blocking));
+        // But Rowlet is valid in Sun & Moon
+        assert!(check_transfer_conflicts(&rowlet, TITLE_SUN).is_empty());
+
+        // Alolan Vulpix (#37, form 1) in a Beast Ball (26) with Gen 7 ability #202, Z-Crystal item #780, Gen 7 move #670
+        let mut vulpix = make_test_pk6(37, 780, 670, 1);
+        vulpix[0x14] = 202; // Snow Warning / Gen 7 ability
+        vulpix[0xDC] = 26; // Beast Ball
+        vulpix[0xDF] = 30; // Sun origin
+        let v_chk = pk6_checksum(&vulpix);
+        write_u16(&mut vulpix, 6, v_chk);
+
+        let c = check_transfer_conflicts(&vulpix, TITLE_OR);
+        assert!(!c.iter().any(TransferConflict::is_blocking));
+        assert_eq!(c.len(), 5); // item, move, ability, ball, alolan form
+
+        let fixed = resolve_transfer_conflicts(&vulpix, TITLE_OR);
+        assert!(check_transfer_conflicts(&fixed, TITLE_OR).is_empty());
+        assert_eq!((fixed[0x1D] >> 3) & 0x1F, 0); // Kantonian Vulpix form 0
+        assert_eq!(fixed[0xDC], 4); // Poké Ball
+        assert_eq!(fixed[0x14], 1); // Safe Gen 6 ability
+        assert_eq!(read_u16(&fixed, 10), 0); // Item removed
+        assert_eq!(read_u16(&fixed, 0x5A), 33); // Tackle fallback
+        assert_eq!(read_u16(&fixed, 6), pk6_checksum(&fixed));
+    }
+
+    #[test]
+    fn sav7sm_pc_box_layout_validates_crc16_invert() {
+        let mut save = vec![0u8; SAV7SM_SIZE];
+        let block_info = SAV7SM_SIZE - 0x200;
+        let entry = block_info + 0x14 + (14 * 8); // Block 14 = BoxPokemon
+        save[entry..entry + 4].copy_from_slice(&(GEN7_PC_BOX_DATA_LEN as u32).to_le_bytes());
+        save[entry + 4..entry + 6].copy_from_slice(&14u16.to_le_bytes());
+        let crc = crc16_invert(&save[SAV7SM_PC_OFFSET..SAV7SM_PC_OFFSET + GEN7_PC_BOX_DATA_LEN]);
+        save[entry + 6..entry + 8].copy_from_slice(&crc.to_le_bytes());
+
+        let layout = locate_pc_box_layout(&save).expect("SAV7SM layout");
+        assert!(layout.is_gen7);
+        assert_eq!(layout.box_count, 32);
+        assert_eq!(layout.pc_offset, SAV7SM_PC_OFFSET);
+        assert_eq!(layout.pc_data_len, GEN7_PC_BOX_DATA_LEN);
+    }
+
+    #[test]
+    fn sav7usum_and_usum_to_sm_backward_conflicts() {
+        // SAV7USUM layout check
+        let mut save = vec![0u8; SAV7USUM_SIZE];
+        let block_info = SAV7USUM_SIZE - 0x200;
+        let entry = block_info + 0x14 + (14 * 8);
+        save[entry..entry + 4].copy_from_slice(&(GEN7_PC_BOX_DATA_LEN as u32).to_le_bytes());
+        save[entry + 4..entry + 6].copy_from_slice(&14u16.to_le_bytes());
+        let crc = crc16_invert(&save[SAV7USUM_PC_OFFSET..SAV7USUM_PC_OFFSET + GEN7_PC_BOX_DATA_LEN]);
+        save[entry + 6..entry + 8].copy_from_slice(&crc.to_le_bytes());
+        let layout = locate_pc_box_layout(&save).expect("SAV7USUM layout");
+        assert!(layout.is_gen7);
+        assert_eq!(layout.pc_offset, SAV7USUM_PC_OFFSET);
+
+        // Zeraora (#807) blocked in Sun/Moon, allowed in Ultra Moon
+        let zeraora = make_test_pk6(807, 0, 721, 0);
+        assert!(check_transfer_conflicts(&zeraora, TITLE_UMOON).is_empty());
+        assert!(check_transfer_conflicts(&zeraora, TITLE_SUN).iter().any(TransferConflict::is_blocking));
+
+        // Dusk Mane Necrozma (#800, form 1) with Photon Geyser (#722) & Ultranecrozium Z (#923) -> Sun auto-fix
+        let mut necro = make_test_pk6(800, 923, 722, 1);
+        necro[0xDF] = 32; // Ultra Sun
+        let n_chk = pk6_checksum(&necro);
+        write_u16(&mut necro, 6, n_chk);
+        let c = check_transfer_conflicts(&necro, TITLE_SUN);
+        assert!(!c.iter().any(TransferConflict::is_blocking));
+        assert_eq!(c.len(), 3);
+        let fixed = resolve_transfer_conflicts(&necro, TITLE_SUN);
+        assert!(check_transfer_conflicts(&fixed, TITLE_SUN).is_empty());
+        assert_eq!((fixed[0x1D] >> 3) & 0x1F, 0);
+        assert_eq!(read_u16(&fixed, 10), 0);
+        assert_eq!(read_u16(&fixed, 0x5A), 33);
+    }
+
+    #[test]
+    fn sav7_memecrypto_signs_and_verifies_rsa_roundtrip() {
+        let mut save = vec![0u8; SAV7SM_SIZE];
+        let chk_off = SAV7SM_SIZE - 0x200;
+        // Write BEEF magic & Block 36 descriptor
+        save[chk_off + 0x10..chk_off + 0x14].copy_from_slice(b"FEEB");
+        let e36 = chk_off + 0x14 + 36 * 8;
+        save[e36..e36 + 4].copy_from_slice(&0x200u32.to_le_bytes());
+        save[e36 + 4..e36 + 6].copy_from_slice(&36u16.to_le_bytes());
+
+        sign_sav7_memecrypto(&mut save);
+
+        let sig_slice = &save[0x6BA00 + 0x100..0x6BA00 + 0x180];
+        // First 32 bytes must match SHA-256 of checksum table [0..0x140]
+        let mut h = Sha256::new();
+        h.update(&save[chk_off..chk_off + 0x140]);
+        assert_eq!(&sig_slice[0..0x20], h.finalize().as_slice());
+
+        // RSA public exponent e = 65537 must invert private exponent D_3 cleanly (top bit cleared)
+        let mut e_be = [0u8; 96];
+        e_be[93..96].copy_from_slice(&[0x01, 0x00, 0x01]);
+        let mut mod_arr = [0u8; 96];
+        mod_arr.copy_from_slice(&MEME_DER_3[0x19..0x19 + 96]);
+        let mut sig_arr = [0u8; 96];
+        sig_arr.copy_from_slice(&sig_slice[0x20..0x80]);
+        let recovered = rsa768_mod_pow(&sig_arr, &e_be, &mod_arr);
+        assert_eq!(recovered[0] & 0x80, 0);
+        // Re-signing the exact same save must be 100% deterministic
+        let sig_copy = sig_slice.to_vec();
+        sign_sav7_memecrypto(&mut save);
+        assert_eq!(&save[0x6BA00 + 0x100..0x6BA00 + 0x180], sig_copy.as_slice());
+    }
+}

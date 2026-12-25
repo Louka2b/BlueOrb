@@ -383,9 +383,9 @@ pub fn set_install_mode(mode: InstallMode) -> Result<StorageState, String> {
         return Err("Could not save installation location preference.".to_owned());
     }
 
-    // Safely copy existing saves (`user/`), `mods/`, and compiled `build/` if switching to a fresh folder
+    // Safely copy existing saves (`user/`), `pokebank/`, `covers/`, `mods/`, and compiled `build/` if switching to a fresh folder
     if previous.root_dir != new_root {
-        for sub in ["user", "mods", "build"] {
+        for sub in ["user", "pokebank", "covers", "mods", "build"] {
             let old_sub = previous.root_dir.join(sub);
             let new_sub = new_root.join(sub);
             if old_sub.is_dir() && !new_sub.exists() {

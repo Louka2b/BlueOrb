@@ -58,7 +58,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: ${{ runner.os }}-${{ matrix.target }}-recomp-sdk-v2-${{ hashFiles('tools/blueorb/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ matrix.target }}-recomp-sdk-v2-${{ hashFiles('tools/blueorb/Cargo.lock', 'tools/blueorb/src/enhancer.rs') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-recomp-sdk-v2-
 
@@ -145,7 +145,8 @@ jobs:
           mkdir -p release-assets BlueOrb.AppDir/usr/bin BlueOrb.AppDir/usr/lib
           cp dist/BlueOrb/BlueOrb BlueOrb.AppDir/usr/bin/BlueOrb
           chmod +x BlueOrb.AppDir/usr/bin/BlueOrb
-          # Bundle runtime-dlopen'd XKB/X11/Wayland helper libs so the AppImage runs on minimal Linux systems (AppImageHub / Fedora / SteamOS)
+          # Bundle runtime-dlopen'd XKB/X11 helper libs so the AppImage runs on minimal Linux systems (AppImageHub / SteamOS)
+          # Never bundle libwayland-* or Mesa/Vulkan libs so host GPU drivers (Fedora/Arch/Wayland) always match.
           for lib in \
             libxkbcommon.so.0 \
             libxkbcommon-x11.so.0 \
@@ -157,10 +158,7 @@ jobs:
             libXi.so.6 \
             libXrandr.so.2 \
             libXrender.so.1 \
-            libXfixes.so.3 \
-            libwayland-client.so.0 \
-            libwayland-cursor.so.0 \
-            libwayland-egl.so.1; do
+            libXfixes.so.3; do
             src=$(ldconfig -p | awk -v name="$lib" '$1 == name && /x86-64/ { print $NF; exit }')
             if [[ -n "${src:-}" && -f "$src" ]]; then
               cp -L "$src" "BlueOrb.AppDir/usr/lib/$lib"

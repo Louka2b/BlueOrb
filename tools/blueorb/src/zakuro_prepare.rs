@@ -109,10 +109,19 @@ fn prepare(options: &cli::Options, data_dir: Option<&Path>) -> Result<(), Failur
 
     let mut settings = Settings::load();
     settings.blueorb_rom = Some(rom.clone());
+    settings.selected_title_id = program_id;
+    settings
+        .blueorb_library_roms
+        .insert(crate::launcher_ui::title_key(program_id), rom.clone());
     if program_id == rom_mods::AS_TITLE_ID {
         settings.blueorb_rom_as = Some(rom.clone());
     } else if program_id == rom_mods::OR_TITLE_ID {
         settings.blueorb_rom_or = Some(rom.clone());
+    }
+    if let Some(ref upd) = explicit_update {
+        settings
+            .blueorb_library_updates
+            .insert(crate::launcher_ui::title_key(program_id), upd.clone());
     }
     settings.blueorb_update = explicit_update;
     settings.oras_include_omega_ruby = options.omega_ruby_exclusives;
@@ -129,8 +138,7 @@ fn prepare(options: &cli::Options, data_dir: Option<&Path>) -> Result<(), Failur
 
     forget_build(program_id);
     let work_dir = recomp3ds::build::cache_dir(program_id);
-    // What a cancelled run left behind.
-    let _ = fs::remove_dir_all(&work_dir);
+    // Keep any already-compiled atomic `.o` files from an interrupted run so compilation resumes where it stopped!
     build(&rom, update.as_deref(), program_id, game_name, data_dir)?;
     let _ = fs::remove_dir_all(&work_dir);
 
@@ -142,10 +150,7 @@ fn prepare(options: &cli::Options, data_dir: Option<&Path>) -> Result<(), Failur
 }
 
 fn game_name_for(program_id: u64) -> &'static str {
-    match program_id {
-        rom_mods::OR_TITLE_ID => "Pokémon Omega Ruby",
-        _ => "Pokémon Alpha Sapphire",
-    }
+    crate::launcher_ui::spec_for_title(program_id).full_name
 }
 
 fn build(rom: &Path, update: Option<&Path>, program_id: u64, game_name: &str, data_dir: &Path) -> Result<(), Failure> {
@@ -200,18 +205,19 @@ fn load<T>(loader: impl FnOnce() -> Result<T, zakuro_fs::FsError>) -> Result<T, 
 fn check_rom(rom: &Path) -> Result<u64, Failure> {
     let wrong = |reason: String| Failure::WrongInput("game", reason);
     let title = load(|| zakuro_fs::Title::load(rom))
-        .map_err(|reason| wrong(format!("{reason} Choose your decrypted Pokémon Alpha Sapphire or Omega Ruby dump (.3ds, .cci or .cxi).")))?;
-    match title.program_id() {
-        rom_mods::AS_TITLE_ID => Ok(rom_mods::AS_TITLE_ID),
-        rom_mods::OR_TITLE_ID => Ok(rom_mods::OR_TITLE_ID),
-        other => Err(wrong(format!("This is another game (title ID {other:016X}). BlueOrb needs Pokémon Alpha Sapphire or Omega Ruby."))),
+        .map_err(|reason| wrong(format!("{reason} Choose your decrypted 3DS Pokémon dump (.3ds, .cci or .cxi).")))?;
+    let pid = title.program_id();
+    if crate::launcher_ui::POKEMON_3DS_GAMES.iter().any(|g| g.title_id == pid) {
+        Ok(pid)
+    } else {
+        Err(wrong(format!("This is another game (title ID {pid:016X}). BlueOrb supports all 8 mainline 3DS Pokémon titles (ORAS, X/Y, Sun/Moon, Ultra Sun/Moon).")))
     }
 }
 
 fn check_update(path: &Path, expected_program_id: u64) -> Result<(), Failure> {
     let wrong = |reason: String| Failure::WrongInput("update", reason);
     let update = load(|| zakuro_fs::Update::load(path))
-        .map_err(|reason| wrong(format!("{reason} Choose the decrypted Pokémon Alpha Sapphire or Omega Ruby update (.cia).")))?;
+        .map_err(|reason| wrong(format!("{reason} Choose the decrypted 3DS Pokémon update (.cia) matching your game.")))?;
     let low = update.title_id & 0xFFFF_FFFF;
     if low != (expected_program_id & 0xFFFF_FFFF) {
         return Err(wrong(format!("This update is for another game (title ID {:016X}).", update.title_id)));
@@ -273,7 +279,7 @@ fn write_stamp(program_id: u64, stamp: &str) -> Result<(), String> {
 
 /// Call before a build is replaced or removed, so one cut short never looks finished.
 pub fn forget_build(program_id: u64) {
-    if program_id != rom_mods::AS_TITLE_ID && program_id != rom_mods::OR_TITLE_ID {
+    if !crate::launcher_ui::POKEMON_3DS_GAMES.iter().any(|g| g.title_id == program_id) {
         return;
     }
     if let Some(path) = stamp_path(program_id) {

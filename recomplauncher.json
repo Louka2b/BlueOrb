@@ -7,14 +7,14 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your decrypted Pokémon Alpha Sapphire or Omega Ruby (.3ds, .cci or .cxi)",
-      "help": "Pokémon Alpha Sapphire (000400000011C500) or Pokémon Omega Ruby (000400000011C400). An encrypted dump must be decrypted first.",
+      "label": "Your decrypted 3DS Pokémon ROM (.3ds, .cci or .cxi)",
+      "help": "Supports all 8 mainline 3DS Pokémon games: Alpha Sapphire (000400000011C500), Omega Ruby (000400000011C400), X (0004000000055D00), Y (0004000000055E00), Sun (0004000000164800), Moon (0004000000175E00), Ultra Sun (00040000001B5000), and Ultra Moon (00040000001B5100). An encrypted dump must be decrypted first.",
       "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
-      "check": { "ids": ["000400000011C500", "000400000011C400"] }
+      "check": { "ids": ["000400000011C500", "000400000011C400", "0004000000055D00", "0004000000055E00", "0004000000164800", "0004000000175E00", "00040000001B5000", "00040000001B5100"] }
     },
     {
       "id": "update",
-      "label": "Update 1.4 for Alpha Sapphire or Omega Ruby (.cia)",
+      "label": "Game Update (.cia — ORAS 1.4, X/Y 1.5, or SM/USUM 1.2)",
       "help": "Decrypted update matching your game. Optional — the game plays without it.",
       "role": "update",
       "optional": true,
@@ -28,7 +28,7 @@
   "prepare": {
     "program": ["BlueOrb.exe", "BlueOrb-Windows-x64.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
     "args": ["--prepare", "--game={input:game}", "--update={input:update}"],
-    "label": "Compiles Pokémon Alpha Sapphire / Omega Ruby natively",
+    "label": "Compiles all 8 3DS Pokémon games natively",
     "done": ["{data}/build/prepared.txt"],
     "options": [
       {
@@ -52,7 +52,7 @@
     {
       "id": "language",
       "label": "Game & System Language",
-      "help": "Sets both the 3DS system language and your Pokémon ORAS save language automatically.",
+      "help": "Sets both the 3DS system language and your Pokémon Gen 6/7 save language automatically.",
       "group": "General",
       "choices": [
         { "label": "English", "set": { "language": "\"english\"" } },
@@ -169,7 +169,7 @@
       "defaults": { "volume": "1.0" }
     }
   ],
-  "saves": ["{data}/user", "{data}/settings.toml"],
+  "saves": ["{data}/user", "{data}/pokebank", "{data}/settings.toml"],
   "folders": {
     "logs": [{ "path": "{data}" }],
     "mods": [{ "path": "{data}/mods/library" }]
@@ -179,7 +179,20 @@
       "gamebanana": 5877
     },
     "loader": "folder",
-    "starts_with": ["000400000011C500", "000400000011C400", "romfs", "exefs", "textures", "a"]
+    "starts_with": [
+      "000400000011C500",
+      "000400000011C400",
+      "0004000000055D00",
+      "0004000000055E00",
+      "0004000000164800",
+      "0004000000175E00",
+      "00040000001B5000",
+      "00040000001B5100",
+      "romfs",
+      "exefs",
+      "textures",
+      "a"
+    ]
   },
   "actions": [{ "id": "mods", "label": "Open Mods Folder", "open": "mods" }],
   "system": {

@@ -72,6 +72,8 @@ pub struct UpdaterRuntime {
 
 impl UpdaterRuntime {
     pub fn new() -> Self {
+        #[cfg(target_os = "windows")]
+        spawn_windows_old_exe_cleanup();
         Self {
             state: Arc::new(Mutex::new(UpdateStatus::Idle)),
             auto_started: false,
@@ -103,6 +105,9 @@ impl UpdaterRuntime {
     /// Starts a background check against GitHub Releases `update-manifest.json`.
     pub fn start_check(&mut self, manual: bool) {
         if managed_by_launcher() {
+            return;
+        }
+        if !manual && Self::short_commit() == "dev" {
             return;
         }
         if self.busy.swap(true, Ordering::SeqCst) {
@@ -157,6 +162,9 @@ impl UpdaterRuntime {
     /// Downloads, SHA-256 verifies, stages, and schedules an in-place launcher swap + restart.
     pub fn start_install(&mut self, auto_triggered: bool) {
         if managed_by_launcher() {
+            return;
+        }
+        if auto_triggered && Self::short_commit() == "dev" {
             return;
         }
         let (file, expected_sha) = match self.status() {
@@ -218,7 +226,7 @@ pub fn is_update_available(current_commit: &str, remote_commit: &str) -> bool {
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn verify_sha256_bytes(bytes: &[u8], expected_hex: &str) -> Result<(), String> {
     let expected = expected_hex.trim().to_ascii_lowercase();
-    if expected.len() != 64 {
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid SHA-256 checksum in manifest.".to_owned());
     }
     let mut hasher = Sha256::new();
@@ -237,7 +245,7 @@ pub fn verify_sha256_bytes(bytes: &[u8], expected_hex: &str) -> Result<(), Strin
 
 fn verify_sha256_file(path: &Path, expected_hex: &str) -> Result<(), String> {
     let expected = expected_hex.trim().to_ascii_lowercase();
-    if expected.len() != 64 {
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid SHA-256 checksum in manifest.".to_owned());
     }
     let mut f = fs::File::open(path).map_err(|e| format!("Failed to open update archive: {e}"))?;
@@ -534,17 +542,24 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     }
     let _ = Command::new("xattr").args(["-cr"]).arg(&staged_app).status();
 
-    let pid = std::process::id();
-    let script = format!(
-        "PID={pid}\nCUR=\"{cur}\"\nNEW=\"{new}\"\nWORK=\"{work}\"\nwhile kill -0 \"$PID\" 2>/dev/null; do sleep 0.2; done\nrm -rf \"${{CUR}}.old\"\nmv \"$CUR\" \"${{CUR}}.old\" && mv \"$NEW\" \"$CUR\" || {{ mv \"${{CUR}}.old\" \"$CUR\" 2>/dev/null || true; exit 1; }}\nrm -rf \"${{CUR}}.old\" \"$WORK\"\nxattr -cr \"$CUR\" 2>/dev/null || true\nopen -n \"$CUR\"\n",
-        pid = pid,
-        cur = current_app.to_string_lossy().replace('"', "\\\""),
-        new = staged_app.to_string_lossy().replace('"', "\\\""),
-        work = work_dir.to_string_lossy().replace('"', "\\\""),
-    );
+    let pid_str = std::process::id().to_string();
+    let script = r#"PID="$1"; CUR="$2"; NEW="$3"; WORK="$4"
+while kill -0 "$PID" 2>/dev/null; do sleep 0.2; done
+rm -rf "${CUR}.old"
+if mv "$CUR" "${CUR}.old" && mv "$NEW" "$CUR"; then
+  rm -rf "${CUR}.old" "$WORK"
+  xattr -cr "$CUR" 2>/dev/null || true
+  open -n "$CUR"
+else
+  rm -rf "$CUR" 2>/dev/null || true
+  mv "${CUR}.old" "$CUR" 2>/dev/null || true
+  exit 1
+fi"#;
     Command::new("/bin/sh")
-        .arg("-c")
-        .arg(script)
+        .args(["-c", script, "_", &pid_str])
+        .arg(&current_app)
+        .arg(&staged_app)
+        .arg(work_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -553,59 +568,92 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     Ok(())
 }
 
+/// Atomically replaces `exe` with `staged_exe` by renaming the running binary aside first.
+/// On Windows NTFS, renaming a currently running `.exe` within the same folder is permitted,
+/// avoiding `cmd.exe`, `.bat` loops, flashing `ping.exe` console windows, and lock races.
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
-fn build_windows_update_script(new_s: &str, cur_s: &str, work_s: &str) -> String {
-    // Avoid `timeout` (fails immediately when stdin is NUL) and avoid `goto` inside
-    // parenthesized `if (...)` blocks (leaks cmd.exe heap memory on every loop iteration).
-    format!(
-        "@echo off\r\n\
-         set /a retries=0\r\n\
-         :wait\r\n\
-         ping -n 2 127.0.0.1 >nul\r\n\
-         move /Y \"{new_s}\" \"{cur_s}\" >nul 2>&1\r\n\
-         if not errorlevel 1 goto done\r\n\
-         set /a retries+=1\r\n\
-         if %retries% lss 60 goto wait\r\n\
-         del /F /Q \"{new_s}\" >nul 2>&1\r\n\
-         exit /b 1\r\n\
-         :done\r\n\
-         ping -n 2 127.0.0.1 >nul\r\n\
-         start \"\" \"{cur_s}\"\r\n\
-         rmdir /S /Q \"{work_s}\" >nul 2>&1\r\n"
-    )
+fn atomic_swap_running_exe(exe: &Path, staged_exe: &Path, old_exe: &Path) -> Result<(), String> {
+    let _ = fs::remove_file(old_exe);
+    if let Err(err) = fs::rename(exe, old_exe) {
+        let _ = fs::remove_file(staged_exe);
+        return Err(format!("Could not move running executable aside: {err}"));
+    }
+    if let Err(err) = fs::rename(staged_exe, exe) {
+        let _ = fs::rename(old_exe, exe);
+        let _ = fs::remove_file(staged_exe);
+        return Err(format!("Could not place updated executable: {err}"));
+    }
+    Ok(())
+}
+
+/// Cleans up leftover `*.update_old*` / `*.update_tmp` binaries from a prior Windows self-update.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn cleanup_old_exe_files_in(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.contains(".update_old") || name.ends_with(".update_tmp") {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_old_exe_cleanup() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(parent) = exe.parent().map(Path::to_path_buf) else {
+        return;
+    };
+    std::thread::Builder::new()
+        .name("blueorb-old-exe-cleanup".into())
+        .spawn(move || {
+            // Brief delay so the just-exiting previous BlueOrb.exe releases its file handle.
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            cleanup_old_exe_files_in(&parent);
+        })
+        .ok();
 }
 
 #[cfg(target_os = "windows")]
 fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-
     let exe = std::env::current_exe().map_err(|e| format!("Cannot locate running exe: {e}"))?;
     let parent = exe.parent().ok_or_else(|| "Invalid executable directory.".to_owned())?;
-    let staged_exe = parent.join("BlueOrb.exe.update_tmp");
+    let file_name = exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("BlueOrb.exe");
+    let staged_exe = parent.join(format!("{file_name}.update_tmp"));
+    let old_exe = parent.join(format!("{file_name}.update_old.{}", std::process::id()));
+
+    let _ = fs::remove_file(&staged_exe);
     fs::copy(archive_path, &staged_exe)
         .map(|_| ())
         .or_else(|_| fs::rename(archive_path, &staged_exe))
         .map_err(|e| format!("Could not write staged Windows executable: {e}"))?;
 
-    let cur_s = exe.to_string_lossy().to_string();
-    let new_s = staged_exe.to_string_lossy().to_string();
-    let work_s = work_dir.to_string_lossy().to_string();
-    let bat_path = work_dir.join("apply_update.bat");
-    let bat = build_windows_update_script(&new_s, &cur_s, &work_s);
-    fs::write(&bat_path, bat).map_err(|e| format!("Could not write Windows update script: {e}"))?;
+    atomic_swap_running_exe(&exe, &staged_exe, &old_exe)?;
+    let _ = fs::remove_dir_all(work_dir);
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    Command::new("cmd")
-        .args(["/C"])
-        .arg(&bat_path)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+    // Relaunch the updated executable directly (zero cmd.exe / zero .bat / zero console flashes).
+    if let Err(e) = Command::new(&exe)
+        .current_dir(parent)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Failed to start Windows updater helper: {e}"))?;
+    {
+        // Roll back to previous binary if launching the new executable failed (e.g. AV quarantine).
+        let _ = fs::remove_file(&exe);
+        let _ = fs::rename(&old_exe, &exe);
+        return Err(format!("Update rolled back because relaunch failed: {e}"));
+    }
     Ok(())
 }
 
@@ -620,21 +668,35 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
             std::env::current_exe().map_err(|e| format!("Cannot locate running executable: {e}"))?,
         );
 
-    fs::set_permissions(archive_path, fs::Permissions::from_mode(0o755))
+    let parent = target.parent().ok_or_else(|| "Invalid AppImage directory.".to_owned())?;
+    let staged = parent.join(format!(".blueorb_update_{}.tmp", std::process::id()));
+    let backup = target.with_extension("old_tmp");
+    let _ = fs::remove_file(&staged);
+    let _ = fs::remove_file(&backup);
+
+    fs::copy(archive_path, &staged).map_err(|e| format!("Could not stage updated AppImage: {e}"))?;
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
         .map_err(|e| format!("chmod failed: {e}"))?;
 
-    let backup = target.with_extension("old_tmp");
-    let _ = fs::remove_file(&backup);
-    fs::rename(&target, &backup).map_err(|e| format!("Cannot replace current AppImage: {e}"))?;
-    if let Err(err) = fs::copy(archive_path, &target) {
+    fs::rename(&target, &backup).map_err(|e| {
+        let _ = fs::remove_file(&staged);
+        format!("Cannot replace current AppImage: {e}")
+    })?;
+    if let Err(err) = fs::rename(&staged, &target) {
         let _ = fs::rename(&backup, &target);
+        let _ = fs::remove_file(&staged);
         return Err(format!("Could not install updated AppImage: {err}"));
     }
-    let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
     let _ = fs::remove_file(&backup);
     let _ = fs::remove_dir_all(work_dir);
 
+    // Strip stale AppImage mount env vars so the new AppImage mounts cleanly on its own.
     Command::new(&target)
+        .env_remove("APPDIR")
+        .env_remove("APPIMAGE")
+        .env_remove("ARGV0")
+        .env_remove("OWD")
+        .env_remove("LD_LIBRARY_PATH")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -838,15 +900,26 @@ mod tests {
     }
 
     #[test]
-    fn windows_update_script_avoids_timeout_and_block_goto() {
-        let bat = build_windows_update_script(
-            r"C:\Games\BlueOrb\BlueOrb.exe.update_tmp",
-            r"C:\Games\BlueOrb\BlueOrb.exe",
-            r"C:\Temp\blueorb_update_1",
-        );
-        assert!(!bat.contains("timeout "), "timeout fails immediately with Stdio::null()");
-        assert!(!bat.contains("if errorlevel 1 ("), "goto inside parenthesized if leaks cmd.exe RAM");
-        assert!(bat.contains("ping -n 2 127.0.0.1 >nul"));
-        assert!(bat.contains("start \"\" \"C:\\Games\\BlueOrb\\BlueOrb.exe\""));
+    fn windows_atomic_swap_and_cleanup_replace_binary_cleanly() {
+        let dir = std::env::temp_dir().join(format!("blueorb_swap_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let exe = dir.join("BlueOrb.exe");
+        let staged = dir.join("BlueOrb.exe.update_tmp");
+        let old = dir.join("BlueOrb.exe.update_old.42");
+        fs::write(&exe, b"old_binary").unwrap();
+        fs::write(&staged, b"new_binary").unwrap();
+
+        atomic_swap_running_exe(&exe, &staged, &old).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"new_binary");
+        assert_eq!(fs::read(&old).unwrap(), b"old_binary");
+        assert!(!staged.exists());
+
+        cleanup_old_exe_files_in(&dir);
+        assert!(!old.exists());
+        assert!(exe.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

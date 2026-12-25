@@ -5,14 +5,28 @@ use std::path::Path;
 
 pub const AS_TITLE_ID: u64 = 0x0004_0000_0011_C500;
 pub const OR_TITLE_ID: u64 = 0x0004_0000_0011_C400;
+pub const X_TITLE_ID: u64 = 0x0004_0000_0005_5D00;
+pub const Y_TITLE_ID: u64 = 0x0004_0000_0005_5E00;
+pub const SUN_TITLE_ID: u64 = 0x0004_0000_0016_4800;
+pub const MOON_TITLE_ID: u64 = 0x0004_0000_0017_5E00;
+pub const USUN_TITLE_ID: u64 = 0x0004_0000_001B_5000;
+pub const UMOON_TITLE_ID: u64 = 0x0004_0000_001B_5100;
 
 const ENCDATA_ROMFS_PATH: &str = "a/0/1/3";
+const XY_ENCDATA_ROMFS_PATH: &str = "a/0/1/2";
+const SUN_ENCDATA_ROMFS_PATH: &str = "a/0/8/2";
+const MOON_ENCDATA_ROMFS_PATH: &str = "a/0/8/3";
 const EVOLUTION_ROMFS_PATH: &str = "a/1/9/2";
+const XY_EVOLUTION_ROMFS_PATH: &str = "a/2/1/5";
+const SM_EVOLUTION_ROMFS_PATH: &str = "a/0/1/4";
 const MARKER_FILE: &str = ".blueorb_rom_mods";
 
 const EVOL_ENTRY_SIZE: usize = 6;
 const EVOL_ENTRY_COUNT: usize = 8;
 const EVOL_FILE_SIZE: usize = EVOL_ENTRY_SIZE * EVOL_ENTRY_COUNT;
+
+const EVOL7_ENTRY_SIZE: usize = 8;
+const EVOL7_FILE_SIZE: usize = EVOL7_ENTRY_SIZE * EVOL_ENTRY_COUNT;
 
 const ENCDATA_TABLE_LEN: usize = 0xF6;
 const ENCDATA_SLOT_COUNT: usize = 61;
@@ -32,6 +46,38 @@ const AS_TO_OR_EXCLUSIVES: &[(u16, u16)] = &[
     (138, 140), // Omanyte -> Kabuto
     (408, 410), // Cranidos -> Shieldon
     (564, 566), // Tirtouga -> Archen
+];
+
+/// Pokémon X exclusive -> Pokémon Y exclusive counterpart pairs (NatDex IDs).
+const X_TO_Y_EXCLUSIVES: &[(u16, u16)] = &[
+    (120, 90),  // Staryu -> Shellder
+    (127, 214), // Pinsir -> Heracross
+    (228, 309), // Houndour -> Electrike
+    (229, 310), // Houndoom -> Manectric
+    (261, 509), // Poochyena -> Purrloin
+    (304, 246), // Aron -> Larvitar
+    (305, 247), // Lairon -> Pupitar
+    (538, 539), // Sawk -> Throh
+    (684, 682), // Swirlix -> Spritzee
+    (692, 690), // Clauncher -> Skrelp
+    (693, 691), // Clawitzer -> Dragalge
+];
+
+/// Pokémon Sun/Ultra Sun exclusive -> Moon/Ultra Moon exclusive counterpart pairs (NatDex IDs).
+const SUN_TO_MOON_EXCLUSIVES: &[(u16, u16)] = &[
+    (37, 27),   // Alolan Vulpix -> Alolan Sandshrew
+    (38, 28),   // Alolan Ninetales -> Alolan Sandslash
+    (546, 548), // Cottonee -> Petilil
+    (547, 549), // Whimsicott -> Lilligant
+    (627, 629), // Rufflet -> Vullaby
+    (628, 630), // Braviary -> Mandibuzz
+    (766, 765), // Passimian -> Oranguru
+    (776, 780), // Turtonator -> Drampa
+    (228, 309), // Houndour -> Electrike (USUM)
+    (229, 310), // Houndoom -> Manectric (USUM)
+    (622, 343), // Golett -> Baltoy (USUM)
+    (692, 690), // Clauncher -> Skrelp (USUM)
+    (693, 691), // Clawitzer -> Dragalge (USUM)
 ];
 
 #[inline]
@@ -147,8 +193,6 @@ fn pack_garc(archive: &GarcArchive) -> Vec<u8> {
     let mut payload = Vec::new();
     let mut largest_unpadded: u32 = 0;
     let mut largest_padded: u32 = 0;
-    let mut last_unpadded: u32 = 0;
-    let mut total_subfiles: u32 = 0;
 
     for entry in &archive.entries {
         fato_offsets.push(fatb_body.len() as u32);
@@ -159,7 +203,6 @@ fn pack_garc(archive: &GarcArchive) -> Vec<u8> {
         fatb_body.extend_from_slice(&bits.to_le_bytes());
 
         for sf in &entry.subfiles {
-            total_subfiles += 1;
             let start = payload.len() as u32;
             let len = sf.data.len() as u32;
             payload.extend_from_slice(&sf.data);
@@ -170,7 +213,6 @@ fn pack_garc(archive: &GarcArchive) -> Vec<u8> {
             let end = payload.len() as u32;
             let padded_len = end - start;
 
-            last_unpadded = len;
             largest_unpadded = largest_unpadded.max(len);
             largest_padded = largest_padded.max(padded_len);
 
@@ -199,7 +241,7 @@ fn pack_garc(archive: &GarcArchive) -> Vec<u8> {
         out.extend_from_slice(&largest_unpadded.to_le_bytes());
         out.extend_from_slice(&(pad as u32).to_le_bytes());
     } else {
-        out.extend_from_slice(&last_unpadded.to_le_bytes());
+        out.extend_from_slice(&largest_unpadded.to_le_bytes());
     }
 
     // OTAF
@@ -214,7 +256,7 @@ fn pack_garc(archive: &GarcArchive) -> Vec<u8> {
     // BTAF
     out.extend_from_slice(b"BTAF");
     out.extend_from_slice(&(fatb_size as u32).to_le_bytes());
-    out.extend_from_slice(&total_subfiles.to_le_bytes());
+    out.extend_from_slice(&(entry_count as u32).to_le_bytes());
     out.extend_from_slice(&fatb_body);
 
     // BMIF
@@ -275,28 +317,80 @@ pub fn patch_evolutions_garc(garc_bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(pack_garc(&archive))
 }
 
-/// Mix Omega Ruby (or Alpha Sapphire) exclusive wild encounters into `a/0/1/3`.
-pub fn patch_encounters_garc(garc_bytes: &[u8], is_omega_ruby_base: bool) -> Result<Vec<u8>, String> {
+/// Replace Gen 7 (Sun/Moon) trade evolutions (method 5, 6, 7) with level-up evolutions (method 4).
+/// Gen 7 evolution entries are 8 bytes: u16 method, u16 arg, u16 species, u8 form, u8 level.
+pub fn patch_evolutions_garc_gen7(garc_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut archive = parse_garc(garc_bytes)?;
+    for entry in &mut archive.entries {
+        for sf in &mut entry.subfiles {
+            let mut raw = if sf.data.len() == EVOL7_FILE_SIZE {
+                sf.data.clone()
+            } else {
+                maybe_decompress_lz11(&sf.data)
+            };
+            if raw.len() < EVOL7_FILE_SIZE {
+                continue;
+            }
+            for i in 0..EVOL_ENTRY_COUNT {
+                let off = i * EVOL7_ENTRY_SIZE;
+                let method = u16::from_le_bytes([raw[off], raw[off + 1]]);
+                let species = u16::from_le_bytes([raw[off + 4], raw[off + 5]]);
+                if species == 0 {
+                    continue;
+                }
+                match method {
+                    5 | 6 => {
+                        // Trade / Trade with Held Item -> Level Up at Lv. 36 (preserving target form byte)
+                        raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
+                        raw[off + 2..off + 4].copy_from_slice(&0u16.to_le_bytes());
+                        raw[off + 7] = 36;
+                    }
+                    7 => {
+                        // Trade for opposite species -> Level Up at Lv. 30
+                        raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
+                        raw[off + 2..off + 4].copy_from_slice(&0u16.to_le_bytes());
+                        raw[off + 7] = 30;
+                    }
+                    _ => {}
+                }
+            }
+            sf.data = raw;
+        }
+    }
+    Ok(pack_garc(&archive))
+}
+
+/// Mix counterpart version-exclusive wild encounters into Gen 6 encdata (`a/0/1/3` ORAS or `a/0/1/2` X/Y).
+pub fn patch_encounters_garc_pairs(
+    garc_bytes: &[u8],
+    pairs: &[(u16, u16)],
+    swap_reverse: bool,
+) -> Result<Vec<u8>, String> {
     let mut archive = parse_garc(garc_bytes)?;
     let mut swap_map: HashMap<u16, u16> = HashMap::new();
-    for &(as_sp, or_sp) in AS_TO_OR_EXCLUSIVES {
-        if is_omega_ruby_base {
-            swap_map.insert(or_sp, as_sp);
+    for &(a_sp, b_sp) in pairs {
+        if swap_reverse {
+            swap_map.insert(b_sp, a_sp);
         } else {
-            swap_map.insert(as_sp, or_sp);
+            swap_map.insert(a_sp, b_sp);
         }
     }
 
     let mut seen_counts: HashMap<u16, usize> = HashMap::new();
-    // Entries 0 and 1 in ORAS encdata are metadata; map encounter tables start at index 2.
+    // Entries 0 and 1 in Gen 6 encdata are metadata; map encounter tables start at index 2.
     for entry in archive.entries.iter_mut().skip(2) {
         for sf in &mut entry.subfiles {
             let mut raw = maybe_decompress_lz11(&sf.data);
             if raw.len() < 0x14 {
                 continue;
             }
-            let table_off = read_u32(&raw, 0x10)? as usize + 0xE;
-            if raw.len() < table_off + ENCDATA_TABLE_LEN {
+            let Some(table_off) = (read_u32(&raw, 0x10)? as usize).checked_add(0xE) else {
+                continue;
+            };
+            let Some(table_end) = table_off.checked_add(ENCDATA_TABLE_LEN) else {
+                continue;
+            };
+            if raw.len() < table_end {
                 continue;
             }
             for slot in 0..ENCDATA_SLOT_COUNT {
@@ -319,6 +413,76 @@ pub fn patch_encounters_garc(garc_bytes: &[u8], is_omega_ruby_base: bool) -> Res
     Ok(pack_garc(&archive))
 }
 
+/// Mix Omega Ruby (or Alpha Sapphire) exclusive wild encounters into `a/0/1/3`.
+pub fn patch_encounters_garc(garc_bytes: &[u8], is_omega_ruby_base: bool) -> Result<Vec<u8>, String> {
+    patch_encounters_garc_pairs(garc_bytes, AS_TO_OR_EXCLUSIVES, is_omega_ruby_base)
+}
+
+/// Mix Sun/Moon or Ultra Sun/Ultra Moon counterpart exclusives into Gen 7 `a/0/8/2` or `a/0/8/3`.
+/// Area encounter tables sit at GARC entries `9 + 11*i` as `"EA"` mini-archives containing Day/Night `0x164`-byte tables.
+pub fn patch_encounters_garc_gen7(garc_bytes: &[u8], is_moon_base: bool) -> Result<Vec<u8>, String> {
+    let mut archive = parse_garc(garc_bytes)?;
+    let mut swap_map: HashMap<u16, u16> = HashMap::new();
+    for &(sun_sp, moon_sp) in SUN_TO_MOON_EXCLUSIVES {
+        if is_moon_base {
+            swap_map.insert(moon_sp, sun_sp);
+        } else {
+            swap_map.insert(sun_sp, moon_sp);
+        }
+    }
+
+    let mut seen_counts: HashMap<u16, usize> = HashMap::new();
+    for (idx, entry) in archive.entries.iter_mut().enumerate() {
+        if idx % 11 != 9 {
+            continue;
+        }
+        for sf in &mut entry.subfiles {
+            let mut raw = maybe_decompress_lz11(&sf.data);
+            if raw.len() < 8 || &raw[0..2] != b"EA" {
+                continue;
+            }
+            let count = read_u16(&raw, 2)? as usize;
+            let header_end = 4 + (count + 1) * 4;
+            if raw.len() < header_end {
+                continue;
+            }
+            let mut modified = false;
+            for t in 0..count {
+                let start = read_u32(&raw, 4 + t * 4)? as usize;
+                let end = read_u32(&raw, 4 + (t + 1) * 4)? as usize;
+                if end <= start || end > raw.len() || (end - start) < 0x2CC {
+                    continue;
+                }
+                // Day table at start+4 (0x164 bytes), Night table at start+0x168 (0x164 bytes)
+                for tab_base in [start + 4, start + 0x168] {
+                    // 86 encounter slots (0x0C..0x164), 4 bytes each
+                    for slot in 0..86 {
+                        let off = tab_base + 0x0C + slot * 4;
+                        if off + 4 > end {
+                            break;
+                        }
+                        let val = u32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
+                        let species = (val & 0x7FF) as u16;
+                        if let Some(&counterpart) = swap_map.get(&species) {
+                            let c = seen_counts.entry(species).or_insert(0);
+                            *c += 1;
+                            if *c % 2 == 0 {
+                                let new_val = (val & !0x7FF) | (counterpart as u32 & 0x7FF);
+                                raw[off..off + 4].copy_from_slice(&new_val.to_le_bytes());
+                                modified = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if modified {
+                sf.data = raw;
+            }
+        }
+    }
+    Ok(pack_garc(&archive))
+}
+
 fn read_romfs_file(title: &zakuro_fs::Title, romfs_path: &str) -> Result<Vec<u8>, String> {
     let romfs = title
         .romfs
@@ -334,7 +498,7 @@ fn read_romfs_file(title: &zakuro_fs::Title, romfs_path: &str) -> Result<Vec<u8>
     Ok(data.to_vec())
 }
 
-/// Synchronize BlueOrb-managed ORAS RomFS mods in `<data_dir>/mods/<PID>/romfs/`.
+/// Synchronize BlueOrb-managed Gen 6 (ORAS + X/Y) and Gen 7 (Sun/Moon) RomFS mods in `<data_dir>/mods/<PID>/romfs/`.
 pub fn sync_oras_mods(
     rom_path: &Path,
     program_id: u64,
@@ -342,7 +506,13 @@ pub fn sync_oras_mods(
     include_omega_ruby: bool,
     level_trade_evos: bool,
 ) -> Result<(), String> {
-    if program_id != AS_TITLE_ID && program_id != OR_TITLE_ID {
+    let is_oras = program_id == AS_TITLE_ID || program_id == OR_TITLE_ID;
+    let is_xy = program_id == X_TITLE_ID || program_id == Y_TITLE_ID;
+    let is_sm = program_id == SUN_TITLE_ID
+        || program_id == MOON_TITLE_ID
+        || program_id == USUN_TITLE_ID
+        || program_id == UMOON_TITLE_ID;
+    if !is_oras && !is_xy && !is_sm {
         return Ok(());
     }
     let Some(data_dir) = data_dir else {
@@ -351,15 +521,32 @@ pub fn sync_oras_mods(
 
     let mod_root = zakuro_core::mods::dir(data_dir, program_id);
     let romfs_dir = mod_root.join("romfs");
-    let enc_dest = romfs_dir.join(ENCDATA_ROMFS_PATH);
-    let evo_dest = romfs_dir.join(EVOLUTION_ROMFS_PATH);
+    let enc_rel = if program_id == SUN_TITLE_ID || program_id == USUN_TITLE_ID {
+        SUN_ENCDATA_ROMFS_PATH
+    } else if program_id == MOON_TITLE_ID || program_id == UMOON_TITLE_ID {
+        MOON_ENCDATA_ROMFS_PATH
+    } else if is_xy {
+        XY_ENCDATA_ROMFS_PATH
+    } else {
+        ENCDATA_ROMFS_PATH
+    };
+    let enc_dest = romfs_dir.join(enc_rel);
+    let evo_rel = if is_sm {
+        SM_EVOLUTION_ROMFS_PATH
+    } else if is_xy {
+        XY_EVOLUTION_ROMFS_PATH
+    } else {
+        EVOLUTION_ROMFS_PATH
+    };
+    let evo_dest = romfs_dir.join(evo_rel);
     let marker_path = mod_root.join(MARKER_FILE);
+    let effective_exclusives = include_omega_ruby;
 
     let desired_marker = format!(
-        "include_omega_ruby={include_omega_ruby}\nlevel_trade_evos={level_trade_evos}\n"
+        "include_omega_ruby={effective_exclusives}\nlevel_trade_evos={level_trade_evos}\n"
     );
 
-    if !include_omega_ruby && !level_trade_evos {
+    if !effective_exclusives && !level_trade_evos {
         if marker_path.exists() {
             let _ = fs::remove_file(&enc_dest);
             let _ = fs::remove_file(&evo_dest);
@@ -368,7 +555,7 @@ pub fn sync_oras_mods(
         return Ok(());
     }
 
-    let enc_ready = !include_omega_ruby || enc_dest.is_file();
+    let enc_ready = !effective_exclusives || enc_dest.is_file();
     let evo_ready = !level_trade_evos || evo_dest.is_file();
     if enc_ready && evo_ready {
         if let Ok(existing) = fs::read_to_string(&marker_path) {
@@ -381,9 +568,15 @@ pub fn sync_oras_mods(
     let title = zakuro_fs::Title::load(rom_path)
         .map_err(|e| format!("failed to load ROM for mods: {e:?}"))?;
 
-    if include_omega_ruby {
-        let raw_enc = read_romfs_file(&title, ENCDATA_ROMFS_PATH)?;
-        let patched = patch_encounters_garc(&raw_enc, program_id == OR_TITLE_ID)?;
+    if effective_exclusives {
+        let raw_enc = read_romfs_file(&title, enc_rel)?;
+        let patched = if is_sm {
+            patch_encounters_garc_gen7(&raw_enc, program_id == MOON_TITLE_ID || program_id == UMOON_TITLE_ID)?
+        } else if is_xy {
+            patch_encounters_garc_pairs(&raw_enc, X_TO_Y_EXCLUSIVES, program_id == Y_TITLE_ID)?
+        } else {
+            patch_encounters_garc(&raw_enc, program_id == OR_TITLE_ID)?
+        };
         if let Some(parent) = enc_dest.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -393,8 +586,12 @@ pub fn sync_oras_mods(
     }
 
     if level_trade_evos {
-        let raw_evo = read_romfs_file(&title, EVOLUTION_ROMFS_PATH)?;
-        let patched = patch_evolutions_garc(&raw_evo)?;
+        let raw_evo = read_romfs_file(&title, evo_rel)?;
+        let patched = if is_sm {
+            patch_evolutions_garc_gen7(&raw_evo)?
+        } else {
+            patch_evolutions_garc(&raw_evo)?
+        };
         if let Some(parent) = evo_dest.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -512,18 +709,105 @@ mod tests {
         assert!(patch_oras_save_language_bytes(&mut save, 1).is_err());
         assert_eq!(save[ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL], 5);
     }
+    #[test]
+    fn xy_save_language_patches_and_updates_crc16() {
+        let mut save = vec![0u8; XY_SAVE_SIZE];
+        save[ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL] = 2; // English
+        let entry = (XY_SAVE_SIZE - 0x200) + 0x14 + (ORAS_MYSTATUS_BLOCK_ID as usize * 8);
+        save[entry..entry + 4].copy_from_slice(&(ORAS_MYSTATUS_LENGTH as u32).to_le_bytes());
+        save[entry + 4..entry + 6].copy_from_slice(&ORAS_MYSTATUS_BLOCK_ID.to_le_bytes());
+        let orig_crc = crc16_ccitt(&save[ORAS_MYSTATUS_OFFSET..ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LENGTH]);
+        save[entry + 6..entry + 8].copy_from_slice(&orig_crc.to_le_bytes());
+
+        // Patch to French (3DS cfg:u code 2 -> Gen 6 LanguageID 3)
+        assert!(patch_oras_save_language_bytes(&mut save, 2).unwrap());
+        assert_eq!(save[ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL], 3);
+        let stored_crc = read_u16(&save, entry + 6).unwrap();
+        let calc_crc = crc16_ccitt(&save[ORAS_MYSTATUS_OFFSET..ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LENGTH]);
+        assert_eq!(stored_crc, calc_crc);
+    }
+
+    #[test]
+    fn gen7_trade_evolutions_become_level_up() {
+        let mut evo_file = vec![0u8; EVOL7_FILE_SIZE];
+        // Slot 0: Method 5 (Trade), Arg 0, Species 76 (Golem), Form 1 (Alolan), Level 0
+        evo_file[0..2].copy_from_slice(&5u16.to_le_bytes());
+        evo_file[2..4].copy_from_slice(&0u16.to_le_bytes());
+        evo_file[4..6].copy_from_slice(&76u16.to_le_bytes());
+        evo_file[6] = 1;
+        evo_file[7] = 0;
+
+        let garc = build_test_garc(vec![evo_file]);
+        let patched = patch_evolutions_garc_gen7(&garc).unwrap();
+        let parsed = parse_garc(&patched).unwrap();
+        let out = &parsed.entries[0].subfiles[0].data;
+
+        assert_eq!(read_u16(out, 0).unwrap(), 4);
+        assert_eq!(read_u16(out, 2).unwrap(), 0);
+        assert_eq!(read_u16(out, 4).unwrap(), 76);
+        assert_eq!(out[6], 1); // Alolan form preserved!
+        assert_eq!(out[7], 36); // Evolves at Lv. 36
+    }
+
+    #[test]
+    fn sm_save_language_patches_and_updates_crc16_invert() {
+        let mut save = vec![0u8; SM_SAVE_SIZE];
+        save[SM_MYSTATUS_OFFSET + SM_MYSTATUS_LANG_REL] = 2; // English
+        let entry = (SM_SAVE_SIZE - 0x200) + 0x14 + (SM_MYSTATUS_BLOCK_ID as usize * 8);
+        save[entry..entry + 4].copy_from_slice(&(SM_MYSTATUS_LENGTH as u32).to_le_bytes());
+        save[entry + 4..entry + 6].copy_from_slice(&SM_MYSTATUS_BLOCK_ID.to_le_bytes());
+        let orig_crc = crc16_invert(&save[SM_MYSTATUS_OFFSET..SM_MYSTATUS_OFFSET + SM_MYSTATUS_LENGTH]);
+        save[entry + 6..entry + 8].copy_from_slice(&orig_crc.to_le_bytes());
+
+        // Patch to French (3DS cfg:u code 2 -> Gen 7 LanguageID 3)
+        assert!(patch_oras_save_language_bytes(&mut save, 2).unwrap());
+        assert_eq!(save[SM_MYSTATUS_OFFSET + SM_MYSTATUS_LANG_REL], 3);
+        let stored_crc = read_u16(&save, entry + 6).unwrap();
+        let calc_crc = crc16_invert(&save[SM_MYSTATUS_OFFSET..SM_MYSTATUS_OFFSET + SM_MYSTATUS_LENGTH]);
+        assert_eq!(stored_crc, calc_crc);
+        assert_ne!(stored_crc, orig_crc);
+    }
+
+    #[test]
+    fn usum_save_language_patches_and_updates_crc16_invert() {
+        let mut save = vec![0u8; USUM_SAVE_SIZE];
+        save[USUM_MYSTATUS_OFFSET + SM_MYSTATUS_LANG_REL] = 2; // English
+        let entry = (USUM_SAVE_SIZE - 0x200) + 0x14 + (SM_MYSTATUS_BLOCK_ID as usize * 8);
+        save[entry..entry + 4].copy_from_slice(&(SM_MYSTATUS_LENGTH as u32).to_le_bytes());
+        save[entry + 4..entry + 6].copy_from_slice(&SM_MYSTATUS_BLOCK_ID.to_le_bytes());
+        let orig_crc = crc16_invert(&save[USUM_MYSTATUS_OFFSET..USUM_MYSTATUS_OFFSET + SM_MYSTATUS_LENGTH]);
+        save[entry + 6..entry + 8].copy_from_slice(&orig_crc.to_le_bytes());
+
+        // Patch to French (3DS cfg:u code 2 -> Gen 7 LanguageID 3)
+        assert!(patch_oras_save_language_bytes(&mut save, 2).unwrap());
+        assert_eq!(save[USUM_MYSTATUS_OFFSET + SM_MYSTATUS_LANG_REL], 3);
+        let stored_crc = read_u16(&save, entry + 6).unwrap();
+        let calc_crc = crc16_invert(&save[USUM_MYSTATUS_OFFSET..USUM_MYSTATUS_OFFSET + SM_MYSTATUS_LENGTH]);
+        assert_eq!(stored_crc, calc_crc);
+        assert_ne!(stored_crc, orig_crc);
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Pokémon ORAS Save File (`main`) Language Synchronization (PKHeX SAV6AO spec)
+// Pokémon Gen 6 (ORAS + X/Y) & Gen 7 (Sun/Moon + Ultra Sun/Moon) Save File (`main`) Language Sync
 // ---------------------------------------------------------------------------
 
 const ORAS_SAVE_SIZE: usize = 0x76000;
+const XY_SAVE_SIZE: usize = 0x65600;
+const SM_SAVE_SIZE: usize = 0x6BE00;
+const USUM_SAVE_SIZE: usize = 0x6CC00;
+#[cfg(test)]
 const ORAS_BLOCK_INFO_OFFSET: usize = ORAS_SAVE_SIZE - 0x200; // 0x75E00
 const ORAS_MYSTATUS_BLOCK_ID: u16 = 17;
 const ORAS_MYSTATUS_OFFSET: usize = 0x14000;
 const ORAS_MYSTATUS_LENGTH: usize = 0x00170;
 const ORAS_MYSTATUS_LANG_REL: usize = 0x2D;
+
+const SM_MYSTATUS_BLOCK_ID: u16 = 3;
+const SM_MYSTATUS_OFFSET: usize = 0x01200;
+const USUM_MYSTATUS_OFFSET: usize = 0x01400;
+const SM_MYSTATUS_LENGTH: usize = 0x000C0;
+const SM_MYSTATUS_LANG_REL: usize = 0x35;
 
 /// CRC-16-CCITT matching PKHeX `Checksums.CRC16_CCITT` for Gen 6 3DS save blocks.
 fn crc16_ccitt(data: &[u8]) -> u16 {
@@ -538,7 +822,23 @@ fn crc16_ccitt(data: &[u8]) -> u16 {
     ((top as u16) << 8) | (bot as u16)
 }
 
-/// Maps 3DS `cfg:u` system language code to Pokémon Gen 6 `LanguageID`.
+/// Reflected CRC-16/IBM inverted, matching PKHeX `Checksums.CRC16Invert` for Gen 7 3DS save blocks.
+fn crc16_invert(data: &[u8]) -> u16 {
+    let mut chk: u16 = 0xFFFF;
+    for &b in data {
+        chk ^= b as u16;
+        for _ in 0..8 {
+            if (chk & 1) != 0 {
+                chk = (chk >> 1) ^ 0xA001;
+            } else {
+                chk >>= 1;
+            }
+        }
+    }
+    !chk
+}
+
+/// Maps 3DS `cfg:u` system language code to Pokémon Gen 6/7 `LanguageID`.
 fn cfg_lang_to_oras_lang(cfg_lang: u8) -> Option<u8> {
     match cfg_lang {
         0 => Some(1), // Japanese
@@ -547,50 +847,86 @@ fn cfg_lang_to_oras_lang(cfg_lang: u8) -> Option<u8> {
         3 => Some(5), // German
         4 => Some(4), // Italian
         5 => Some(7), // Spanish
+        6 => Some(9), // Simplified Chinese (Gen 7)
         7 => Some(8), // Korean
+        11 => Some(10), // Traditional Chinese (Gen 7)
         _ => None,
     }
 }
 
 fn patch_oras_save_language_bytes(data: &mut [u8], cfg_lang: u8) -> Result<bool, String> {
-    if data.len() != ORAS_SAVE_SIZE {
-        return Err(format!("Unexpected ORAS save size: {} bytes", data.len()));
+    let is_sm = data.len() == SM_SAVE_SIZE;
+    let is_usum = data.len() == USUM_SAVE_SIZE;
+    let is_gen7 = is_sm || is_usum;
+    if data.len() != ORAS_SAVE_SIZE && data.len() != XY_SAVE_SIZE && !is_gen7 {
+        return Err(format!("Unexpected Gen 6/7 save size: {} bytes", data.len()));
     }
     let Some(target_lang) = cfg_lang_to_oras_lang(cfg_lang) else {
         return Ok(false);
     };
+    if !is_gen7 && target_lang >= 9 {
+        return Ok(false);
+    }
 
-    let entry = ORAS_BLOCK_INFO_OFFSET + 0x14 + (ORAS_MYSTATUS_BLOCK_ID as usize * 8);
+    let (block_id_exp, block_off, block_len_exp, lang_rel) = if is_usum {
+        (SM_MYSTATUS_BLOCK_ID, USUM_MYSTATUS_OFFSET, SM_MYSTATUS_LENGTH, SM_MYSTATUS_LANG_REL)
+    } else if is_sm {
+        (SM_MYSTATUS_BLOCK_ID, SM_MYSTATUS_OFFSET, SM_MYSTATUS_LENGTH, SM_MYSTATUS_LANG_REL)
+    } else {
+        (ORAS_MYSTATUS_BLOCK_ID, ORAS_MYSTATUS_OFFSET, ORAS_MYSTATUS_LENGTH, ORAS_MYSTATUS_LANG_REL)
+    };
+
+    let block_info_offset = data.len() - 0x200;
+    let entry = block_info_offset + 0x14 + (block_id_exp as usize * 8);
     let block_len = read_u32(data, entry)? as usize;
     let block_id = read_u16(data, entry + 4)?;
     let stored_crc = read_u16(data, entry + 6)?;
 
-    if block_len != ORAS_MYSTATUS_LENGTH || block_id != ORAS_MYSTATUS_BLOCK_ID {
-        return Err("Save block 17 header does not match Pokémon ORAS MyStatus.".to_owned());
+    if block_len != block_len_exp || block_id != block_id_exp {
+        return Err("Save MyStatus block header mismatch.".to_owned());
     }
 
-    let block_end = ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LENGTH;
-    let current_crc = crc16_ccitt(&data[ORAS_MYSTATUS_OFFSET..block_end]);
+    let block_end = block_off + block_len_exp;
+    let current_crc = if is_gen7 {
+        crc16_invert(&data[block_off..block_end])
+    } else {
+        crc16_ccitt(&data[block_off..block_end])
+    };
     if current_crc != stored_crc {
-        return Err("Save block 17 CRC-16 mismatch; refusing to modify save.".to_owned());
+        return Err("Save MyStatus block CRC-16 mismatch; refusing to modify save.".to_owned());
     }
 
-    let lang_off = ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL;
+    let lang_off = block_off + lang_rel;
     if data[lang_off] == target_lang {
         return Ok(false);
     }
 
     data[lang_off] = target_lang;
-    let new_crc = crc16_ccitt(&data[ORAS_MYSTATUS_OFFSET..block_end]);
+    let new_crc = if is_gen7 {
+        crc16_invert(&data[block_off..block_end])
+    } else {
+        crc16_ccitt(&data[block_off..block_end])
+    };
     data[entry + 6..entry + 8].copy_from_slice(&new_crc.to_le_bytes());
+    if is_gen7 {
+        crate::pokebank::sign_sav7_memecrypto(data);
+    }
     Ok(true)
 }
 
-/// Updates the in-game language stored inside Pokémon ORAS's `main` save file so changing
-/// System Language in BlueOrb Settings immediately takes effect on existing saves too.
-/// Always validates Block 17's existing CRC-16 before touching anything and keeps a backup.
+/// Updates the in-game language stored inside Pokémon Gen 6 (ORAS / X&Y) & Gen 7 (Sun/Moon / USUM)
+/// `main` save files so changing System Language in BlueOrb Settings takes effect on existing saves.
+/// Always validates MyStatus's existing CRC-16 before touching anything and keeps a backup.
 pub fn sync_oras_save_language(data_dir: Option<&Path>, program_id: u64, cfg_lang: u8) -> Result<bool, String> {
-    if program_id != AS_TITLE_ID && program_id != OR_TITLE_ID {
+    if program_id != AS_TITLE_ID
+        && program_id != OR_TITLE_ID
+        && program_id != X_TITLE_ID
+        && program_id != Y_TITLE_ID
+        && program_id != SUN_TITLE_ID
+        && program_id != MOON_TITLE_ID
+        && program_id != USUN_TITLE_ID
+        && program_id != UMOON_TITLE_ID
+    {
         return Ok(false);
     }
     let Some(dir) = data_dir else {

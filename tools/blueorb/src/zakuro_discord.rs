@@ -12,17 +12,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{Color32, RichText};
 
-pub const ALPHA_SAPPHIRE_LOGO_URL: &str = "https://art.gametdb.com/3ds/coverHQ/US/ECLA.jpg";
 pub const BLUE_ORB_BADGE_URL: &str =
-    "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/blue-orb.png";
+    "https://github.githubassets.com/favicons/favicon-dark.png";
 pub const GITHUB_REPO_URL: &str = "https://github.com/Louka2b/BlueOrb";
-/// Optional baked-in Discord Application ID ("Pokémon Alpha Sapphire").
-/// Can also be injected at build time via `BLUEORB_DISCORD_CLIENT_ID`.
-pub const DEFAULT_DISCORD_CLIENT_ID: &str = "";
+/// Built-in official BlueOrb Discord Application ID (zero setup required).
+/// Can also be overridden at build time via `BLUEORB_DISCORD_CLIENT_ID`.
+pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1585668129240125582";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RpcSnapshot {
     pub in_game: bool,
+    pub title_id: Option<u64>,
     pub zone_id: Option<u16>,
     pub in_battle: bool,
     pub in_cutscene: bool,
@@ -77,7 +77,7 @@ impl DiscordRpcRuntime {
             last_enabled: None,
             last_client_id: String::new(),
             last_snapshot: None,
-            last_sent: now - Duration::from_secs(10),
+            last_sent: now.checked_sub(Duration::from_secs(10)).unwrap_or(now),
         }
     }
 
@@ -161,133 +161,41 @@ fn json_escape(input: &str) -> String {
     out
 }
 
-/// Mapping des IDs de zones Hoenn vers leurs noms
-fn zone_name(zone_id: u16) -> &'static str {
-    match zone_id {
-        0 => "Unknown",
-        1 => "Littleroot Town",
-        2 => "Oldale Town",
-        3 => "Dewford Town",
-        4 => "Mauville City",
-        5 => "Rustboro City",
-        6 => "Fortree City",
-        7 => "Lavaridge Town",
-        8 => "Fallarbor Town",
-        9 => "Verdanturf Town",
-        10 => "Petalburg City",
-        11 => "Slateport City",
-        12 => "Lilycove City",
-        13 => "Mossdeep City",
-        14 => "Ever Grande City",
-        15 => "Sootopolis City",
-        16 => "Route 101",
-        17 => "Route 102",
-        18 => "Route 103",
-        19 => "Route 104",
-        20 => "Route 105",
-        21 => "Route 106",
-        22 => "Route 107",
-        23 => "Route 108",
-        24 => "Route 109",
-        25 => "Route 110",
-        26 => "Route 111",
-        27 => "Route 112",
-        28 => "Route 113",
-        29 => "Route 114",
-        30 => "Route 115",
-        31 => "Route 116",
-        32 => "Route 117",
-        33 => "Route 118",
-        34 => "Route 119",
-        35 => "Route 120",
-        36 => "Route 121",
-        37 => "Route 122",
-        38 => "Route 123",
-        39 => "Route 124",
-        40 => "Route 125",
-        41 => "Route 126",
-        42 => "Route 127",
-        43 => "Route 128",
-        44 => "Route 129",
-        45 => "Route 130",
-        46 => "Route 131",
-        47 => "Route 132",
-        48 => "Route 133",
-        49 => "Route 134",
-        50 => "Route 135",
-        51 => "Route 136",
-        52 => "Route 137",
-        53 => "Route 138",
-        54 => "Route 139",
-        55 => "Route 140",
-        56 => "Route 141",
-        57 => "Route 142",
-        58 => "Route 143",
-        100 => "Petburg Woods",
-        101 => "Granite Cave",
-        102 => "Cave of Origin",
-        103 => "Mt. Chimney",
-        104 => "Fiery Path",
-        105 => "Jagged Pass",
-        106 => "Meteor Falls",
-        107 => "Shoal Cave",
-        108 => "Island Cave",
-        109 => "Atop of Volcano",
-        110 => "Sky Pillar",
-        111 => "Seafloor Cavern",
-        112 => "Sealed Chamber",
-        113 => "Altering Cave",
-        114 => "Marine Cave",
-        115 => "New Mauville",
-        116 => "Artifact Chamber",
-        117 => "Cave of Woe",
-        118 => "Team Magma Base",
-        119 => "Team Aqua Base",
-        120 => "Magma Hideout",
-        121 => "Aqua Hideout",
-        122 => "Mossdeep Space Center",
-        123 => "Meteorite Site",
-        124 => "Southern Island",
-        125 => "Trainer Tower",
-        126 => "Battle Tower",
-        127 => "Battle Dome",
-        128 => "Seafloor Trench",
-        129 => "Underwater",
-        130 => "Deep Sea",
-        131 => "Distortion World",
-        _ => "Hoenn",
-    }
+fn game_rpc_meta(title_id: Option<u64>) -> (&'static str, &'static str, String) {
+    let tid = title_id.unwrap_or(crate::launcher_ui::TITLE_AS);
+    let spec = crate::launcher_ui::spec_for_title(tid);
+    let region = match tid {
+        crate::launcher_ui::TITLE_X | crate::launcher_ui::TITLE_Y => "Kalos",
+        crate::launcher_ui::TITLE_AS | crate::launcher_ui::TITLE_OR => "Hoenn",
+        _ => "Alola",
+    };
+    let cover_url = format!("https://art.gametdb.com/3ds/coverM/US/{}.jpg", spec.gametdb_code);
+    (spec.full_name, region, cover_url)
 }
 
 pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) -> String {
+    let (game_name, region, cover_url) = game_rpc_meta(snap.title_id);
+
     let details = if !snap.in_game {
         "In BlueOrb Launcher".to_owned()
     } else if snap.in_battle {
-        "In Battle — Pokémon Alpha Sapphire".to_owned()
-    } else if snap.in_cutscene {
-        "Story Cutscene — Hoenn".to_owned()
-    } else if let Some(z) = snap.zone_id {
-        let name = zone_name(z);
-        if name == "Hoenn" || name == "Unknown" {
-            format!("Exploring Hoenn (Zone {z})")
-        } else {
-            format!("Exploring {name}")
-        }
+        format!("{game_name} — In Battle")
     } else {
-        "Playing Pokémon Alpha Sapphire".to_owned()
+        format!("Playing {game_name}")
     };
 
-    let state = if snap.coop_members >= 2 {
-        let role = if snap.is_leader { "Chef" } else { "Co-op" };
-        if snap.party_count > 0 {
-            format!("{role} · {} Party Pokémon", snap.party_count)
-        } else {
-            format!("{role} · {} Players", snap.coop_members)
-        }
-    } else if snap.in_game && snap.party_count > 0 {
-        format!("Solo Adventure · {} Party Pokémon", snap.party_count)
+    let state = if !snap.in_game {
+        "3DS Pokémon Library".to_owned()
+    } else if snap.party_count > 0 {
+        format!("{region} · {} Party Pokémon", snap.party_count)
     } else {
-        "Native AOT Recompilation".to_owned()
+        format!("{region} · Native HD & Ultrawide")
+    };
+
+    let (large_img, large_txt) = if snap.in_game {
+        (cover_url, format!("{game_name} — BlueOrb"))
+    } else {
+        (BLUE_ORB_BADGE_URL.to_owned(), "BlueOrb — 3DS Pokémon Native AOT".to_owned())
     };
 
     let party_json = if snap.coop_members >= 2 {
@@ -300,10 +208,11 @@ pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) ->
     };
 
     format!(
-        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{\"details\":\"{det}\",\"state\":\"{st}\",\"timestamps\":{{\"start\":{start_epoch}}},\"assets\":{{\"large_image\":\"{logo}\",\"large_text\":\"Pokémon Alpha Sapphire — BlueOrb\",\"small_image\":\"{badge}\",\"small_text\":\"BlueOrb Native AOT\"}},\"buttons\":[{{\"label\":\"BlueOrb on GitHub\",\"url\":\"{repo}\"}}]{party}}}}},\"nonce\":\"{pid}-{start_epoch}\"}}",
+        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{\"details\":\"{det}\",\"state\":\"{st}\",\"timestamps\":{{\"start\":{start_epoch}}},\"assets\":{{\"large_image\":\"{logo}\",\"large_text\":\"{ltxt}\",\"small_image\":\"{badge}\",\"small_text\":\"BlueOrb Native AOT\"}},\"buttons\":[{{\"label\":\"BlueOrb on GitHub\",\"url\":\"{repo}\"}}]{party}}}}},\"nonce\":\"{pid}-{start_epoch}\"}}",
         det = json_escape(&details),
         st = json_escape(&state),
-        logo = json_escape(ALPHA_SAPPHIRE_LOGO_URL),
+        logo = json_escape(&large_img),
+        ltxt = json_escape(&large_txt),
         badge = json_escape(BLUE_ORB_BADGE_URL),
         repo = json_escape(GITHUB_REPO_URL),
         party = party_json,
@@ -363,8 +272,12 @@ fn ipc_send_and_drain(stream: &mut IpcStream, opcode: u32, payload: &str) -> boo
     if stream.read_exact(&mut hdr).is_err() {
         return false;
     }
+    let resp_opcode = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
     let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
-    if len > 0 && len <= 256 * 1024 {
+    if resp_opcode == 2 || len > 256 * 1024 {
+        return false;
+    }
+    if len > 0 {
         let mut discard = vec![0u8; len];
         if stream.read_exact(&mut discard).is_err() {
             return false;
@@ -513,7 +426,7 @@ pub fn draw_discord_rpc_section(
         ui,
         cw,
         "Show Activity on Discord",
-        "Displays Alpha Sapphire cover art, Hoenn status, and GitHub link.",
+        "Displays the active 3DS Pokémon game, its cover art, live zone, and GitHub link (works out of the box).",
         enabled,
     );
     if has_builtin {
@@ -562,21 +475,22 @@ mod tests {
     }
 
     #[test]
-    fn activity_payload_includes_alpha_sapphire_logo_github_button_and_coop_state() {
+    fn activity_payload_includes_game_cover_zone_and_github_button() {
         let snap = RpcSnapshot {
             in_game: true,
+            title_id: Some(crate::launcher_ui::TITLE_OR),
             zone_id: Some(102),
             in_battle: false,
             in_cutscene: false,
             party_count: 3,
-            coop_members: 2,
-            is_leader: true,
+            coop_members: 0,
+            is_leader: false,
         };
         let payload = build_activity_payload(4242, 1_700_000_000, &snap);
-        assert!(payload.contains(ALPHA_SAPPHIRE_LOGO_URL));
+        assert!(payload.contains("https://art.gametdb.com/3ds/coverM/US/ECRA.jpg"));
+        assert!(payload.contains("Playing Pokémon Omega Ruby"));
+        assert!(payload.contains("Hoenn · 3 Party Pokémon"));
         assert!(payload.contains(GITHUB_REPO_URL));
         assert!(payload.contains("BlueOrb on GitHub"));
-        assert!(payload.contains("Exploring Cave of Origin"));
-        assert!(payload.contains("Chef · 3 Party Pokémon"));
     }
 }

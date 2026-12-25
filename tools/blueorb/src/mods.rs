@@ -1,13 +1,14 @@
 //! BlueOrb Mod Manager & GameBanana API v11 Browser.
 //!
-//! Manages local LayeredFS/texture mods for Pokémon Alpha Sapphire (`000400000011C500`)
-//! and connects directly to GameBanana's public API v11 (`game_id = 5877`) to browse,
-//! search, download, extract, and toggle community mods in-app.
+//! Manages per-game LayeredFS/texture mods for all 8 mainline Nintendo 3DS Pokémon titles
+//! (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon) and connects
+//! directly to GameBanana's public API v11 for each game's catalog.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,7 +16,17 @@ use serde::{Deserialize, Serialize};
 
 pub const AS_TITLE_ID: u64 = 0x0004_0000_0011_C500;
 pub const OR_TITLE_ID: u64 = 0x0004_0000_0011_C400;
-const GAMEBANANA_GAME_ID: u64 = 5877; // Pokemon Omega Ruby and Alpha Sapphire
+pub const ALL_POKEMON_3DS_TITLES: [u64; 8] = [
+    0x0004_0000_0005_5D00, // Pokémon X
+    0x0004_0000_0005_5E00, // Pokémon Y
+    0x0004_0000_0011_C400, // Pokémon Omega Ruby
+    0x0004_0000_0011_C500, // Pokémon Alpha Sapphire
+    0x0004_0000_0016_4800, // Pokémon Sun
+    0x0004_0000_0017_5E00, // Pokémon Moon
+    0x0004_0000_001B_5000, // Pokémon Ultra Sun
+    0x0004_0000_001B_5100, // Pokémon Ultra Moon
+];
+const DEFAULT_GAMEBANANA_GAME_ID: u64 = 5877; // Pokemon Omega Ruby and Alpha Sapphire
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModInfo {
@@ -76,14 +87,19 @@ pub enum InstallJobState {
 }
 
 pub struct ModsRuntime {
+    pub active_title_id: u64,
+    pub active_gamebanana_id: u64,
+    pub last_external_title_id: Option<u64>,
     pub installed: Vec<ModInfo>,
     pub loaded_for_dir: Option<PathBuf>,
+    pub loaded_for_title: Option<u64>,
     pub search_query: String,
     pub active_query: String,
     pub page: u32,
     pub active_tab: u8, // 0 = Installed, 1 = Browse Online (GameBanana)
     pub catalog: Arc<Mutex<CatalogPage>>,
     pub catalog_state: Arc<Mutex<CatalogState>>,
+    catalog_gen: Arc<AtomicU64>,
     pub install_state: Arc<Mutex<InstallJobState>>,
     pub needs_reload: Arc<Mutex<bool>>,
     icon_textures: HashMap<String, egui::TextureHandle>,
@@ -100,19 +116,52 @@ impl Default for ModsRuntime {
 impl ModsRuntime {
     pub fn new() -> Self {
         Self {
+            active_title_id: AS_TITLE_ID,
+            active_gamebanana_id: DEFAULT_GAMEBANANA_GAME_ID,
+            last_external_title_id: None,
             installed: Vec::new(),
             loaded_for_dir: None,
+            loaded_for_title: None,
             search_query: String::new(),
             active_query: String::new(),
             page: 1,
             active_tab: 0,
             catalog: Arc::new(Mutex::new(CatalogPage::default())),
             catalog_state: Arc::new(Mutex::new(CatalogState::Idle)),
+            catalog_gen: Arc::new(AtomicU64::new(0)),
             install_state: Arc::new(Mutex::new(InstallJobState::Idle)),
             needs_reload: Arc::new(Mutex::new(false)),
             icon_textures: HashMap::new(),
             pending_icons: Arc::new(Mutex::new(HashMap::new())),
             requested_icons: HashSet::new(),
+        }
+    }
+
+    /// Syncs the modal's default game when the launcher/in-game selection changes externally,
+    /// while still letting the user switch freely between all 8 games inside the Mods modal.
+    pub fn sync_external_game(&mut self, title_id: u64, gamebanana_id: u64) {
+        if self.last_external_title_id != Some(title_id) {
+            self.last_external_title_id = Some(title_id);
+            self.set_active_game(title_id, gamebanana_id);
+        }
+    }
+
+    pub fn set_active_game(&mut self, title_id: u64, gamebanana_id: u64) {
+        if self.active_title_id != title_id {
+            self.active_title_id = title_id;
+            self.loaded_for_title = None;
+        }
+        if self.active_gamebanana_id != gamebanana_id {
+            self.active_gamebanana_id = gamebanana_id;
+            self.page = 1;
+            self.active_query.clear();
+            self.catalog_gen.fetch_add(1, Ordering::SeqCst);
+            if let Ok(mut st) = self.catalog_state.lock() {
+                *st = CatalogState::Idle;
+            }
+            if let Ok(mut c) = self.catalog.lock() {
+                *c = CatalogPage::default();
+            }
         }
     }
 
@@ -186,22 +235,25 @@ impl ModsRuntime {
         None
     }
 
-    pub fn ensure_loaded(&mut self, data_dir: &Path) {
+    pub fn ensure_loaded(&mut self, data_dir: &Path, title_id: u64) {
         let should_reload = self.loaded_for_dir.as_deref() != Some(data_dir)
+            || self.loaded_for_title != Some(title_id)
             || self.needs_reload.lock().is_ok_and(|mut f| {
                 let v = *f;
                 *f = false;
                 v
             });
         if should_reload {
-            self.installed = load_installed_mods(data_dir);
+            self.installed = load_installed_mods_for_title(data_dir, title_id);
             self.loaded_for_dir = Some(data_dir.to_path_buf());
+            self.loaded_for_title = Some(title_id);
         }
     }
 
-    pub fn reload(&mut self, data_dir: &Path) {
-        self.installed = load_installed_mods(data_dir);
+    pub fn reload(&mut self, data_dir: &Path, title_id: u64) {
+        self.installed = load_installed_mods_for_title(data_dir, title_id);
         self.loaded_for_dir = Some(data_dir.to_path_buf());
+        self.loaded_for_title = Some(title_id);
     }
 
     pub fn is_online_mod_installed(&self, gb_id: u64) -> bool {
@@ -237,13 +289,20 @@ impl ModsRuntime {
 
         let catalog = self.catalog.clone();
         let state = self.catalog_state.clone();
+        let gen_arc = self.catalog_gen.clone();
+        let req_gen = gen_arc.fetch_add(1, Ordering::SeqCst) + 1;
         let q = self.active_query.clone();
         let p = self.page;
+        let gb_game_id = self.active_gamebanana_id;
 
         std::thread::Builder::new()
             .name("blueorb-mods-catalog".into())
             .spawn(move || {
-                match fetch_gamebanana_catalog(&q, p) {
+                let res = fetch_gamebanana_catalog(gb_game_id, &q, p);
+                if gen_arc.load(Ordering::SeqCst) != req_gen {
+                    return;
+                }
+                match res {
                     Ok(result) => {
                         if let Ok(mut c) = catalog.lock() {
                             *c = result;
@@ -262,7 +321,7 @@ impl ModsRuntime {
             .ok();
     }
 
-    pub fn start_install_gamebanana(&mut self, item: OnlineMod, data_dir: PathBuf) {
+    pub fn start_install_gamebanana(&mut self, item: OnlineMod, data_dir: PathBuf, title_id: u64) {
         if self.is_busy_installing() {
             return;
         }
@@ -281,7 +340,7 @@ impl ModsRuntime {
         std::thread::Builder::new()
             .name("blueorb-mods-install".into())
             .spawn(move || {
-                let res = install_gamebanana_mod(&item, &data_dir, &state);
+                let res = install_gamebanana_mod(&item, &data_dir, title_id, &state);
                 if let Ok(mut st) = state.lock() {
                     match res {
                         Ok(msg) => {
@@ -297,7 +356,7 @@ impl ModsRuntime {
             .ok();
     }
 
-    pub fn import_local_archive(&mut self, archive: PathBuf, data_dir: PathBuf) {
+    pub fn import_local_archive(&mut self, archive: PathBuf, data_dir: PathBuf, title_id: u64) {
         if self.is_busy_installing() {
             return;
         }
@@ -319,7 +378,7 @@ impl ModsRuntime {
         std::thread::Builder::new()
             .name("blueorb-mods-import".into())
             .spawn(move || {
-                let res = install_local_archive(&archive, &data_dir);
+                let res = install_local_archive(&archive, &data_dir, title_id);
                 if let Ok(mut st) = state.lock() {
                     match res {
                         Ok(msg) => {
@@ -336,25 +395,39 @@ impl ModsRuntime {
     }
 }
 
-/// Active LayeredFS/textures directory read by Zakuro for Alpha Sapphire.
-pub fn active_mods_dir(data_dir: &Path) -> PathBuf {
-    zakuro_core::mods::dir(data_dir, AS_TITLE_ID)
+/// Active LayeredFS/textures directory read by Zakuro for a given 3DS Title ID.
+pub fn active_mods_dir(data_dir: &Path, title_id: u64) -> PathBuf {
+    zakuro_core::mods::dir(data_dir, title_id)
 }
 
-/// Library folder where each installed mod is stored separately so it can be toggled on/off cleanly.
+/// Root library folder where installed mods are stored.
 pub fn mods_library_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("mods").join("library")
 }
 
-pub fn load_installed_mods(data_dir: &Path) -> Vec<ModInfo> {
-    let lib_dir = mods_library_dir(data_dir);
-    let Ok(entries) = fs::read_dir(&lib_dir) else {
+/// Per-title library folder where each installed mod is stored separately so it can be toggled on/off cleanly.
+pub fn mods_library_dir_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
+    mods_library_dir(data_dir).join(format!("{title_id:016X}"))
+}
+
+fn is_title_id_folder_name(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn read_mods_in_dir(dir: &Path, skip_title_id_dirs: bool) -> Vec<ModInfo> {
+    let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut mods = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if skip_title_id_dirs && is_title_id_folder_name(&name) {
             continue;
         }
         let meta_path = path.join("mod.toml");
@@ -365,18 +438,30 @@ pub fn load_installed_mods(data_dir: &Path) -> Vec<ModInfo> {
                 continue;
             }
         }
-        if let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) {
-            mods.push(ModInfo {
-                id: name.clone(),
-                name,
-                author: "Local".to_owned(),
-                version: "1.0".to_owned(),
-                description: String::new(),
-                source_url: String::new(),
-                thumbnail_url: String::new(),
-                enabled: true,
-                install_path: path,
-            });
+        mods.push(ModInfo {
+            id: name.clone(),
+            name,
+            author: "Local".to_owned(),
+            version: "1.0".to_owned(),
+            description: String::new(),
+            source_url: String::new(),
+            thumbnail_url: String::new(),
+            enabled: true,
+            install_path: path,
+        });
+    }
+    mods
+}
+
+pub fn load_installed_mods_for_title(data_dir: &Path, title_id: u64) -> Vec<ModInfo> {
+    let mut mods = read_mods_in_dir(&mods_library_dir_for_title(data_dir, title_id), false);
+    // Keep backward compatibility with legacy flat `mods/library/<mod_id>` for ORAS
+    if title_id == AS_TITLE_ID || title_id == OR_TITLE_ID {
+        let legacy = read_mods_in_dir(&mods_library_dir(data_dir), true);
+        for m in legacy {
+            if !mods.iter().any(|existing| existing.id == m.id) {
+                mods.push(m);
+            }
         }
     }
     mods.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
@@ -389,52 +474,61 @@ pub fn save_mod_metadata(info: &ModInfo) -> Result<(), String> {
         .map_err(|e| format!("Failed to write mod.toml: {e}"))
 }
 
-pub fn set_mod_enabled(data_dir: &Path, info: &mut ModInfo, enabled: bool) -> Result<(), String> {
+pub fn set_mod_enabled(data_dir: &Path, title_id: u64, info: &mut ModInfo, enabled: bool) -> Result<(), String> {
     info.enabled = enabled;
     save_mod_metadata(info)?;
-    sync_active_mods(data_dir)
+    sync_active_mods_for_title(data_dir, title_id)
 }
 
-pub fn remove_installed_mod(data_dir: &Path, info: &ModInfo) -> Result<(), String> {
+pub fn remove_installed_mod(data_dir: &Path, title_id: u64, info: &ModInfo) -> Result<(), String> {
     if info.install_path.is_dir() {
         fs::remove_dir_all(&info.install_path)
             .map_err(|e| format!("Failed to remove mod folder: {e}"))?;
     }
-    sync_active_mods(data_dir)
+    sync_active_mods_for_title(data_dir, title_id)
 }
 
-/// Synchronizes all enabled mods from `mods/library/*` into BOTH Alpha Sapphire (`000400000011C500`)
-/// and Omega Ruby (`000400000011C400`) active title mods folders, keeping track of managed files
-/// so disabling a mod cleans them up without deleting manual user files or built-in ORAS mods.
-pub fn sync_active_mods(data_dir: &Path) -> Result<(), String> {
-    let mods = load_installed_mods(data_dir);
-    for title_id in [AS_TITLE_ID, OR_TITLE_ID] {
-        let active_dir = zakuro_core::mods::dir(data_dir, title_id);
-        fs::create_dir_all(active_dir.join("romfs")).map_err(|e| e.to_string())?;
-        fs::create_dir_all(active_dir.join("textures")).map_err(|e| e.to_string())?;
+/// Synchronizes all enabled mods for `title_id` into `<data_dir>/mods/<TITLE_ID_HEX>/`,
+/// tracking managed files so disabling a mod cleans them up without touching manual user files.
+pub fn sync_active_mods_for_title(data_dir: &Path, title_id: u64) -> Result<(), String> {
+    let mods = load_installed_mods_for_title(data_dir, title_id);
+    let active_dir = zakuro_core::mods::dir(data_dir, title_id);
+    fs::create_dir_all(active_dir.join("romfs")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(active_dir.join("textures")).map_err(|e| e.to_string())?;
 
-        let manifest_path = active_dir.join(".blueorb_managed_mods.txt");
-        if let Ok(prev) = fs::read_to_string(&manifest_path) {
-            for rel in prev.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                let target = active_dir.join(rel);
-                if target.is_file() {
-                    let _ = fs::remove_file(&target);
-                }
+    let manifest_path = active_dir.join(".blueorb_managed_mods.txt");
+    if let Ok(prev) = fs::read_to_string(&manifest_path) {
+        for rel in prev.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let target = active_dir.join(rel);
+            if target.is_file() {
+                let _ = fs::remove_file(&target);
             }
         }
+    }
 
-        let mut written_files: Vec<String> = Vec::new();
-        for m in mods.iter().filter(|m| m.enabled) {
-            let payload = m.install_path.join("payload");
-            let src_root = if payload.is_dir() { payload } else { m.install_path.clone() };
-            copy_mod_payload(&src_root, &active_dir, &active_dir, &mut written_files)
-                .map_err(|e| format!("Failed syncing mod '{}': {e}", m.name))?;
+    let mut written_files: Vec<String> = Vec::new();
+    for m in mods.iter().filter(|m| m.enabled) {
+        let payload = m.install_path.join("payload");
+        let src_root = if payload.is_dir() { payload } else { m.install_path.clone() };
+        copy_mod_payload(&src_root, &active_dir, &active_dir, &mut written_files)
+            .map_err(|e| format!("Failed syncing mod '{}': {e}", m.name))?;
+    }
+
+    written_files.sort();
+    written_files.dedup();
+    fs::write(&manifest_path, written_files.join("\n"))
+        .map_err(|e| format!("Failed writing managed mods manifest: {e}"))?;
+    Ok(())
+}
+
+/// Synchronizes all configured 3DS Pokémon titles that have installed mods.
+#[allow(dead_code)]
+pub fn sync_active_mods(data_dir: &Path) -> Result<(), String> {
+    for title_id in ALL_POKEMON_3DS_TITLES {
+        let has_dir = mods_library_dir_for_title(data_dir, title_id).is_dir();
+        if has_dir || title_id == AS_TITLE_ID || title_id == OR_TITLE_ID {
+            sync_active_mods_for_title(data_dir, title_id)?;
         }
-
-        written_files.sort();
-        written_files.dedup();
-        fs::write(&manifest_path, written_files.join("\n"))
-            .map_err(|e| format!("Failed writing managed mods manifest: {e}"))?;
     }
     Ok(())
 }
@@ -558,9 +652,9 @@ fn http_get_text(url: &str) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|_| "Response was not valid UTF-8.".to_owned())
 }
 
-pub fn fetch_gamebanana_catalog(query: &str, page: u32) -> Result<CatalogPage, String> {
+pub fn fetch_gamebanana_catalog(gamebanana_id: u64, query: &str, page: u32) -> Result<CatalogPage, String> {
     let mut url = format!(
-        "https://gamebanana.com/apiv11/Game/{GAMEBANANA_GAME_ID}/Subfeed?_nPage={page}&_sModelName=Mod&_nPerpage=15"
+        "https://gamebanana.com/apiv11/Game/{gamebanana_id}/Subfeed?_nPage={page}&_sModelName=Mod&_nPerpage=15"
     );
     let q = query.trim();
     if !q.is_empty() {
@@ -594,14 +688,23 @@ fn fetch_gamebanana_files(mod_id: u64) -> Result<Vec<GameBananaFile>, String> {
 fn install_gamebanana_mod(
     item: &OnlineMod,
     data_dir: &Path,
+    title_id: u64,
     state: &Arc<Mutex<InstallJobState>>,
 ) -> Result<String, String> {
     let files = fetch_gamebanana_files(item.id)?;
     let chosen = files
         .iter()
         .find(|f| !f.archived && f.filename.to_ascii_lowercase().ends_with(".zip"))
-        .or_else(|| files.iter().find(|f| !f.archived))
-        .unwrap_or(&files[0]);
+        .or_else(|| files.iter().find(|f| f.filename.to_ascii_lowercase().ends_with(".zip")))
+        .ok_or_else(|| {
+            "This GameBanana mod only provides .rar/.7z archives. Currently .zip archives are supported for automatic install.".to_owned()
+        })?;
+
+    let safe_filename = Path::new(&chosen.filename)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .unwrap_or_else(|| format!("mod_{}.zip", item.id));
 
     let mod_id = format!("gb_{}", item.id);
     let stamp = SystemTime::now()
@@ -610,7 +713,7 @@ fn install_gamebanana_mod(
         .unwrap_or(0);
     let work_dir = std::env::temp_dir().join(format!("blueorb_mod_dl_{}_{}", std::process::id(), stamp));
     fs::create_dir_all(&work_dir).map_err(|e| format!("Cannot create temp folder: {e}"))?;
-    let archive_path = work_dir.join(&chosen.filename);
+    let archive_path = work_dir.join(&safe_filename);
 
     let mut child = silent_command(curl_program())
         .args([
@@ -676,6 +779,7 @@ fn install_gamebanana_mod(
     let res = extract_and_register_mod(
         &archive_path,
         data_dir,
+        title_id,
         &mod_id,
         &item.name,
         &item.author,
@@ -687,7 +791,7 @@ fn install_gamebanana_mod(
     res
 }
 
-fn install_local_archive(archive_path: &Path, data_dir: &Path) -> Result<String, String> {
+fn install_local_archive(archive_path: &Path, data_dir: &Path, title_id: u64) -> Result<String, String> {
     let stem = archive_path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -696,13 +800,24 @@ fn install_local_archive(archive_path: &Path, data_dir: &Path) -> Result<String,
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
         .collect();
-    let mod_id = format!("local_{}", clean_id.trim_matches('_'));
-    extract_and_register_mod(archive_path, data_dir, &mod_id, &stem, "Local Import", "1.0", "", "")
+    let trimmed = clean_id.trim_matches('_');
+    let mod_id = if trimmed.is_empty() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("local_mod_{stamp}")
+    } else {
+        format!("local_{trimmed}")
+    };
+    extract_and_register_mod(archive_path, data_dir, title_id, &mod_id, &stem, "Local Import", "1.0", "", "")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_and_register_mod(
     archive_path: &Path,
     data_dir: &Path,
+    title_id: u64,
     mod_id: &str,
     name: &str,
     author: &str,
@@ -733,14 +848,14 @@ fn extract_and_register_mod(
         return Err(err);
     }
 
-    let mod_dir = mods_library_dir(data_dir).join(mod_id);
+    let mod_dir = mods_library_dir_for_title(data_dir, title_id).join(mod_id);
     if mod_dir.exists() {
         let _ = fs::remove_dir_all(&mod_dir);
     }
     let payload_dir = mod_dir.join("payload");
     fs::create_dir_all(&payload_dir).map_err(|e| format!("Cannot create mod folder: {e}"))?;
 
-    if let Err(err) = normalize_extracted_mod(&extract_dir, &payload_dir) {
+    if let Err(err) = normalize_extracted_mod(&extract_dir, &payload_dir, title_id) {
         let _ = fs::remove_dir_all(&extract_dir);
         let _ = fs::remove_dir_all(&mod_dir);
         return Err(err);
@@ -764,7 +879,7 @@ fn extract_and_register_mod(
         }
     }
     save_mod_metadata(&info)?;
-    sync_active_mods(data_dir)?;
+    sync_active_mods_for_title(data_dir, title_id)?;
     Ok(format!("Installed '{name}'!"))
 }
 
@@ -836,12 +951,17 @@ fn extract_zip_archive(zip_path: &Path, dest: &Path) -> Result<(), String> {
 }
 
 /// Detects common 3DS / Luma3DS / Citra mod archive structures and normalizes them into
-/// `<payload_dir>/{romfs,exefs,textures,code.ips,...}`.
-pub fn normalize_extracted_mod(extracted: &Path, payload_dir: &Path) -> Result<(), String> {
-    if let Some(title_root) = find_named_dir(extracted, "000400000011c500", 5)
-        .or_else(|| find_named_dir(extracted, "000400000011c400", 5))
-    {
+/// `<payload_dir>/{romfs,exefs,textures,code.ips,...}` for any of the 8 3DS Pokémon titles.
+pub fn normalize_extracted_mod(extracted: &Path, payload_dir: &Path, title_id: u64) -> Result<(), String> {
+    let target_tid = format!("{title_id:016x}");
+    if let Some(title_root) = find_named_dir(extracted, &target_tid, 5) {
         return copy_dir_all(&title_root, payload_dir).map_err(|e| e.to_string());
+    }
+    for tid in ALL_POKEMON_3DS_TITLES {
+        let tid_str = format!("{tid:016x}");
+        if let Some(title_root) = find_named_dir(extracted, &tid_str, 5) {
+            return copy_dir_all(&title_root, payload_dir).map_err(|e| e.to_string());
+        }
     }
     if let Some(mod_root) = find_mod_structure_root(extracted, 4) {
         return copy_dir_all(&mod_root, payload_dir).map_err(|e| e.to_string());
@@ -910,6 +1030,10 @@ fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
         let name = entry.file_name();
         if name.to_string_lossy() == "__MACOSX" {
             continue;
