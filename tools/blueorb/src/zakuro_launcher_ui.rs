@@ -540,12 +540,12 @@ fn fetch_url_bytes(url: &str) -> Option<Vec<u8>> {
             "--max-time",
             "15",
             "-H",
-            "User-Agent: Mozilla/5.0 (compatible; BlueOrb/1.0)",
+            "User-Agent: BlueOrb/1.0",
             url,
         ])
         .output()
         .ok()?;
-    if !out.status.success() || out.stdout.len() < 1024 {
+    if !out.status.success() || out.stdout.len() < 128 {
         return None;
     }
     Some(out.stdout)
@@ -686,12 +686,14 @@ fn get_or_request_bank_icon(
                     continue;
                 }
                 if let Ok(bytes) = fs::read(&candidate) {
-                    if bytes.len() >= 1024 {
+                    if decode_cover_image(&bytes).is_some() {
                         if let Ok(mut st) = cover_state().lock() {
                             st.pending.insert(TITLE_BANK, bytes);
                         }
                         ctx_clone.request_repaint();
                         return;
+                    } else if candidate.extension().and_then(|e| e.to_str()) == Some("img") {
+                        let _ = fs::remove_file(&candidate);
                     }
                 }
             }
@@ -699,7 +701,8 @@ fn get_or_request_bank_icon(
                 return;
             }
             if let Some(bytes) = fetch_url_bytes(POKEBANK_ICON_URL)
-                .or_else(|| fetch_url_bytes(POKEBANK_ICON_FALLBACK_URL))
+                .filter(|b| decode_cover_image(b).is_some())
+                .or_else(|| fetch_url_bytes(POKEBANK_ICON_FALLBACK_URL).filter(|b| decode_cover_image(b).is_some()))
             {
                 let _ = fs::create_dir_all(&dir);
                 let _ = fs::write(dir.join(format!("{TITLE_BANK:016X}.img")), &bytes);
