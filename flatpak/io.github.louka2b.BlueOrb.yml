@@ -33,8 +33,8 @@ modules:
       - type: file
         only-arches:
           - x86_64
-        url: https://github.com/Louka2b/BlueOrb/releases/download/v0.1.68/BlueOrb-Linux-x86_64.AppImage
-        sha256: 955d7978a70e8e0cdf25aa70d2e43f434268b03714878a9916cfa67abd03749d
+        url: https://github.com/Louka2b/BlueOrb/releases/download/v0.1.71/BlueOrb-Linux-x86_64.AppImage
+        sha256: d159fe86947e65c123df6a52b0d8b0249928904e4a2186841da31458d08cca75
         x-checker-data:
           type: json
           url: https://api.github.com/repos/Louka2b/BlueOrb/releases/latest

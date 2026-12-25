@@ -43,6 +43,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.71" date="2026-12-25">
+      <description>
+        <p>BlueOrb v0.1.71 release.</p>
+      </description>
+    </release>
     <release version="0.1.68" date="2026-12-25">
       <description>
         <p>Dual Alpha Sapphire and Omega Ruby support, GameBanana Mods Manager, portable and custom install modes, inline Action Replay Cheats tab, and faster AOT recompilation.</p>
