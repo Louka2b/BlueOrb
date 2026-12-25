@@ -37,7 +37,8 @@ pub const TITLE_MOON: u64 = 0x0004_0000_0017_5E00;
 pub const TITLE_USUN: u64 = 0x0004_0000_001B_5000;
 pub const TITLE_UMOON: u64 = 0x0004_0000_001B_5100;
 pub const TITLE_BANK: u64 = 0x0004_0000_000C_9B00;
-const POKEBANK_ICON_URL: &str = "https://archives.bulbagarden.net/media/upload/f/f7/HOME_Bank_icon.png";
+const POKEBANK_ICON_URL: &str = "https://www.pokepedia.fr/images/7/7c/Ic%C3%B4ne_Banque_Pok%C3%A9mon_HOME.png";
+const POKEBANK_ICON_FALLBACK_URL: &str = "https://archives.bulbagarden.net/media/upload/f/f7/HOME_Bank_icon.png";
 
 static GAME_SETTINGS_MODAL: OnceLock<Mutex<Option<(u64, u8)>>> = OnceLock::new();
 static COVER_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -701,6 +702,7 @@ fn get_or_request_bank_icon(
             }
             if let Some(bytes) = fetch_url_bytes(POKEBANK_ICON_URL)
                 .filter(|b| decode_cover_image(b).is_some())
+                .or_else(|| fetch_url_bytes(POKEBANK_ICON_FALLBACK_URL).filter(|b| decode_cover_image(b).is_some()))
             {
                 let _ = fs::create_dir_all(&dir);
                 let _ = fs::write(dir.join(format!("{TITLE_BANK:016X}.img")), &bytes);
