@@ -2077,9 +2077,8 @@ impl Hotkeys {
                     if own.integer_scale.is_some() {
                         own.integer_scale = Some(settings.integer_scale);
                     }
-                    if own.language.is_some() {
-                        own.language = Some(settings.language);
-                    }
+                    // Always apply language setting, even if not previously set
+                    own.language = Some(settings.language);
                 }
             }
             actions.push(Action::Settings);
@@ -4859,9 +4858,8 @@ const WIDE_CONSOLE_GAME_MENU_RS: &str = r#"    /// BLUEORB_WIDE_CONSOLE_MENU: Cl
                     if own.integer_scale.is_some() {
                         own.integer_scale = Some(settings.integer_scale);
                     }
-                    if own.language.is_some() {
-                        own.language = Some(settings.language);
-                    }
+                    // Always apply language setting, even if not previously set
+                    own.language = Some(settings.language);
                 }
             }
             actions.push(Action::Settings);
