@@ -2086,7 +2086,7 @@ impl Hotkeys {
         crate::controller_ui::draw_feedback_modal(&ctx, &mut self.feedback_open, &mut self.feedback_copied_at);
         // Draw mods modal (use default mods directory)
         let mods_dir = std::path::PathBuf::from("mods");
-        crate::controller_ui::draw_mods_modal(&ctx, &mut self.mods_open, &mut self.mods, &mods_dir);
+        crate::controller_ui::draw_mods_modal(&ctx, &mut self.mods_open, &mut self.mods, &mods_dir, None);
         actions
     }
 
@@ -4650,7 +4650,7 @@ const ONBOARDING_LIBRARY_FN_RS: &str = r#"    /// Full-bleed desktop game launch
             
             // Draw mods modal
             let mods_dir = std::path::PathBuf::from("mods");
-            crate::controller_ui::draw_mods_modal(ui.ctx(), &mut self.mods_open, &mut self.mods, &mods_dir);
+            crate::controller_ui::draw_mods_modal(ui.ctx(), &mut self.mods_open, &mut self.mods, &mods_dir, None);
         });
         actions
     }

@@ -2213,6 +2213,7 @@ pub fn draw_mods_modal(
     open: &mut bool,
     mods: &mut Vec<crate::mods::ModInfo>,
     mods_dir: &std::path::Path,
+    game_dir: Option<&std::path::Path>,
 ) {
     if !*open {
         return;
@@ -2309,8 +2310,13 @@ pub fn draw_mods_modal(
                         open_folder(mods_dir);
                     }
                     if ui.button("📁 Open Installation Directory").clicked() {
-                        let _ = std::fs::create_dir_all(mods_dir);
-                        open_folder(mods_dir);
+                        if let Some(game_dir) = game_dir {
+                            open_folder(game_dir);
+                        } else {
+                            // Fallback to mods directory if game directory is not available
+                            let _ = std::fs::create_dir_all(mods_dir);
+                            open_folder(mods_dir);
+                        }
                     }
                     if ui.button("➕ Import Mod").clicked() {
                         if let Some(path) = rfd::FileDialog::new()

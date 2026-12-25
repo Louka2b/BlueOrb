@@ -568,7 +568,7 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     let work_s = work_dir.to_string_lossy().to_string();
     let bat_path = work_dir.join("apply_update.bat");
     let bat = format!(
-        "@echo off\r\n:wait\r\ntimeout /t 1 /nobreak >nul\r\nmove /Y \"{new_s}\" \"{cur_s}\" >nul 2>&1\r\nif errorlevel 1 goto wait\r\nstart \"\" \"{cur_s}\"\r\nrmdir /S /Q \"{work_s}\" >nul 2>&1\r\n"
+        "@echo off\r\nset /a retries=0\r\n:wait\r\ntimeout /t 1 /nobreak >nul\r\nmove /Y \"{new_s}\" \"{cur_s}\" >nul 2>&1\r\nif errorlevel 1 (\r\n    set /a retries+=1\r\n    if %retries% lss 30 goto wait\r\n    echo Update failed: could not replace executable after 30 attempts\r\n    exit /b 1\r\n)\r\ntimeout /t 2 /nobreak >nul\r\nstart \"\" \"{cur_s}\"\r\nrmdir /S /Q \"{work_s}\" >nul 2>&1\r\n"
     );
     fs::write(&bat_path, bat).map_err(|e| format!("Could not write Windows update script: {e}"))?;
 
