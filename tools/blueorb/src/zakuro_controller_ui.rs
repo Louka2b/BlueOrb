@@ -850,7 +850,7 @@ pub fn draw_general_tab(
         });
 
         ui.add_space(10.0);
-        ui.label(RichText::new("System Language (applies on restart)").size(12.5).color(TEXT_SECONDARY));
+        ui.label(RichText::new("Game & System Language (applies on restart / reset)").size(12.5).color(TEXT_SECONDARY));
         ui.add_space(5.0);
         let lang_opts = [
             (Language::English, "English"),

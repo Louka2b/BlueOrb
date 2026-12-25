@@ -482,4 +482,147 @@ mod tests {
         assert_eq!(read_u16(out, 0x20).unwrap(), 270);
         assert_eq!(read_u16(out, 0x24).unwrap(), 273);
     }
+
+    #[test]
+    fn oras_save_language_patches_and_updates_crc16() {
+        let mut save = vec![0u8; ORAS_SAVE_SIZE];
+        // Set French (3) in MyStatus block
+        save[ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL] = 3;
+        // Write valid Block 17 metadata (length = 0x170, id = 17, valid CRC16-CCITT)
+        let entry = ORAS_BLOCK_INFO_OFFSET + 0x14 + (ORAS_MYSTATUS_BLOCK_ID as usize * 8);
+        save[entry..entry + 4].copy_from_slice(&(ORAS_MYSTATUS_LENGTH as u32).to_le_bytes());
+        save[entry + 4..entry + 6].copy_from_slice(&ORAS_MYSTATUS_BLOCK_ID.to_le_bytes());
+        let orig_crc = crc16_ccitt(&save[ORAS_MYSTATUS_OFFSET..ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LENGTH]);
+        save[entry + 6..entry + 8].copy_from_slice(&orig_crc.to_le_bytes());
+
+        // Patch to German (3DS cfg:u code 3 -> ORAS LanguageID 5)
+        let changed = patch_oras_save_language_bytes(&mut save, 3).unwrap();
+        assert!(changed);
+        assert_eq!(save[ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL], 5);
+        let stored_crc = read_u16(&save, entry + 6).unwrap();
+        let calc_crc = crc16_ccitt(&save[ORAS_MYSTATUS_OFFSET..ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LENGTH]);
+        assert_eq!(stored_crc, calc_crc);
+        assert_ne!(stored_crc, orig_crc);
+
+        // Second call with same language is a no-op
+        assert!(!patch_oras_save_language_bytes(&mut save, 3).unwrap());
+
+        // Corrupted checksum is refused without modifying the file
+        save[entry + 6] ^= 0xFF;
+        assert!(patch_oras_save_language_bytes(&mut save, 1).is_err());
+        assert_eq!(save[ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL], 5);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pokémon ORAS Save File (`main`) Language Synchronization (PKHeX SAV6AO spec)
+// ---------------------------------------------------------------------------
+
+const ORAS_SAVE_SIZE: usize = 0x76000;
+const ORAS_BLOCK_INFO_OFFSET: usize = ORAS_SAVE_SIZE - 0x200; // 0x75E00
+const ORAS_MYSTATUS_BLOCK_ID: u16 = 17;
+const ORAS_MYSTATUS_OFFSET: usize = 0x14000;
+const ORAS_MYSTATUS_LENGTH: usize = 0x00170;
+const ORAS_MYSTATUS_LANG_REL: usize = 0x2D;
+
+/// CRC-16-CCITT matching PKHeX `Checksums.CRC16_CCITT` for Gen 6 3DS save blocks.
+fn crc16_ccitt(data: &[u8]) -> u16 {
+    let mut top: u8 = 0xFF;
+    let mut bot: u8 = 0xFF;
+    for &b in data {
+        let mut x = b ^ top;
+        x ^= x >> 4;
+        top = bot ^ (x >> 3) ^ (x << 4);
+        bot = x ^ (x << 5);
+    }
+    ((top as u16) << 8) | (bot as u16)
+}
+
+/// Maps 3DS `cfg:u` system language code to Pokémon Gen 6 `LanguageID`.
+fn cfg_lang_to_oras_lang(cfg_lang: u8) -> Option<u8> {
+    match cfg_lang {
+        0 => Some(1), // Japanese
+        1 => Some(2), // English
+        2 => Some(3), // French
+        3 => Some(5), // German
+        4 => Some(4), // Italian
+        5 => Some(7), // Spanish
+        7 => Some(8), // Korean
+        _ => None,
+    }
+}
+
+fn patch_oras_save_language_bytes(data: &mut [u8], cfg_lang: u8) -> Result<bool, String> {
+    if data.len() != ORAS_SAVE_SIZE {
+        return Err(format!("Unexpected ORAS save size: {} bytes", data.len()));
+    }
+    let Some(target_lang) = cfg_lang_to_oras_lang(cfg_lang) else {
+        return Ok(false);
+    };
+
+    let entry = ORAS_BLOCK_INFO_OFFSET + 0x14 + (ORAS_MYSTATUS_BLOCK_ID as usize * 8);
+    let block_len = read_u32(data, entry)? as usize;
+    let block_id = read_u16(data, entry + 4)?;
+    let stored_crc = read_u16(data, entry + 6)?;
+
+    if block_len != ORAS_MYSTATUS_LENGTH || block_id != ORAS_MYSTATUS_BLOCK_ID {
+        return Err("Save block 17 header does not match Pokémon ORAS MyStatus.".to_owned());
+    }
+
+    let block_end = ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LENGTH;
+    let current_crc = crc16_ccitt(&data[ORAS_MYSTATUS_OFFSET..block_end]);
+    if current_crc != stored_crc {
+        return Err("Save block 17 CRC-16 mismatch; refusing to modify save.".to_owned());
+    }
+
+    let lang_off = ORAS_MYSTATUS_OFFSET + ORAS_MYSTATUS_LANG_REL;
+    if data[lang_off] == target_lang {
+        return Ok(false);
+    }
+
+    data[lang_off] = target_lang;
+    let new_crc = crc16_ccitt(&data[ORAS_MYSTATUS_OFFSET..block_end]);
+    data[entry + 6..entry + 8].copy_from_slice(&new_crc.to_le_bytes());
+    Ok(true)
+}
+
+/// Updates the in-game language stored inside Pokémon ORAS's `main` save file so changing
+/// System Language in BlueOrb Settings immediately takes effect on existing saves too.
+/// Always validates Block 17's existing CRC-16 before touching anything and keeps a backup.
+pub fn sync_oras_save_language(data_dir: Option<&Path>, program_id: u64, cfg_lang: u8) -> Result<bool, String> {
+    if program_id != AS_TITLE_ID && program_id != OR_TITLE_ID {
+        return Ok(false);
+    }
+    let Some(dir) = data_dir else {
+        return Ok(false);
+    };
+    let save_path = dir
+        .join("user")
+        .join("savedata")
+        .join(format!("{program_id:016X}"))
+        .join("main");
+    if !save_path.is_file() {
+        return Ok(false);
+    }
+
+    let mut bytes = fs::read(&save_path).map_err(|e| format!("Failed reading ORAS save: {e}"))?;
+    let changed = patch_oras_save_language_bytes(&mut bytes, cfg_lang)?;
+    if !changed {
+        return Ok(false);
+    }
+
+    // Keep a safety backup before writing
+    let backup = save_path.with_extension("lang.bak");
+    if !backup.exists() {
+        let _ = fs::copy(&save_path, &backup);
+    }
+    let tmp = save_path.with_extension("lang.tmp");
+    if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &save_path).is_ok() {
+        log::info!("Updated Pokémon ORAS save language in {} to cfg language {}", save_path.display(), cfg_lang);
+        return Ok(true);
+    }
+    let _ = fs::remove_file(&tmp);
+    fs::write(&save_path, &bytes).map_err(|e| format!("Failed writing ORAS save: {e}"))?;
+    log::info!("Updated Pokémon ORAS save language in {} to cfg language {}", save_path.display(), cfg_lang);
+    Ok(true)
 }

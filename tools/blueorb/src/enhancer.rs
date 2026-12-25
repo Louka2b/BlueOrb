@@ -193,6 +193,10 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
                 "                    self.settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;\n                    self.settings.save();\n                    self.library.recompiled(program_id);",
                 "                    self.settings.last_recompiled_version = controller_ui::BLUEORB_RECOMP_VERSION;\n                    self.settings.save();\n                    prepare::remember_build(&self.settings);\n                    self.library.recompiled(program_id);",
             ),
+            (
+                "        self.active = self.settings.for_game(program_id);\n        let started = self.start_game(path);",
+                "        self.active = self.settings.for_game(program_id);\n        if let Some(pid) = program_id {\n            if let Err(err) = rom_mods::sync_oras_save_language(self.data_dir.as_deref(), pid, self.active.language.code()) {\n                log::warn!(\"ORAS save language sync skipped: {err}\");\n            }\n        }\n        let started = self.start_game(path);",
+            ),
         ],
     )
 }
