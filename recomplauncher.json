@@ -23,8 +23,59 @@
   ],
   "start": {
     "program": ["BlueOrb.exe", "BlueOrb-Windows-x64.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
-    "args": ["--game={input:game}", "--update={input:update}"]
+    "args": ["--game={input:game}", "--update={input:update}"],
+    "opens": "game"
   },
+  "games": [
+    {
+      "id": "alphasapphire",
+      "name": "Pokémon Alpha Sapphire",
+      "console": "3ds",
+      "opens": "game"
+    },
+    {
+      "id": "omegaruby",
+      "name": "Pokémon Omega Ruby",
+      "console": "3ds",
+      "opens": "game"
+    },
+    {
+      "id": "x",
+      "name": "Pokémon X",
+      "console": "3ds",
+      "opens": "game"
+    },
+    {
+      "id": "y",
+      "name": "Pokémon Y",
+      "console": "3ds",
+      "opens": "game"
+    },
+    {
+      "id": "sun",
+      "name": "Pokémon Sun",
+      "console": "3ds",
+      "opens": "game"
+    },
+    {
+      "id": "moon",
+      "name": "Pokémon Moon",
+      "console": "3ds",
+      "opens": "game"
+    },
+    {
+      "id": "ultrasun",
+      "name": "Pokémon Ultra Sun",
+      "console": "3ds",
+      "opens": "game"
+    },
+    {
+      "id": "ultramoon",
+      "name": "Pokémon Ultra Moon",
+      "console": "3ds",
+      "opens": "game"
+    }
+  ],
   "prepare": {
     "program": ["BlueOrb.exe", "BlueOrb-Windows-x64.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
     "args": ["--prepare", "--game={input:game}", "--update={input:update}"],
