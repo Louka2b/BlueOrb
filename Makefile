@@ -17,15 +17,25 @@ build:
 fast:
 	mkdir -p $(ZAKURO_SRC)/controllers
 	cp tools/blueorb/src/controllers/*.png $(ZAKURO_SRC)/controllers/
-	cp tools/blueorb/src/zakuro_controller_ui.rs $(ZAKURO_SRC)/controller_ui.rs
-	cp tools/blueorb/src/zakuro_rom_mods.rs $(ZAKURO_SRC)/rom_mods.rs
-	cp tools/blueorb/src/zakuro_steam_controller.rs $(ZAKURO_SRC)/steam_controller.rs
-	cp tools/blueorb/src/zakuro_macos_gc.rs $(ZAKURO_SRC)/macos_gc.rs
-	cp tools/blueorb/src/zakuro_discord.rs $(ZAKURO_SRC)/discord.rs
-	cp tools/blueorb/src/zakuro_updater.rs $(ZAKURO_SRC)/updater.rs
-	cp tools/blueorb/src/zakuro_prepare.rs $(ZAKURO_SRC)/prepare.rs
+	cp tools/blueorb/src/blueorb_controller_ui.rs $(ZAKURO_SRC)/controller_ui.rs
+	cp tools/blueorb/src/blueorb_rom_mods.rs $(ZAKURO_SRC)/rom_mods.rs
+	cp tools/blueorb/src/blueorb_steam_controller.rs $(ZAKURO_SRC)/steam_controller.rs
+	cp tools/blueorb/src/blueorb_macos_gc.rs $(ZAKURO_SRC)/macos_gc.rs
+	cp tools/blueorb/src/blueorb_discord.rs $(ZAKURO_SRC)/discord.rs
+	cp tools/blueorb/src/blueorb_updater.rs $(ZAKURO_SRC)/updater.rs
+	cp tools/blueorb/src/blueorb_prepare.rs $(ZAKURO_SRC)/prepare.rs
+	cp tools/blueorb/src/blueorb_launcher_ui.rs $(ZAKURO_SRC)/launcher_ui.rs
+	cp tools/blueorb/src/blueorb_pokebank.rs $(ZAKURO_SRC)/pokebank.rs
+	cp tools/blueorb/src/blueorb_gb3d.rs $(ZAKURO_SRC)/gb3d.rs
+	cp tools/blueorb/src/blueorb_gb_recomp.rs $(ZAKURO_SRC)/gb_recomp.rs
 	cargo build --release --manifest-path $(ZAKURO_DIR)/Cargo.toml --bin zakuro
 	cp $(ZAKURO_DIR)/target/release/zakuro $(APP_DIST)/Contents/MacOS/BlueOrb
+	mkdir -p $(APP_DIST)/Contents/Resources/gbrecomp
+	if [ -f build/recomp_sdk/gb-recompiled/build/bin/gbrecomp ]; then \
+		cp build/recomp_sdk/gb-recompiled/build/bin/gbrecomp $(APP_DIST)/Contents/Resources/gbrecomp/gbrecomp; \
+		rm -rf $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \
+		cp -R build/recomp_sdk/gb-recompiled/runtime $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \
+	fi
 	xattr -cr $(APP_DIST)
 	codesign --force --deep --sign - $(APP_DIST)
 	rm -rf "$(APP_INSTALL)"

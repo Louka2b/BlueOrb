@@ -9,18 +9,20 @@ use std::fs;
 use std::path::Path;
 
 const LAUNCHER_BG_JPG: &[u8] = include_bytes!("launcher_bg.jpg");
-const ZAKURO_COOP_RS: &str = include_str!("zakuro_coop.rs");
-const ZAKURO_UPDATER_RS: &str = include_str!("zakuro_updater.rs");
-const ZAKURO_PREPARE_RS: &str = include_str!("zakuro_prepare.rs");
-const ZAKURO_DISCORD_RS: &str = include_str!("zakuro_discord.rs");
-const ZAKURO_STEAM_CONTROLLER_RS: &str = include_str!("zakuro_steam_controller.rs");
-const ZAKURO_MACOS_GC_RS: &str = include_str!("zakuro_macos_gc.rs");
-const ZAKURO_ROM_MODS_RS: &str = include_str!("zakuro_rom_mods.rs");
-const ZAKURO_CONTROLLER_UI_RS: &str = include_str!("zakuro_controller_ui.rs");
-const ZAKURO_LAUNCHER_UI_RS: &str = include_str!("zakuro_launcher_ui.rs");
-const ZAKURO_POKEBANK_RS: &str = include_str!("zakuro_pokebank.rs");
-const ZAKURO_MODS_RS: &str = include_str!("mods.rs");
-const ZAKURO_STORAGE_RS: &str = include_str!("zakuro_storage.rs");
+const BLUEORB_COOP_RS: &str = include_str!("blueorb_coop.rs");
+const BLUEORB_UPDATER_RS: &str = include_str!("blueorb_updater.rs");
+const BLUEORB_PREPARE_RS: &str = include_str!("blueorb_prepare.rs");
+const BLUEORB_DISCORD_RS: &str = include_str!("blueorb_discord.rs");
+const BLUEORB_STEAM_CONTROLLER_RS: &str = include_str!("blueorb_steam_controller.rs");
+const BLUEORB_MACOS_GC_RS: &str = include_str!("blueorb_macos_gc.rs");
+const BLUEORB_ROM_MODS_RS: &str = include_str!("blueorb_rom_mods.rs");
+const BLUEORB_CONTROLLER_UI_RS: &str = include_str!("blueorb_controller_ui.rs");
+const BLUEORB_LAUNCHER_UI_RS: &str = include_str!("blueorb_launcher_ui.rs");
+const BLUEORB_POKEBANK_RS: &str = include_str!("blueorb_pokebank.rs");
+const BLUEORB_GB3D_RS: &str = include_str!("blueorb_gb3d.rs");
+const BLUEORB_GB_RECOMP_RS: &str = include_str!("blueorb_gb_recomp.rs");
+const BLUEORB_MODS_RS: &str = include_str!("mods.rs");
+const BLUEORB_STORAGE_RS: &str = include_str!("blueorb_storage.rs");
 const CTRL_STEAM_DECK_PNG: &[u8] = include_bytes!("controllers/steam_deck.png");
 const CTRL_STEAM_CONTROLLER_PNG: &[u8] = include_bytes!("controllers/steam_controller.png");
 const CTRL_PLAYSTATION_PNG: &[u8] = include_bytes!("controllers/playstation.png");
@@ -36,7 +38,7 @@ fn read_lf(path: &Path) -> Result<String, String> {
 
 /// Version des patchs BlueOrb. Incrémenter cette valeur force le re-clonage
 /// du SDK lors de la prochaine reconstruction (utile après un correctif de patch).
-pub const BLUEORB_PATCH_VERSION: u32 = 24;
+pub const BLUEORB_PATCH_VERSION: u32 = 25;
 
 pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
     patch_recomp_incremental(recomp_repo)?;
@@ -78,8 +80,8 @@ fn patch_recomplauncher_support(recomp_repo: &Path, zakuro_repo: &Path) -> Resul
     if !zakuro_src.is_dir() || !recomp_repo.join("Cargo.toml").exists() {
         return Ok(());
     }
-    fs::write(zakuro_src.join("prepare.rs"), ZAKURO_PREPARE_RS).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("storage.rs"), ZAKURO_STORAGE_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("prepare.rs"), BLUEORB_PREPARE_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("storage.rs"), BLUEORB_STORAGE_RS).map_err(|e| e.to_string())?;
 
     // Compiled game, C build folder and zig's own caches
     patch_required(
@@ -594,11 +596,7 @@ D2000000 00000000";
 
     let target_usun = "= 00040000001B5000 Pokémon Ultra Sun (USA)\n60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\nD3000000 30000000\n23F67FE9 00000000\nD2000000 00000000";
     let updated_usun = "= 00040000001B5000 Pokémon Ultra Sun (USA)\n\
-No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
-D3000000 00000000\n\
-0042E2B8 E320F000\n\
-D2000000 00000000\n\
-No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.2).\n\
+No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models (requires Update 1.2).\n\
 D3000000 00000000\n\
 0042FBA4 E320F000\n\
 D2000000 00000000\n\
@@ -609,11 +607,7 @@ D2000000 00000000";
 
     let target_umoon = "= 00040000001B5100 Pokémon Ultra Moon (USA)\n60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.\nD3000000 30000000\n23F67FE9 00000000\nD2000000 00000000";
     let updated_umoon = "= 00040000001B5100 Pokémon Ultra Moon (USA)\n\
-No Outlines (HD) | rev0 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering.\n\
-D3000000 00000000\n\
-0042E2B8 E320F000\n\
-D2000000 00000000\n\
-No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models for clean HD rendering (Update 1.2).\n\
+No Outlines (HD) | update 1.2 | BlueOrb | Removes black cel-shading outlines around 3D models (requires Update 1.2).\n\
 D3000000 00000000\n\
 0042FBA8 E320F000\n\
 D2000000 00000000\n\
@@ -1578,20 +1572,20 @@ impl Hotkeys {
 
     // 4e. `menus.rs`, `coop.rs` & `updater.rs` : Assistant d'accueil + Auto-Updater + Co-op Multijoueur + Menu Pause accessible (`game`)
     fs::write(zakuro_src.join("launcher_bg.jpg"), LAUNCHER_BG_JPG).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("coop.rs"), ZAKURO_COOP_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("coop.rs"), BLUEORB_COOP_RS).map_err(|e| e.to_string())?;
     let build_commit = std::env::var("GITHUB_SHA")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "dev".to_owned());
     fs::write(
         zakuro_src.join("updater.rs"),
-        ZAKURO_UPDATER_RS.replacen("__BLUEORB_BUILD_COMMIT__", build_commit.trim(), 1),
+        BLUEORB_UPDATER_RS.replacen("__BLUEORB_BUILD_COMMIT__", build_commit.trim(), 1),
     )
     .map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("discord.rs"), ZAKURO_DISCORD_RS).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("steam_controller.rs"), ZAKURO_STEAM_CONTROLLER_RS).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("macos_gc.rs"), ZAKURO_MACOS_GC_RS).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("rom_mods.rs"), ZAKURO_ROM_MODS_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("discord.rs"), BLUEORB_DISCORD_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("steam_controller.rs"), BLUEORB_STEAM_CONTROLLER_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("macos_gc.rs"), BLUEORB_MACOS_GC_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("rom_mods.rs"), BLUEORB_ROM_MODS_RS).map_err(|e| e.to_string())?;
     let ctrl_dir = zakuro_src.join("controllers");
     fs::create_dir_all(&ctrl_dir).map_err(|e| e.to_string())?;
     fs::write(ctrl_dir.join("steam_deck.png"), CTRL_STEAM_DECK_PNG).map_err(|e| e.to_string())?;
@@ -1600,10 +1594,12 @@ impl Hotkeys {
     fs::write(ctrl_dir.join("xbox.png"), CTRL_XBOX_PNG).map_err(|e| e.to_string())?;
     fs::write(ctrl_dir.join("switch_pro.png"), CTRL_SWITCH_PRO_PNG).map_err(|e| e.to_string())?;
     fs::write(ctrl_dir.join("generic.png"), CTRL_GENERIC_PNG).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("controller_ui.rs"), ZAKURO_CONTROLLER_UI_RS).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("launcher_ui.rs"), ZAKURO_LAUNCHER_UI_RS).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("pokebank.rs"), ZAKURO_POKEBANK_RS).map_err(|e| e.to_string())?;
-    fs::write(zakuro_src.join("mods.rs"), ZAKURO_MODS_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("controller_ui.rs"), BLUEORB_CONTROLLER_UI_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("launcher_ui.rs"), BLUEORB_LAUNCHER_UI_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("pokebank.rs"), BLUEORB_POKEBANK_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("gb3d.rs"), BLUEORB_GB3D_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("gb_recomp.rs"), BLUEORB_GB_RECOMP_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("mods.rs"), BLUEORB_MODS_RS).map_err(|e| e.to_string())?;
 
     let zakuro_pkg_toml = zakuro_repo.join("crates").join("zakuro").join("Cargo.toml");
     if zakuro_pkg_toml.exists() {
@@ -4214,7 +4210,7 @@ impl Hotkeys {
             fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
         }
         if !src.contains("mod controller_ui;") {
-            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod launcher_ui;\nmod pokebank;\nmod mods;");
+            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod launcher_ui;\nmod pokebank;\nmod gb_recomp;\nmod gb3d;\nmod mods;");
             src = src.replace(
                 "        self.gamepads.set_buttons(self.settings.pad.clone());",
                 "        self.gamepads.set_buttons(self.settings.pad.clone());\n        self.gamepads.set_deadzone(self.settings.stick_deadzone);\n        self.gamepads.set_active_device(self.settings.active_controller_id.clone());",

@@ -1,9 +1,9 @@
 <div align="center">
 
-# BlueOrb — Native PC Port & Launcher for All 8 3DS Pokémon Games
+# BlueOrb — Native PC Port & Launcher for Pokémon (3DS + Game Boy / GBC)
 
 **Static AOT PC Port, 4K / Ultrawide Runtime, Mod Manager & Offline Pokémon Bank**<br>
-Play **Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun & Ultra Moon** natively on **Windows, macOS (Apple Silicon) & Linux / Steam Deck** — zero emulator, zero terminal.
+Play **all 8 3DS Pokémon games** (*X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon*) **and all 7 Game Boy / Game Boy Color classics** (*Red, Green JP, Blue, Yellow, Gold, Silver, Crystal*) natively on **Windows, macOS (Apple Silicon) & Linux / Steam Deck** — static AOT recompilation, zero terminal.
 
 <p>
   <a href="https://github.com/Louka2b/BlueOrb/stargazers">
@@ -37,7 +37,7 @@ Play **Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun & Ultra M
 </p>
 
 <p>
-  <a href="#supported-games"><strong>Supported Games (8/8)</strong></a> ·
+  <a href="#supported-games"><strong>Supported Games (15 Ready)</strong></a> ·
   <a href="#quick-start"><strong>Download & Quick Start</strong></a> ·
   <a href="#features"><strong>Features</strong></a> ·
   <a href="#faq"><strong>FAQ</strong></a> ·
@@ -49,11 +49,11 @@ Play **Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun & Ultra M
 </div>
 
 > [!IMPORTANT]
-> **100% Legal Distribution** — This repository and its Releases contain **zero** ROM bytes, game code, sprites, boxart, music, or copyrighted Nintendo / Pokémon / Game Freak assets. You must supply your own legally dumped, decrypted `.3ds` ROM(s) on first launch. Boxart covers are optionally fetched client-side from public community metadata (GameTDB) or loaded from your own local `covers/` folder.
+> **100% Legal Distribution** — This repository and its Releases contain **zero** ROM bytes, game code, sprites, boxart, music, or copyrighted Nintendo / Pokémon / Game Freak assets. You must supply your own legally dumped, decrypted `.3ds` or `.gb`/`.gbc` ROM(s) on first launch. Boxart covers are optionally fetched client-side from public community metadata (GameTDB / libretro-thumbnails) or loaded from your own local `covers/` folder.
 
 ### Why BlueOrb?
-- **All 8 Mainline 3DS Pokémon Games in One Native App** — Statically recompiled ARM11 → native x86_64/ARM64 machine code (not an emulator) for instant boot, crisp 4K/Ultrawide rendering, and zero shader stutter.
-- **Built-in Offline Pokémon Bank** — Transfer PC Box Pokémon across **X/Y, ORAS, Sun/Moon, and Ultra Sun/Moon** (including **backward transfers** with an interactive conflict resolver for Alolan forms, Z-Crystals, exclusive moves/items, and automatic `.bank.bak` backups).
+- **15 Playable Pokémon Games in One Native App** — All **8 mainline 3DS titles** (ARM11 → native machine code) plus all **7 Game Boy & Game Boy Color classics** (Gen 1 Red/Green/Blue/Yellow & Gen 2 Gold/Silver/Crystal, SM83 → C → native SDL2 executable powered by [`gb-recompiled`](https://github.com/arcanite24/gb-recompiled) with BlueOrb's custom pause menu, visual controller blueprint & Fast Forward toggle), sorted chronologically with ready-to-play titles first and WIP Gen 3–5 titles pinned at the bottom.
+- **Built-in Offline Pokémon Bank + Inspector** — Transfer PC Box Pokémon across **Gen 1 (`.sav`, including active Box `0x30C0` sync), X/Y, ORAS, Sun/Moon, and Ultra Sun/Moon** (including **backward transfers** with an interactive conflict resolver, automatic `.bank.bak` backups, and a live **Pokémon Inspector** showing level, nature, OT, 4 moves, and 6 IV/EV stats on click).
 - **One-Click Mods & QoL** — Integrated **GameBanana** mod browser for every title, **No Outlines (HD)**, **Trade Evolutions → Level Up**, **ORAS Version Exclusives**, per-game `.cia` updates, and automatic Gen 6/7 save language sync.
 - **Cross-Platform & Steam Deck Ready** — Portable single-file `.exe` on Windows, native Apple Silicon `.dmg` on macOS, and `.AppImage` on Linux / Steam Deck with automatic controller glyphs and zero-setup Discord Rich Presence.
 
@@ -69,9 +69,12 @@ Play **Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun & Ultra M
 | **Pokémon Y** | `0004000000055E00` | ✅ **Ready** | v1.0 & Update 1.5, No Outlines (HD), Trade Evos → Level Up, Save Language Sync (`SAV6XY`), GameBanana Mods |
 | **Pokémon Sun** | `0004000000164800` | ✅ **Ready** | v1.0 & Update 1.1/1.2, No Outlines (HD), 60 FPS, Trade Evos → Level Up (`a/0/1/4`), Save Language Sync (`SAV7SM`), GameBanana Mods |
 | **Pokémon Moon** | `0004000000175E00` | ✅ **Ready** | v1.0 & Update 1.1/1.2, No Outlines (HD), 60 FPS, Trade Evos → Level Up (`a/0/1/4`), Save Language Sync (`SAV7SM`), GameBanana Mods |
-| **Pokémon Ultra Sun** | `00040000001B5000` | ✅ **Ready** | v1.0 & Update 1.2, No Outlines (HD), 60 FPS, Trade Evos → Level Up (`a/0/1/4`), Save Language Sync (`SAV7USUM`), GameBanana Mods |
-| **Pokémon Ultra Moon** | `00040000001B5100` | ✅ **Ready** | v1.0 & Update 1.2, No Outlines (HD), 60 FPS, Trade Evos → Level Up (`a/0/1/4`), Save Language Sync (`SAV7USUM`), GameBanana Mods |
-| **Pokémon Bank** | `00040000000C9B00` | ✅ **Ready** | Cross-game PC Box transfers across **all 8 3DS titles** with PK6 ↔ PK7 conversion, backward-transfer conflict resolver (USUM → SM → Gen 6, ORAS → X/Y) & `.bank.bak` backups |
+| **Pokémon Ultra Sun** | `00040000001B5000` | ✅ **Ready** | v1.0 & Update 1.2, No Outlines (HD, requires Update 1.2), 60 FPS, Trade Evos → Level Up (`a/0/1/4`), Save Language Sync (`SAV7USUM`), GameBanana Mods |
+| **Pokémon Ultra Moon** | `00040000001B5100` | ✅ **Ready** | v1.0 & Update 1.2, No Outlines (HD, requires Update 1.2), 60 FPS, Trade Evos → Level Up (`a/0/1/4`), Save Language Sync (`SAV7USUM`), GameBanana Mods |
+| **Pokémon Red / Green (JP) / Blue / Yellow** | `GB Gen 1` | ✅ **Ready** | Static AOT SM83 → C → native SDL2 (`gb-recompiled`), full APU audio, MBC1/3/5, BlueOrb custom pause menu, visual controller blueprint, Fast Forward toggle, 10 Save States, Pokémon Bank `.sav` sync |
+| **Pokémon Gold / Silver / Crystal** | `GBC Gen 2` | ✅ **Ready** | Static AOT SM83 → C → native SDL2 (`gb-recompiled`), full GBC color, APU audio, MBC3 + RTC clock, BlueOrb custom pause menu, visual controller blueprint, Fast Forward toggle & 10 Save States |
+| **Gen 3 – Gen 5** *(Ruby → White 2)* | `GBA / DS` | 🚧 **WIP** | Boxart shelf entries pinned at the bottom of the library |
+| **Pokémon Bank** | `00040000000C9B00` | ✅ **Ready** | Cross-game PC Box transfers across **all 8 3DS titles + Gen 1 & Gen 2 (`.sav`)**, 3DS-style **Hexagonal Stat Radar**, PK6 ↔ PK7 conversion, backward-transfer conflict resolver & `.bank.bak` backups |
 
 ---
 
@@ -107,8 +110,9 @@ Install and keep BlueOrb automatically updated via **[RecompLauncher](https://re
 
 | Category | Highlights |
 | :--- | :--- |
-| **Multi-Game 3DS Launcher** | Clean Apple Dark Glass 4×2 cover-art shelf supporting **all 8 mainline Nintendo 3DS Pokémon titles** (*ORAS, X/Y, Sun/Moon, Ultra Sun/Moon*), proportional window scaling, strict Title ID validation, and automatic per-game window sizing on launch. |
-| **Built-in Pokémon Bank** | Local cross-game **PC Box** storage (100 Bank boxes, Party/Team is never touched) supporting **all 8 games** with automatic **PK6 ↔ PK7** conversion, interactive **backward-transfer conflict resolver** (*USUM → SM → Gen 6*, *ORAS → X/Y*), PokéAPI sprites, CRC-16 validation & `.bank.bak` backups. |
+| **Multi-Game Launcher** | Clean Apple Dark Glass scrollable 4-column cover-art shelf covering **Gen 1–7** (15 ready-to-play games first, sorted by chronological release order, WIP Gen 3–5 pinned at the bottom), strict Title ID validation, and automatic per-game window sizing. |
+| **Game Boy / GBC Static AOT** | Powered by [`arcanite24/gb-recompiled`](https://github.com/arcanite24/gb-recompiled) (MIT): recompiles legally dumped **Red, Green (JP), Blue, Yellow, Gold, Silver & Crystal** `.gb`/`.gbc` ROMs into native C + SDL2 executables with full APU audio, GBC color, MBC1/3/5 + RTC, BlueOrb's custom 5-tab pause menu (`Esc`), auto-detected visual controller blueprint, Fast Forward toggle, and 10 save states. |
+| **Built-in Pokémon Bank & Inspector** | Local cross-game **PC Box** storage (100 Bank boxes, Party/Team is never touched) supporting **all 8 3DS games + Gen 1 (`.sav`, active box `0x30C0` + all 3 SRAM bank checksums)** with live **Pokémon Inspector** (level, nature, OT, 4 moves, 6 IV/EV stats), automatic **PK6 ↔ PK7** conversion, interactive **backward-transfer conflict resolver**, PokéAPI sprites & `.bank.bak` backups. |
 | **Separated App & Per-Game Settings** | **App Settings** (launcher language EN/FR, automatic/custom boxart covers, Portable/Default/Custom storage, updates, Discord RPC) are cleanly separated from **Per-Game Settings** (right-click any game or edit in-game via the Pause menu — every title keeps its own independent graphics, language, and cheats profile). |
 | **Per-Game Mods & GameBanana API** | Built-in **Mods Manager** with an in-modal 8-game switcher connected directly to **GameBanana** (*ORAS, X/Y, Sun/Moon, US/UM*): browse, search, download, extract, toggle, or import local `.zip` LayeredFS & texture mods per Title ID. |
 | **Built-in ROM Mods & Language Sync** | Compile-time **Version Exclusives (AS + OR)** and **Trade Evolutions → Level Up** (Gen 6 & Gen 7), plus automatic **Gen 6 & Gen 7 Save Language Sync** (`SAV6AO`, `SAV6XY`, `SAV7SM`, `SAV7USUM`) with backup & CRC-16 recalculation. |

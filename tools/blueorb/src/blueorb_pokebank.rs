@@ -29,9 +29,35 @@ use crate::controller_ui::{
     TEXT_SECONDARY,
 };
 use crate::launcher_ui::{
-    POKEMON_3DS_GAMES, TITLE_AS, TITLE_MOON, TITLE_OR, TITLE_SUN, TITLE_UMOON, TITLE_USUN,
-    TITLE_X, TITLE_Y,
+    spec_for_title, TITLE_AS, TITLE_MOON, TITLE_OR, TITLE_SUN, TITLE_UMOON, TITLE_USUN, TITLE_X,
+    TITLE_Y,
 };
+
+pub const TITLE_GB_RED: u64 = 0xFFFF_0001_0000_0001;
+pub const TITLE_GB_GREEN: u64 = 0xFFFF_0001_0000_0002;
+pub const TITLE_GB_BLUE: u64 = 0xFFFF_0001_0000_0003;
+pub const TITLE_GB_YELLOW: u64 = 0xFFFF_0001_0000_0004;
+pub const TITLE_GBC_GOLD: u64 = 0xFFFF_0002_0000_0001;
+pub const TITLE_GBC_SILVER: u64 = 0xFFFF_0002_0000_0002;
+pub const TITLE_GBC_CRYSTAL: u64 = 0xFFFF_0002_0000_0003;
+pub const GEN1_BOX_COUNT: usize = 12;
+pub const GEN1_SLOTS_PER_BOX: usize = 20;
+const GEN1_BOX_STRUCT_SIZE: usize = 0x462;
+const GEN1_POKE_ENTRY_SIZE: usize = 33;
+const GEN1_SAV_SIZE: usize = 0x8000;
+const GEN1_CUR_BOX_ADDR: usize = 0x284C;
+const GEN1_ACTIVE_BOX_ADDR: usize = 0x30C0;
+const GEN1_CHECKSUM_START: usize = 0x2598;
+const GEN1_CHECKSUM_END: usize = 0x3522;
+const GEN1_CHECKSUM_ADDR: usize = 0x3523;
+pub const GEN2_BOX_COUNT: usize = 14;
+pub const GEN2_SLOTS_PER_BOX: usize = 20;
+const GEN2_BOX_STRUCT_SIZE: usize = 0x450;
+const GEN2_POKE_ENTRY_SIZE: usize = 32;
+const GEN2_GS_CUR_BOX_ADDR: usize = 0x2724;
+const GEN2_GS_ACTIVE_BOX_ADDR: usize = 0x2D6C;
+const GEN2_CRYSTAL_CUR_BOX_ADDR: usize = 0x2700;
+const GEN2_CRYSTAL_ACTIVE_BOX_ADDR: usize = 0x2D10;
 
 pub const PK6_STORED_SIZE: usize = 232;
 pub const SLOTS_PER_BOX: usize = 30;
@@ -59,7 +85,7 @@ const BLOCK_POS: [[usize; 4]; 24] = [
     [1, 2, 3, 0], [1, 3, 2, 0], [2, 1, 3, 0], [3, 1, 2, 0], [2, 3, 1, 0], [3, 2, 1, 0],
 ];
 
-const SUPPORTED_BANK_TITLES: [u64; 8] = [
+const SUPPORTED_BANK_TITLES: [u64; 15] = [
     TITLE_AS,
     TITLE_OR,
     TITLE_X,
@@ -68,7 +94,29 @@ const SUPPORTED_BANK_TITLES: [u64; 8] = [
     TITLE_MOON,
     TITLE_USUN,
     TITLE_UMOON,
+    TITLE_GB_RED,
+    TITLE_GB_GREEN,
+    TITLE_GB_BLUE,
+    TITLE_GB_YELLOW,
+    TITLE_GBC_GOLD,
+    TITLE_GBC_SILVER,
+    TITLE_GBC_CRYSTAL,
 ];
+
+#[inline]
+fn is_gen1_title(title_id: u64) -> bool {
+    matches!(title_id, TITLE_GB_RED | TITLE_GB_GREEN | TITLE_GB_BLUE | TITLE_GB_YELLOW)
+}
+
+#[inline]
+fn is_gen2_title(title_id: u64) -> bool {
+    matches!(title_id, TITLE_GBC_GOLD | TITLE_GBC_SILVER | TITLE_GBC_CRYSTAL)
+}
+
+#[inline]
+fn is_gb_title(title_id: u64) -> bool {
+    is_gen1_title(title_id) || is_gen2_title(title_id)
+}
 
 #[inline]
 fn is_gen7_title(title_id: u64) -> bool {
@@ -84,8 +132,21 @@ fn is_usum_title(title_id: u64) -> bool {
 }
 
 #[inline]
+fn slots_per_box_for_title(title_id: u64) -> usize {
+    if is_gb_title(title_id) {
+        GEN1_SLOTS_PER_BOX // 20 slots/box for Gen 1 & Gen 2
+    } else {
+        SLOTS_PER_BOX // 30 slots/box for Gen 6 & Gen 7 (3DS)
+    }
+}
+
+#[inline]
 fn box_count_for_title(title_id: u64) -> usize {
-    if is_gen7_title(title_id) {
+    if is_gen1_title(title_id) {
+        GEN1_BOX_COUNT
+    } else if is_gen2_title(title_id) {
+        GEN2_BOX_COUNT
+    } else if is_gen7_title(title_id) {
         GEN7_BOX_COUNT
     } else {
         GEN6_BOX_COUNT
@@ -234,8 +295,301 @@ pub struct Pk6Summary {
     pub is_shiny: bool,
     pub is_egg: bool,
     pub nickname: String,
+    pub ot_name: String,
+    pub level: u8,
+    pub nature: u8,
+    pub ivs: [u8; 6], // [HP, Atk, Def, SpA, SpD, Spe]
+    pub evs: [u8; 6], // [HP, Atk, Def, SpA, SpD, Spe]
     pub moves: [u16; 4],
     pub origin_game: u8,
+}
+
+/// Compact base stats `[HP, Atk, Def, SpA, SpD, Spe]` for authentic 3DS radar shapes.
+fn species_base_stats(species: u16) -> [u8; 6] {
+    match species {
+        // Gen 1 starters & icons
+        1 => [45, 49, 49, 65, 65, 45],     // Bulbasaur
+        2 => [60, 62, 63, 80, 80, 60],     // Ivysaur
+        3 => [80, 82, 83, 100, 100, 80],   // Venusaur
+        4 => [39, 52, 43, 60, 50, 65],     // Charmander
+        5 => [58, 64, 58, 80, 65, 80],     // Charmeleon
+        6 => [78, 84, 78, 109, 85, 100],   // Charizard
+        7 => [44, 48, 65, 50, 64, 43],     // Squirtle
+        8 => [59, 63, 80, 65, 80, 58],     // Wartortle
+        9 => [79, 83, 100, 85, 105, 78],   // Blastoise
+        12 => [60, 45, 50, 90, 80, 70],    // Butterfree
+        18 => [83, 80, 75, 70, 70, 101],   // Pidgeot
+        25 => [35, 55, 40, 50, 50, 90],    // Pikachu
+        26 => [60, 90, 55, 90, 80, 110],   // Raichu
+        31 => [90, 92, 87, 75, 85, 76],    // Nidoqueen
+        34 => [81, 102, 77, 85, 75, 85],   // Nidoking
+        38 => [73, 76, 75, 81, 100, 100],  // Ninetales
+        59 => [90, 110, 80, 100, 80, 95],  // Arcanine
+        65 => [55, 50, 45, 135, 95, 120],  // Alakazam
+        68 => [90, 130, 80, 65, 85, 55],   // Machamp
+        76 => [80, 120, 130, 55, 65, 45],  // Golem
+        91 => [50, 95, 180, 85, 45, 70],   // Cloyster
+        94 => [60, 65, 60, 130, 75, 110],  // Gengar
+        95 => [35, 45, 160, 30, 45, 70],   // Onix
+        103 => [95, 95, 85, 125, 75, 55],  // Exeggutor
+        112 => [105, 130, 120, 45, 45, 40],// Rhydon
+        113 => [250, 5, 5, 35, 105, 50],   // Chansey
+        121 => [60, 75, 85, 100, 85, 115], // Starmie
+        123 => [70, 110, 80, 55, 80, 105], // Scyther
+        125 => [65, 83, 57, 95, 85, 105],  // Electabuzz
+        126 => [65, 95, 57, 100, 85, 93],  // Magmar
+        130 => [95, 125, 79, 60, 100, 81], // Gyarados
+        131 => [130, 85, 80, 85, 95, 60],  // Lapras
+        132 => [48, 48, 48, 48, 48, 48],   // Ditto
+        133 => [55, 55, 50, 45, 65, 55],   // Eevee
+        134 => [130, 65, 60, 110, 95, 65], // Vaporeon
+        135 => [65, 65, 60, 110, 95, 130], // Jolteon
+        136 => [65, 130, 60, 95, 110, 65], // Flareon
+        142 => [80, 105, 65, 60, 75, 130], // Aerodactyl
+        143 => [160, 110, 65, 65, 110, 30],// Snorlax
+        144 => [90, 85, 100, 95, 125, 85], // Articuno
+        145 => [90, 90, 85, 125, 90, 100], // Zapdos
+        146 => [90, 100, 90, 125, 85, 90], // Moltres
+        149 => [91, 134, 95, 100, 100, 80],// Dragonite
+        150 => [106, 110, 90, 154, 90, 130],// Mewtwo
+        151 => [100, 100, 100, 100, 100, 100],// Mew
+        // Gen 2 starters & icons
+        152 => [45, 49, 65, 49, 65, 45],   // Chikorita
+        154 => [80, 82, 100, 83, 100, 80], // Meganium
+        155 => [39, 52, 43, 60, 50, 65],   // Cyndaquil
+        157 => [78, 84, 78, 109, 85, 100], // Typhlosion
+        158 => [50, 65, 64, 44, 48, 43],   // Totodile
+        160 => [85, 105, 100, 79, 83, 78], // Feraligatr
+        169 => [85, 90, 80, 70, 80, 130],  // Crobat
+        181 => [90, 75, 85, 115, 90, 55],  // Ampharos
+        196 => [65, 65, 60, 130, 95, 110], // Espeon
+        197 => [95, 65, 110, 60, 130, 65], // Umbreon
+        208 => [75, 85, 200, 55, 65, 30],  // Steelix
+        212 => [70, 130, 100, 55, 80, 65], // Scizor
+        213 => [20, 10, 230, 10, 230, 5],  // Shuckle
+        214 => [80, 125, 75, 40, 95, 85],  // Heracross
+        230 => [75, 95, 95, 95, 95, 85],   // Kingdra
+        242 => [255, 10, 10, 75, 135, 55], // Blissey
+        243 => [90, 85, 75, 115, 100, 115],// Raikou
+        244 => [115, 115, 85, 90, 75, 100],// Entei
+        245 => [100, 75, 115, 90, 115, 85],// Suicune
+        248 => [100, 134, 110, 95, 100, 61],// Tyranitar
+        249 => [106, 90, 130, 90, 154, 110],// Lugia
+        250 => [106, 130, 90, 110, 154, 90],// Ho-Oh
+        251 => [100, 100, 100, 100, 100, 100],// Celebi
+        // Gen 3–7 starters, pseudos & legendaries
+        254 => [70, 85, 65, 105, 85, 120], // Sceptile
+        257 => [80, 120, 70, 110, 70, 80], // Blaziken
+        260 => [100, 110, 90, 85, 90, 60], // Swampert
+        282 => [68, 65, 65, 125, 115, 80], // Gardevoir
+        306 => [70, 110, 180, 60, 60, 50], // Aggron
+        330 => [80, 100, 80, 80, 80, 100], // Flygon
+        350 => [95, 60, 79, 100, 125, 81], // Milotic
+        373 => [95, 135, 80, 110, 80, 100],// Salamence
+        376 => [80, 135, 130, 95, 90, 70], // Metagross
+        380 => [80, 80, 90, 110, 130, 110],// Latias
+        381 => [80, 90, 80, 130, 110, 110],// Latios
+        382 => [100, 100, 90, 150, 140, 90],// Kyogre
+        383 => [100, 150, 140, 100, 90, 90],// Groudon
+        384 => [105, 150, 90, 150, 90, 95],// Rayquaza
+        386 => [50, 150, 50, 150, 50, 150],// Deoxys
+        445 => [108, 130, 95, 80, 85, 102],// Garchomp
+        448 => [70, 110, 70, 115, 70, 90], // Lucario
+        658 => [72, 95, 67, 103, 71, 122], // Greninja
+        700 => [95, 65, 65, 110, 130, 60], // Sylveon
+        716 => [126, 131, 95, 131, 98, 99],// Xerneas
+        717 => [126, 131, 95, 131, 98, 99],// Yveltal
+        791 => [137, 137, 107, 113, 89, 97],// Solgaleo
+        792 => [137, 113, 89, 137, 107, 97],// Lunala
+        800 => [97, 107, 101, 127, 89, 79],// Necrozma
+        _ => {
+            // Deterministic varied archetype based on species ID so every Pokémon has a distinct profile
+            let h = species.wrapping_mul(26544);
+            let s = |shift: u32| -> u8 { 50 + (((h.rotate_left(shift) ^ species) % 65) as u8) };
+            [s(1), s(3), s(5), s(7), s(11), s(13)]
+        }
+    }
+}
+
+/// Computes actual `[HP, Atk, Def, SpA, SpD, Spe]` stats using the standard Pokémon formula.
+fn compute_pokemon_stats(sum: &Pk6Summary) -> [u16; 6] {
+    let base = species_base_stats(sum.species);
+    let lv = sum.level.clamp(1, 100) as u32;
+    let nat_up = sum.nature / 5;
+    let nat_dn = sum.nature % 5;
+    // Nature index order: 0=Atk, 1=Def, 2=Spe, 3=SpA, 4=SpD
+    let nat_for_stat: [Option<u8>; 6] = [None, Some(0), Some(1), Some(3), Some(4), Some(2)];
+
+    let mut out = [1u16; 6];
+    // HP
+    out[0] = (((2 * base[0] as u32 + sum.ivs[0] as u32 + sum.evs[0] as u32 / 4) * lv) / 100 + lv + 10) as u16;
+    for i in 1..6 {
+        let raw = ((2 * base[i] as u32 + sum.ivs[i] as u32 + sum.evs[i] as u32 / 4) * lv) / 100 + 5;
+        let scaled = if nat_up != nat_dn {
+            match nat_for_stat[i] {
+                Some(ns) if ns == nat_up => (raw * 11) / 10,
+                Some(ns) if ns == nat_dn => (raw * 9) / 10,
+                _ => raw,
+            }
+        } else {
+            raw
+        };
+        out[i] = scaled.max(1) as u16;
+    }
+    out
+}
+
+fn nature_name(nature: u8, fr: bool) -> &'static str {
+    const EN: [&str; 25] = [
+        "Hardy", "Lonely", "Brave", "Adamant", "Naughty",
+        "Bold", "Docile", "Relaxed", "Impish", "Lax",
+        "Timid", "Hasty", "Serious", "Jolly", "Naive",
+        "Modest", "Mild", "Quiet", "Bashful", "Rash",
+        "Calm", "Gentle", "Sassy", "Careful", "Quirky",
+    ];
+    const FR: [&str; 25] = [
+        "Hardi", "Solo", "Brave", "Rigide", "Mauvais",
+        "Assuré", "Docile", "Relax", "Malin", "Lâche",
+        "Timide", "Pressé", "Sérieux", "Jovial", "Naïf",
+        "Modeste", "Doux", "Discret", "Pudique", "Foufou",
+        "Calme", "Gentil", "Malpoli", "Prudent", "Bizarre",
+    ];
+    let idx = (nature as usize) % 25;
+    if fr { FR[idx] } else { EN[idx] }
+}
+
+fn move_name(id: u16, fr: bool) -> String {
+    let pair: Option<(&str, &str)> = match id {
+        1 => Some(("Pound", "Écras'Face")),
+        5 => Some(("Mega Punch", "Ultimapoing")),
+        7 => Some(("Fire Punch", "Poing Feu")),
+        8 => Some(("Ice Punch", "Poing Glace")),
+        9 => Some(("Thunder Punch", "Poing Éclair")),
+        10 => Some(("Scratch", "Griffe")),
+        13 => Some(("Razor Wind", "Coupe-Vent")),
+        14 => Some(("Swords Dance", "Danse-Lames")),
+        15 => Some(("Cut", "Coupe")),
+        17 => Some(("Wing Attack", "Cru-Aile")),
+        19 => Some(("Fly", "Vol")),
+        22 => Some(("Vine Whip", "Fouet Lianes")),
+        25 => Some(("Mega Kick", "Ultimawashi")),
+        28 => Some(("Sand Attack", "Jet de Sable")),
+        29 => Some(("Headbutt", "Coup d'Boule")),
+        33 => Some(("Tackle", "Charge")),
+        34 => Some(("Body Slam", "Plaquage")),
+        36 => Some(("Take Down", "Bélier")),
+        38 => Some(("Double-Edge", "Damoclès")),
+        44 => Some(("Bite", "Morsure")),
+        45 => Some(("Growl", "Rugissement")),
+        52 => Some(("Ember", "Flammèche")),
+        53 => Some(("Flamethrower", "Lance-Flammes")),
+        55 => Some(("Water Gun", "Pistolet à O")),
+        56 => Some(("Hydro Pump", "Hydrocanon")),
+        57 => Some(("Surf", "Surf")),
+        58 => Some(("Ice Beam", "Laser Glace")),
+        59 => Some(("Blizzard", "Blizzard")),
+        60 => Some(("Psybeam", "Rafale Psy")),
+        61 => Some(("Bubble Beam", "Bulles d'O")),
+        63 => Some(("Hyper Beam", "Ultralaser")),
+        65 => Some(("Drill Peck", "Bec Vrille")),
+        66 => Some(("Submission", "Sacrifice")),
+        69 => Some(("Seismic Toss", "Frappe Atlas")),
+        70 => Some(("Strength", "Force")),
+        73 => Some(("Leech Seed", "Vampigraine")),
+        75 => Some(("Razor Leaf", "Tranch'Herbe")),
+        76 => Some(("Solar Beam", "Lance-Soleil")),
+        79 => Some(("Sleep Powder", "Poudre Dodo")),
+        84 => Some(("Thunder Shock", "Éclair")),
+        85 => Some(("Thunderbolt", "Tonnerre")),
+        86 => Some(("Thunder Wave", "Cage-Éclair")),
+        87 => Some(("Thunder", "Fatal-Foudre")),
+        88 => Some(("Rock Throw", "Jet-Pierres")),
+        89 => Some(("Earthquake", "Séisme")),
+        91 => Some(("Dig", "Tunnel")),
+        92 => Some(("Toxic", "Toxik")),
+        93 => Some(("Confusion", "Choc Mental")),
+        94 => Some(("Psychic", "Psyko")),
+        95 => Some(("Hypnosis", "Hypnose")),
+        97 => Some(("Agility", "Hâte")),
+        98 => Some(("Quick Attack", "Vive-Attaque")),
+        100 => Some(("Teleport", "Téléport")),
+        101 => Some(("Night Shade", "Ombre Nocturne")),
+        104 => Some(("Double Team", "Reflet")),
+        105 => Some(("Recover", "Soin")),
+        109 => Some(("Confuse Ray", "Onde Folie")),
+        113 => Some(("Light Screen", "Mur Lumière")),
+        115 => Some(("Reflect", "Protection")),
+        118 => Some(("Metronome", "Métronome")),
+        120 => Some(("Self-Destruct", "Destruction")),
+        126 => Some(("Fire Blast", "Déflagration")),
+        127 => Some(("Waterfall", "Cascade")),
+        129 => Some(("Swift", "Météores")),
+        133 => Some(("Amnesia", "Amnésie")),
+        135 => Some(("Soft-Boiled", "E-Coque")),
+        136 => Some(("High Jump Kick", "Pied Voltige")),
+        137 => Some(("Glare", "Regard Médusant")),
+        138 => Some(("Dream Eater", "Dévorêve")),
+        141 => Some(("Leech Life", "Vampirisme")),
+        143 => Some(("Sky Attack", "Piqué")),
+        144 => Some(("Transform", "Morphing")),
+        147 => Some(("Spore", "Spore")),
+        148 => Some(("Flash", "Flash")),
+        150 => Some(("Splash", "Trempette")),
+        152 => Some(("Crabhammer", "Pince-Masse")),
+        153 => Some(("Explosion", "Explosion")),
+        156 => Some(("Rest", "Repos")),
+        157 => Some(("Rock Slide", "Éboulement")),
+        158 => Some(("Hyper Fang", "Croc de Mort")),
+        161 => Some(("Tri Attack", "Triplattaque")),
+        162 => Some(("Super Fang", "Croc Fatal")),
+        163 => Some(("Slash", "Tranche")),
+        164 => Some(("Substitute", "Clonage")),
+        188 => Some(("Sludge Bomb", "Bomb-Beurk")),
+        200 => Some(("Outrage", "Colère")),
+        202 => Some(("Giga Drain", "Giga-Sangsue")),
+        216 => Some(("Return", "Retour")),
+        224 => Some(("Megahorn", "Mégacorne")),
+        231 => Some(("Iron Tail", "Queue de Fer")),
+        242 => Some(("Crunch", "Mâchouille")),
+        245 => Some(("Extreme Speed", "Vitesse Extrême")),
+        247 => Some(("Shadow Ball", "Ball'Ombre")),
+        280 => Some(("Brick Break", "Casse-Brique")),
+        309 => Some(("Meteor Mash", "Poing Météore")),
+        326 => Some(("Extrasensory", "Extrasenseur")),
+        337 => Some(("Dragon Claw", "Dracogriffe")),
+        347 => Some(("Calm Mind", "Plénitude")),
+        348 => Some(("Leaf Blade", "Lame-Feuille")),
+        349 => Some(("Dragon Dance", "Danse Draco")),
+        352 => Some(("Water Pulse", "Vibraqua")),
+        370 => Some(("Close Combat", "Close Combat")),
+        396 => Some(("Aura Sphere", "Aurasphère")),
+        399 => Some(("Dark Pulse", "Vibrobscur")),
+        400 => Some(("Night Slash", "Tranche-Nuit")),
+        403 => Some(("Air Slash", "Lame d'Air")),
+        405 => Some(("Bug Buzz", "Bourdon")),
+        406 => Some(("Dragon Pulse", "Dracochoc")),
+        409 => Some(("Drain Punch", "Vampipoing")),
+        411 => Some(("Focus Blast", "Exploforce")),
+        412 => Some(("Energy Ball", "Éco-Sphère")),
+        413 => Some(("Brave Bird", "Rapace")),
+        414 => Some(("Earth Power", "Telluriforce")),
+        416 => Some(("Giga Impact", "Giga Impact")),
+        428 => Some(("Zen Headbutt", "Psykoud'Boul")),
+        430 => Some(("Flash Cannon", "Luminocanon")),
+        434 => Some(("Draco Meteor", "Draco-Météore")),
+        442 => Some(("Iron Head", "Tête de Fer")),
+        444 => Some(("Stone Edge", "Lame de Roc")),
+        503 => Some(("Scald", "Ébullition")),
+        585 => Some(("Moonblast", "Pouvoir Lunaire")),
+        618 => Some(("Origin Pulse", "Onde Originelle")),
+        619 => Some(("Precipice Blades", "Lame Pangéenne")),
+        620 => Some(("Dragon Ascent", "Draco-Ascension")),
+        _ => None,
+    };
+    match pair {
+        Some((en, fr_s)) => (if fr { fr_s } else { en }).to_owned(),
+        None => if fr { format!("Attaque #{id}") } else { format!("Move #{id}") },
+    }
 }
 
 pub fn summarize_pk6(dec: &[u8; PK6_STORED_SIZE]) -> Pk6Summary {
@@ -243,10 +597,22 @@ pub fn summarize_pk6(dec: &[u8; PK6_STORED_SIZE]) -> Pk6Summary {
     let held_item = read_u16(dec, 10);
     let tid = read_u16(dec, 12);
     let sid = read_u16(dec, 14);
+    let exp = read_u32(dec, 0x10);
     let pid = read_u32(dec, 0x18);
+    let nature = dec[0x1C] % 25;
     let form = (dec[0x1D] >> 3) & 0x1F;
     let iv32 = read_u32(dec, 0x74);
     let is_egg = ((iv32 >> 30) & 1) != 0;
+    let iv_hp  = (iv32 & 0x1F) as u8;
+    let iv_atk = ((iv32 >> 5) & 0x1F) as u8;
+    let iv_def = ((iv32 >> 10) & 0x1F) as u8;
+    let iv_spe = ((iv32 >> 15) & 0x1F) as u8;
+    let iv_spa = ((iv32 >> 20) & 0x1F) as u8;
+    let iv_spd = ((iv32 >> 25) & 0x1F) as u8;
+    let ivs = [iv_hp, iv_atk, iv_def, iv_spa, iv_spd, iv_spe];
+    // PK6 EVs at 0x1E..0x24: HP, Atk, Def, Spe, SpA, SpD
+    let evs = [dec[0x1E], dec[0x1F], dec[0x20], dec[0x22], dec[0x23], dec[0x21]];
+
     let psv = ((pid >> 16) as u16) ^ (pid as u16);
     let tsv = tid ^ sid;
     let is_shiny = (psv ^ tsv) < 16;
@@ -260,6 +626,17 @@ pub fn summarize_pk6(dec: &[u8; PK6_STORED_SIZE]) -> Pk6Summary {
         u16s.push(ch);
     }
     let nickname = String::from_utf16_lossy(&u16s).trim().to_owned();
+
+    let mut ot_u16s = Vec::with_capacity(12);
+    for i in 0..12 {
+        let ch = read_u16(dec, 0xB0 + i * 2);
+        if ch == 0 {
+            break;
+        }
+        ot_u16s.push(ch);
+    }
+    let ot_name = String::from_utf16_lossy(&ot_u16s).trim().to_owned();
+
     let moves = [
         read_u16(dec, 0x5A),
         read_u16(dec, 0x5C),
@@ -267,6 +644,14 @@ pub fn summarize_pk6(dec: &[u8; PK6_STORED_SIZE]) -> Pk6Summary {
         read_u16(dec, 0x60),
     ];
     let origin_game = dec[0xDF];
+    let met_level = dec[0xDD] & 0x7F;
+    let level = if (origin_game == 35 || origin_game == 36) && met_level > 0 {
+        met_level.clamp(1, 100)
+    } else if exp > 0 {
+        ((exp as f64).cbrt().round() as u32).clamp(1, 100) as u8
+    } else {
+        met_level.clamp(1, 100)
+    };
 
     Pk6Summary {
         species,
@@ -275,6 +660,11 @@ pub fn summarize_pk6(dec: &[u8; PK6_STORED_SIZE]) -> Pk6Summary {
         is_shiny,
         is_egg,
         nickname: if nickname.is_empty() { format!("#{species:03}") } else { nickname },
+        ot_name,
+        level,
+        nature,
+        ivs,
+        evs,
         moves,
         origin_game,
     }
@@ -426,6 +816,22 @@ pub fn check_transfer_conflicts(dec: &[u8; PK6_STORED_SIZE], target_title_id: u6
     }
 
     let is_xy = target_title_id == TITLE_X || target_title_id == TITLE_Y;
+
+    // Gen 1 only supports original 151 Kanto Pokémon
+    if is_gen1_title(target_title_id) {
+        if species > 151 {
+            conflicts.push(TransferConflict::IncompatibleSpecies { species });
+        }
+        return conflicts;
+    }
+
+    // Gen 2 (Gold/Silver/Crystal) only supports #001..#251
+    if is_gen2_title(target_title_id) {
+        if species > 251 {
+            conflicts.push(TransferConflict::IncompatibleSpecies { species });
+        }
+        return conflicts;
+    }
 
     // Gen 7-exclusive species (#722 Rowlet .. #807 Zeraora) cannot exist in Gen 6
     if species > 721 {
@@ -643,7 +1049,578 @@ fn locate_pc_box_layout(save: &[u8]) -> Result<SavePcLayout, String> {
     Err("Could not locate PC Box block descriptor in save file.".to_owned())
 }
 
+/// Canonical Gen 1 internal species ID (0x00..=0xBE) to National Dex number (1..=151).
+const GEN1_INTERNAL_TO_DEX: [u8; 191] = [
+    // 0x00..=0x0F
+    0, 112, 115, 32, 35, 21, 100, 34, 80, 2, 103, 108, 102, 88, 94, 29,
+    // 0x10..=0x1F
+    31, 104, 111, 131, 59, 151, 130, 90, 72, 92, 123, 120, 9, 127, 114, 0,
+    // 0x20..=0x2F
+    0, 58, 95, 22, 16, 79, 64, 75, 113, 67, 122, 106, 107, 24, 47, 54,
+    // 0x30..=0x3F
+    96, 42, 0, 128, 0, 0, 0, 83, 0, 48, 149, 0, 0, 0, 84, 60,
+    // 0x40..=0x4F
+    124, 146, 144, 145, 132, 52, 98, 0, 0, 0, 37, 38, 25, 26, 0, 0,
+    // 0x50..=0x5F
+    147, 148, 140, 141, 116, 117, 0, 0, 27, 28, 138, 139, 39, 40, 133, 136,
+    // 0x60..=0x6F
+    135, 134, 66, 41, 23, 46, 61, 62, 13, 14, 15, 0, 85, 57, 51, 49,
+    // 0x70..=0x7F
+    87, 0, 0, 10, 11, 12, 68, 0, 55, 97, 42, 150, 143, 129, 0, 0,
+    // 0x80..=0x8F
+    89, 0, 99, 91, 0, 101, 36, 110, 53, 105, 0, 93, 63, 65, 17, 18,
+    // 0x90..=0x9F
+    121, 1, 3, 73, 0, 118, 119, 0, 0, 0, 0, 77, 78, 19, 20, 33,
+    // 0xA0..=0xAF
+    30, 74, 137, 142, 0, 81, 0, 0, 4, 7, 5, 8, 6, 0, 0, 0,
+    // 0xB0..=0xBE
+    0, 43, 44, 45, 69, 70, 71, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+fn gen1_internal_to_dex(internal: u8) -> u16 {
+    GEN1_INTERNAL_TO_DEX
+        .get(internal as usize)
+        .copied()
+        .unwrap_or(0) as u16
+}
+
+fn gen1_dex_to_internal(dex: u16) -> u8 {
+    if dex == 0 || dex > 151 {
+        return 0;
+    }
+    GEN1_INTERNAL_TO_DEX
+        .iter()
+        .position(|&d| d as u16 == dex)
+        .unwrap_or(0) as u8
+}
+
+fn gen1_box_offset(box_idx: usize) -> usize {
+    if box_idx < 6 {
+        0x4000 + box_idx * GEN1_BOX_STRUCT_SIZE
+    } else {
+        0x6000 + (box_idx - 6) * GEN1_BOX_STRUCT_SIZE
+    }
+}
+
+fn gen1_checksum(bytes: &[u8]) -> u8 {
+    let mut sum = 0u8;
+    for &b in &bytes[GEN1_CHECKSUM_START..=GEN1_CHECKSUM_END] {
+        sum = sum.wrapping_add(b);
+    }
+    !sum
+}
+
+fn gen1_range_checksum(bytes: &[u8], start: usize, end_inclusive: usize) -> u8 {
+    let mut sum: u8 = 0;
+    for &b in &bytes[start..=end_inclusive] {
+        sum = sum.wrapping_add(b);
+    }
+    !sum
+}
+
+fn gen1_encode_string(s: &str, out: &mut [u8]) {
+    out.fill(0x50);
+    let mut idx = 0usize;
+    for ch in s.chars() {
+        if idx + 1 >= out.len() {
+            break;
+        }
+        let code = match ch {
+            'A'..='Z' => 0x80 + (ch as u8 - b'A'),
+            'a'..='z' => 0xA0 + (ch as u8 - b'a'),
+            '0'..='9' => 0xF6 + (ch as u8 - b'0'),
+            ' ' => 0x7F,
+            '-' => 0xE3,
+            '?' => 0xE6,
+            '!' => 0xE7,
+            '.' => 0xE8,
+            'é' | 'è' | 'ê' | 'ë' => 0xBA,
+            'É' | 'È' | 'Ê' | 'Ë' => 0x84,
+            _ => 0x7F,
+        };
+        out[idx] = code;
+        idx += 1;
+    }
+    if idx < out.len() {
+        out[idx] = 0x50;
+    }
+}
+
+fn gen1_decode_string(raw: &[u8]) -> String {
+    let mut out = String::new();
+    for &b in raw {
+        if b == 0x50 || b == 0x00 {
+            break;
+        }
+        let ch = match b {
+            0x80..=0x99 => (b'A' + (b - 0x80)) as char,
+            0xA0..=0xB9 => (b'a' + (b - 0xA0)) as char,
+            0xF6..=0xFF => (b'0' + (b - 0xF6)) as char,
+            0x7F => ' ',
+            0xE3 => '-',
+            0xE6 => '?',
+            0xE7 => '!',
+            0xE8 => '.',
+            0xBA => 'é',
+            _ => continue,
+        };
+        out.push(ch);
+    }
+    out.trim().to_owned()
+}
+
+fn gen1_write_box_at(
+    bytes: &mut [u8],
+    base: usize,
+    box_slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) {
+    let mut count = 0usize;
+    bytes[base..base + GEN1_BOX_STRUCT_SIZE].fill(0);
+    for i in 0..SLOTS_PER_BOX {
+        if count >= GEN1_SLOTS_PER_BOX {
+            break;
+        }
+        let Some(dec) = box_slots.get(i).and_then(|s| s.as_ref()) else {
+            continue;
+        };
+        let dex = read_u16(dec, 0x08);
+        let species_int = gen1_dex_to_internal(dex);
+        if species_int == 0 {
+            continue;
+        }
+        bytes[base + 1 + count] = species_int;
+        let entry = base + 0x16 + count * GEN1_POKE_ENTRY_SIZE;
+        bytes[entry] = species_int;
+        // Non-zero HP so the Pokémon is healthy when withdrawn in-game
+        let hp = ((dec[0xDD].max(1) as u16) * 2 + 20).to_be_bytes();
+        bytes[entry + 1] = hp[0];
+        bytes[entry + 2] = hp[1];
+        let level = dec[0xDD].max(1);
+        bytes[entry + 3] = level;
+        bytes[entry + 4] = 0; // Status: healthy
+        let mv1 = (read_u16(dec, 0x5A) & 0xFF) as u8;
+        let mv2 = (read_u16(dec, 0x5C) & 0xFF) as u8;
+        let mv3 = (read_u16(dec, 0x5E) & 0xFF) as u8;
+        let mv4 = (read_u16(dec, 0x60) & 0xFF) as u8;
+        bytes[entry + 8] = mv1;
+        bytes[entry + 9] = mv2;
+        bytes[entry + 10] = mv3;
+        bytes[entry + 11] = mv4;
+        let ot_id = read_u16(dec, 0x0C).to_be_bytes();
+        bytes[entry + 0x0C] = ot_id[0];
+        bytes[entry + 0x0D] = ot_id[1];
+        let exp = u32::from_le_bytes([dec[0x10], dec[0x11], dec[0x12], dec[0x13]]);
+        bytes[entry + 0x0E] = ((exp >> 16) & 0xFF) as u8;
+        bytes[entry + 0x0F] = ((exp >> 8) & 0xFF) as u8;
+        bytes[entry + 0x10] = (exp & 0xFF) as u8;
+        // DVs (high stats)
+        bytes[entry + 0x1B] = 0xEE;
+        bytes[entry + 0x1C] = 0xEE;
+        // Move PP
+        bytes[entry + 0x1D] = if mv1 != 0 { 15 } else { 0 };
+        bytes[entry + 0x1E] = if mv2 != 0 { 15 } else { 0 };
+        bytes[entry + 0x1F] = if mv3 != 0 { 15 } else { 0 };
+        bytes[entry + 0x20] = if mv4 != 0 { 15 } else { 0 };
+
+        // OT Name (11 bytes at base + 0x2AA + count * 11)
+        let ot_off = base + 0x2AA + count * 11;
+        gen1_encode_string("LOUKA", &mut bytes[ot_off..ot_off + 11]);
+
+        // Nickname (11 bytes at base + 0x386 + count * 11)
+        let summary = summarize_pk6(dec);
+        let nick_off = base + 0x386 + count * 11;
+        let nick_upper = summary.nickname.to_uppercase();
+        gen1_encode_string(&nick_upper, &mut bytes[nick_off..nick_off + 11]);
+
+        count += 1;
+    }
+    bytes[base] = count as u8;
+    bytes[base + 1 + count] = 0xFF;
+}
+
+pub fn read_gen1_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
+    let bytes = fs::read(save_path).map_err(|e| format!("Failed reading GB save: {e}"))?;
+    if bytes.len() < GEN1_SAV_SIZE {
+        return Err("Invalid Game Boy .sav file (expected 32 KiB).".to_owned());
+    }
+    let cur_box = (bytes[GEN1_CUR_BOX_ADDR] & 0x7F) as usize;
+    let mut slots = vec![None; GEN1_BOX_COUNT * SLOTS_PER_BOX];
+    for b in 0..GEN1_BOX_COUNT {
+        // In Gen 1, the currently active PC box lives in SRAM Bank 1 at 0x30C0,
+        // NOT in SRAM Bank 2/3 until the player switches boxes in-game.
+        let base = if b == cur_box {
+            GEN1_ACTIVE_BOX_ADDR
+        } else {
+            gen1_box_offset(b)
+        };
+        let count = (bytes[base] as usize).min(GEN1_SLOTS_PER_BOX);
+        for i in 0..count {
+            let species_int = bytes[base + 1 + i];
+            let dex = gen1_internal_to_dex(species_int);
+            if dex == 0 {
+                continue;
+            }
+            let entry = base + 0x16 + i * GEN1_POKE_ENTRY_SIZE;
+            let level = bytes[entry + 3].max(1);
+            let ot_id = u16::from_be_bytes([bytes[entry + 0x0C], bytes[entry + 0x0D]]);
+            let exp = ((bytes[entry + 0x0E] as u32) << 16)
+                | ((bytes[entry + 0x0F] as u32) << 8)
+                | bytes[entry + 0x10] as u32;
+            let mv1 = bytes[entry + 8] as u16;
+            let mv2 = bytes[entry + 9] as u16;
+            let mv3 = bytes[entry + 10] as u16;
+            let mv4 = bytes[entry + 11] as u16;
+
+            let mut dec = [0u8; PK6_STORED_SIZE];
+            write_u16(&mut dec, 0x08, dex);
+            write_u16(&mut dec, 0x0C, ot_id);
+            dec[0x10..0x14].copy_from_slice(&exp.to_le_bytes());
+            write_u16(&mut dec, 0x5A, mv1);
+            write_u16(&mut dec, 0x5C, mv2);
+            write_u16(&mut dec, 0x5E, mv3);
+            write_u16(&mut dec, 0x60, mv4);
+            let nick_off = base + 0x386 + i * 11;
+            let nick = gen1_decode_string(&bytes[nick_off..nick_off + 11]);
+            for (ci, u) in nick.encode_utf16().take(11).enumerate() {
+                write_u16(&mut dec, 0x40 + ci * 2, u);
+            }
+            let ot_off = base + 0x2AA + i * 11;
+            let ot = gen1_decode_string(&bytes[ot_off..ot_off + 11]);
+            for (ci, u) in ot.encode_utf16().take(11).enumerate() {
+                write_u16(&mut dec, 0xB0 + ci * 2, u);
+            }
+            // Convert Gen 1 DVs (0..15) into PK6 IVs (0..31)
+            let dv_hi = bytes[entry + 0x1B];
+            let dv_lo = bytes[entry + 0x1C];
+            let dv_atk = ((dv_hi >> 4) & 0x0F) as u32;
+            let dv_def = (dv_hi & 0x0F) as u32;
+            let dv_spe = ((dv_lo >> 4) & 0x0F) as u32;
+            let dv_spc = (dv_lo & 0x0F) as u32;
+            let dv_hp = ((dv_atk & 1) << 3) | ((dv_def & 1) << 2) | ((dv_spe & 1) << 1) | (dv_spc & 1);
+            let iv32 = ((dv_hp * 2 + 1) & 0x1F)
+                | (((dv_atk * 2 + 1) & 0x1F) << 5)
+                | (((dv_def * 2 + 1) & 0x1F) << 10)
+                | (((dv_spe * 2 + 1) & 0x1F) << 15)
+                | (((dv_spc * 2 + 1) & 0x1F) << 20)
+                | (((dv_spc * 2 + 1) & 0x1F) << 25);
+            dec[0x74..0x78].copy_from_slice(&iv32.to_le_bytes());
+            dec[0xDD] = level; // Met level (stored PK6 is 232 bytes)
+            dec[0xDF] = 35;    // Virtual Console / GB origin marker
+            dec[0xDC] = 4;     // Poké Ball
+            let csum = pk6_checksum(&dec);
+            write_u16(&mut dec, 0x06, csum);
+            slots[b * SLOTS_PER_BOX + i] = Some(dec);
+        }
+    }
+    Ok(slots)
+}
+
+pub fn write_gen1_pc_boxes(
+    save_path: &Path,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) -> Result<(), String> {
+    let mut bytes = fs::read(save_path).map_err(|e| format!("Failed reading GB save: {e}"))?;
+    if bytes.len() < GEN1_SAV_SIZE {
+        return Err("Invalid Game Boy .sav file (expected 32 KiB).".to_owned());
+    }
+    let cur_box = (bytes[GEN1_CUR_BOX_ADDR] & 0x7F) as usize;
+    for b in 0..GEN1_BOX_COUNT {
+        let start = b * SLOTS_PER_BOX;
+        let end = (start + SLOTS_PER_BOX).min(slots.len());
+        let slice = if start < slots.len() { &slots[start..end] } else { &[] };
+        let bank_base = gen1_box_offset(b);
+        gen1_write_box_at(&mut bytes, bank_base, slice);
+        if b == cur_box {
+            gen1_write_box_at(&mut bytes, GEN1_ACTIVE_BOX_ADDR, slice);
+        }
+    }
+    // Recompute Bank 1 main checksum (covers 0x2598..=0x3522 including active box 0x30C0)
+    bytes[GEN1_CHECKSUM_ADDR] = gen1_checksum(&bytes);
+    // Recompute Bank 2 (Boxes 1..6) individual & all-bank checksums
+    for b in 0..6 {
+        let base = 0x4000 + b * GEN1_BOX_STRUCT_SIZE;
+        bytes[0x5A4D + b] = gen1_range_checksum(&bytes, base, base + GEN1_BOX_STRUCT_SIZE - 1);
+    }
+    bytes[0x5A4C] = gen1_range_checksum(&bytes, 0x4000, 0x5A4B);
+    // Recompute Bank 3 (Boxes 7..12) individual & all-bank checksums
+    for b in 0..6 {
+        let base = 0x6000 + b * GEN1_BOX_STRUCT_SIZE;
+        bytes[0x7A4D + b] = gen1_range_checksum(&bytes, base, base + GEN1_BOX_STRUCT_SIZE - 1);
+    }
+    bytes[0x7A4C] = gen1_range_checksum(&bytes, 0x6000, 0x7A4B);
+
+    let backup = save_path.with_extension("bank.bak");
+    if !backup.exists() {
+        let _ = fs::copy(save_path, &backup);
+    }
+    let tmp = save_path.with_extension("sav.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Failed writing GB temp save: {e}"))?;
+    fs::rename(&tmp, save_path).map_err(|e| format!("Failed replacing GB save: {e}"))?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GbSaveKind {
+    Gen1,
+    Gen2GoldSilver,
+    Gen2Crystal,
+}
+
+fn detect_gb_save_kind(save_path: &Path, bytes: &[u8]) -> GbSaveKind {
+    let s = save_path.to_string_lossy().to_ascii_uppercase();
+    if s.contains("FFFF000200000003") {
+        return GbSaveKind::Gen2Crystal;
+    }
+    if s.contains("FFFF000200000001") || s.contains("FFFF000200000002") {
+        return GbSaveKind::Gen2GoldSilver;
+    }
+    if s.contains("FFFF00010000000") {
+        return GbSaveKind::Gen1;
+    }
+    if bytes.len() >= GEN1_SAV_SIZE {
+        // Check Gold/Silver checksum (0x2009..=0x2D68 -> u16 LE at 0x2D69)
+        let gs_calc: u16 = bytes[0x2009..=0x2D68]
+            .iter()
+            .fold(0u16, |acc, &b| acc.wrapping_add(b as u16));
+        let gs_stored = u16::from_le_bytes([bytes[0x2D69], bytes[0x2D6A]]);
+        if gs_calc == gs_stored {
+            return GbSaveKind::Gen2GoldSilver;
+        }
+        // Check Crystal checksum (0x2009..=0x2B82 -> u16 LE at 0x2D0D)
+        let cr_calc: u16 = bytes[0x2009..=0x2B82]
+            .iter()
+            .fold(0u16, |acc, &b| acc.wrapping_add(b as u16));
+        let cr_stored = u16::from_le_bytes([bytes[0x2D0D], bytes[0x2D0E]]);
+        if cr_calc == cr_stored {
+            return GbSaveKind::Gen2Crystal;
+        }
+    }
+    GbSaveKind::Gen1
+}
+
+fn gen2_box_offset(box_idx: usize) -> usize {
+    if box_idx < 7 {
+        0x4000 + box_idx * GEN2_BOX_STRUCT_SIZE
+    } else {
+        0x6000 + (box_idx - 7) * GEN2_BOX_STRUCT_SIZE
+    }
+}
+
+fn gen2_write_box_at(
+    bytes: &mut [u8],
+    base: usize,
+    box_slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) {
+    let mut count = 0usize;
+    bytes[base..base + GEN2_BOX_STRUCT_SIZE].fill(0);
+    for i in 0..SLOTS_PER_BOX {
+        if count >= GEN2_SLOTS_PER_BOX {
+            break;
+        }
+        let Some(dec) = box_slots.get(i).and_then(|s| s.as_ref()) else {
+            continue;
+        };
+        let dex = read_u16(dec, 0x08);
+        if dex == 0 || dex > 251 {
+            continue;
+        }
+        let sp = dex as u8;
+        bytes[base + 1 + count] = sp;
+        let entry = base + 0x16 + count * GEN2_POKE_ENTRY_SIZE;
+        bytes[entry] = sp;
+        bytes[entry + 1] = 0; // Held item (safe default)
+        let mv1 = (read_u16(dec, 0x5A).min(251)) as u8;
+        let mv2 = (read_u16(dec, 0x5C).min(251)) as u8;
+        let mv3 = (read_u16(dec, 0x5E).min(251)) as u8;
+        let mv4 = (read_u16(dec, 0x60).min(251)) as u8;
+        bytes[entry + 2] = mv1;
+        bytes[entry + 3] = mv2;
+        bytes[entry + 4] = mv3;
+        bytes[entry + 5] = mv4;
+        let ot_id = read_u16(dec, 0x0C).to_be_bytes();
+        bytes[entry + 6] = ot_id[0];
+        bytes[entry + 7] = ot_id[1];
+        let exp = u32::from_le_bytes([dec[0x10], dec[0x11], dec[0x12], dec[0x13]]);
+        bytes[entry + 8] = ((exp >> 16) & 0xFF) as u8;
+        bytes[entry + 9] = ((exp >> 8) & 0xFF) as u8;
+        bytes[entry + 10] = (exp & 0xFF) as u8;
+
+        // DVs: preserve shiny flag in Gen 2 if PK6 is shiny!
+        let sum = summarize_pk6(dec);
+        if sum.is_shiny {
+            bytes[entry + 0x15] = 0xAA; // Atk=10 (bit1=1), Def=10
+            bytes[entry + 0x16] = 0xAA; // Spe=10, Spc=10
+        } else {
+            bytes[entry + 0x15] = 0xEE;
+            bytes[entry + 0x16] = 0xEE;
+        }
+        bytes[entry + 0x17] = if mv1 != 0 { 15 } else { 0 };
+        bytes[entry + 0x18] = if mv2 != 0 { 15 } else { 0 };
+        bytes[entry + 0x19] = if mv3 != 0 { 15 } else { 0 };
+        bytes[entry + 0x1A] = if mv4 != 0 { 15 } else { 0 };
+        bytes[entry + 0x1B] = 70; // Friendship
+        bytes[entry + 0x1F] = sum.level.clamp(1, 100);
+
+        let ot_off = base + 0x296 + count * 11;
+        let ot_src = if sum.ot_name.is_empty() { "LOUKA" } else { sum.ot_name.as_str() };
+        gen1_encode_string(&ot_src.to_uppercase(), &mut bytes[ot_off..ot_off + 11]);
+
+        let nick_off = base + 0x372 + count * 11;
+        gen1_encode_string(&sum.nickname.to_uppercase(), &mut bytes[nick_off..nick_off + 11]);
+
+        count += 1;
+    }
+    bytes[base] = count as u8;
+    bytes[base + 1 + count] = 0xFF;
+}
+
+pub fn read_gen2_pc_boxes(
+    save_path: &Path,
+    is_crystal: bool,
+) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
+    let bytes = fs::read(save_path).map_err(|e| format!("Failed reading GBC save: {e}"))?;
+    if bytes.len() < GEN1_SAV_SIZE {
+        return Err("Invalid Game Boy Color .sav file (expected 32 KiB).".to_owned());
+    }
+    let (cur_addr, active_addr) = if is_crystal {
+        (GEN2_CRYSTAL_CUR_BOX_ADDR, GEN2_CRYSTAL_ACTIVE_BOX_ADDR)
+    } else {
+        (GEN2_GS_CUR_BOX_ADDR, GEN2_GS_ACTIVE_BOX_ADDR)
+    };
+    let cur_box = (bytes[cur_addr] as usize).min(GEN2_BOX_COUNT - 1);
+    let mut slots = vec![None; GEN2_BOX_COUNT * SLOTS_PER_BOX];
+    for b in 0..GEN2_BOX_COUNT {
+        let base = if b == cur_box { active_addr } else { gen2_box_offset(b) };
+        let count = (bytes[base] as usize).min(GEN2_SLOTS_PER_BOX);
+        for i in 0..count {
+            let dex = bytes[base + 1 + i] as u16;
+            if dex == 0 || dex > 251 {
+                continue;
+            }
+            let entry = base + 0x16 + i * GEN2_POKE_ENTRY_SIZE;
+            let mv1 = bytes[entry + 2] as u16;
+            let mv2 = bytes[entry + 3] as u16;
+            let mv3 = bytes[entry + 4] as u16;
+            let mv4 = bytes[entry + 5] as u16;
+            let ot_id = u16::from_be_bytes([bytes[entry + 6], bytes[entry + 7]]);
+            let exp = ((bytes[entry + 8] as u32) << 16)
+                | ((bytes[entry + 9] as u32) << 8)
+                | bytes[entry + 10] as u32;
+            let dv_hi = bytes[entry + 0x15];
+            let dv_lo = bytes[entry + 0x16];
+            let dv_atk = ((dv_hi >> 4) & 0x0F) as u32;
+            let dv_def = (dv_hi & 0x0F) as u32;
+            let dv_spe = ((dv_lo >> 4) & 0x0F) as u32;
+            let dv_spc = (dv_lo & 0x0F) as u32;
+            let dv_hp = ((dv_atk & 1) << 3) | ((dv_def & 1) << 2) | ((dv_spe & 1) << 1) | (dv_spc & 1);
+            let is_shiny = dv_def == 10 && dv_spe == 10 && dv_spc == 10 && (dv_atk & 2) != 0;
+            let level = bytes[entry + 0x1F].clamp(1, 100);
+
+            let mut dec = [0u8; PK6_STORED_SIZE];
+            let sid: u16 = 0;
+            let pid: u32 = if is_shiny {
+                let hi = 0xA200u32;
+                let lo = hi ^ (ot_id as u32);
+                (hi << 16) | lo
+            } else {
+                let hi = 0x2200u32;
+                let lo = (hi ^ (ot_id as u32) ^ 0x1234) & 0xFFFF;
+                (hi << 16) | lo
+            };
+            dec[0x00..0x04].copy_from_slice(&pid.to_le_bytes());
+            write_u16(&mut dec, 0x08, dex);
+            write_u16(&mut dec, 0x0C, ot_id);
+            write_u16(&mut dec, 0x0E, sid);
+            dec[0x10..0x14].copy_from_slice(&exp.to_le_bytes());
+            dec[0x18..0x1C].copy_from_slice(&pid.to_le_bytes());
+            dec[0x1C] = (exp % 25) as u8;
+            write_u16(&mut dec, 0x5A, mv1);
+            write_u16(&mut dec, 0x5C, mv2);
+            write_u16(&mut dec, 0x5E, mv3);
+            write_u16(&mut dec, 0x60, mv4);
+            let iv32 = ((dv_hp * 2 + 1) & 0x1F)
+                | (((dv_atk * 2 + 1) & 0x1F) << 5)
+                | (((dv_def * 2 + 1) & 0x1F) << 10)
+                | (((dv_spe * 2 + 1) & 0x1F) << 15)
+                | (((dv_spc * 2 + 1) & 0x1F) << 20)
+                | (((dv_spc * 2 + 1) & 0x1F) << 25);
+            dec[0x74..0x78].copy_from_slice(&iv32.to_le_bytes());
+
+            let nick_off = base + 0x372 + i * 11;
+            let nick = gen1_decode_string(&bytes[nick_off..nick_off + 11]);
+            for (ci, u) in nick.encode_utf16().take(11).enumerate() {
+                write_u16(&mut dec, 0x40 + ci * 2, u);
+            }
+            let ot_off = base + 0x296 + i * 11;
+            let ot = gen1_decode_string(&bytes[ot_off..ot_off + 11]);
+            for (ci, u) in ot.encode_utf16().take(11).enumerate() {
+                write_u16(&mut dec, 0xB0 + ci * 2, u);
+            }
+            dec[0xDD] = level;
+            dec[0xDF] = 36; // Game Boy Color (Gen 2) origin marker
+            dec[0xDC] = 4;  // Poké Ball
+            let csum = pk6_checksum(&dec);
+            write_u16(&mut dec, 0x06, csum);
+            slots[b * SLOTS_PER_BOX + i] = Some(dec);
+        }
+    }
+    Ok(slots)
+}
+
+pub fn write_gen2_pc_boxes(
+    save_path: &Path,
+    is_crystal: bool,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) -> Result<(), String> {
+    let mut bytes = fs::read(save_path).map_err(|e| format!("Failed reading GBC save: {e}"))?;
+    if bytes.len() < GEN1_SAV_SIZE {
+        return Err("Invalid Game Boy Color .sav file (expected 32 KiB).".to_owned());
+    }
+    let (cur_addr, active_addr) = if is_crystal {
+        (GEN2_CRYSTAL_CUR_BOX_ADDR, GEN2_CRYSTAL_ACTIVE_BOX_ADDR)
+    } else {
+        (GEN2_GS_CUR_BOX_ADDR, GEN2_GS_ACTIVE_BOX_ADDR)
+    };
+    let cur_box = (bytes[cur_addr] as usize).min(GEN2_BOX_COUNT - 1);
+    for b in 0..GEN2_BOX_COUNT {
+        let start = b * SLOTS_PER_BOX;
+        let end = (start + SLOTS_PER_BOX).min(slots.len());
+        let slice = if start < slots.len() { &slots[start..end] } else { &[] };
+        gen2_write_box_at(&mut bytes, gen2_box_offset(b), slice);
+        if b == cur_box {
+            gen2_write_box_at(&mut bytes, active_addr, slice);
+        }
+    }
+
+    let backup = save_path.with_extension("bank.bak");
+    if !backup.exists() {
+        let _ = fs::copy(save_path, &backup);
+    }
+    let tmp = save_path.with_extension("sav.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Failed writing GBC temp save: {e}"))?;
+    fs::rename(&tmp, save_path).map_err(|e| format!("Failed replacing GBC save: {e}"))?;
+    Ok(())
+}
+
 pub fn save_path_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
+    if is_gb_title(title_id) {
+        let dir = data_dir
+            .join("user")
+            .join("gb_saves")
+            .join(format!("{title_id:016X}"));
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+                    return p;
+                }
+            }
+        }
+        return data_dir
+            .join("user")
+            .join("gb_saves")
+            .join(format!("{title_id:016X}.sav"));
+    }
     data_dir
         .join("user")
         .join("savedata")
@@ -652,6 +1629,14 @@ pub fn save_path_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
 }
 
 pub fn read_game_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
+    if save_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+        let bytes = fs::read(save_path).map_err(|e| format!("Failed reading GB/GBC save: {e}"))?;
+        return match detect_gb_save_kind(save_path, &bytes) {
+            GbSaveKind::Gen1 => read_gen1_pc_boxes(save_path),
+            GbSaveKind::Gen2GoldSilver => read_gen2_pc_boxes(save_path, false),
+            GbSaveKind::Gen2Crystal => read_gen2_pc_boxes(save_path, true),
+        };
+    }
     let bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
     let layout = locate_pc_box_layout(&bytes)?;
     let total_slots = layout.box_count * SLOTS_PER_BOX;
@@ -669,6 +1654,14 @@ pub fn write_game_pc_boxes(
     save_path: &Path,
     slots: &[Option<[u8; PK6_STORED_SIZE]>],
 ) -> Result<(), String> {
+    if save_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+        let bytes = fs::read(save_path).map_err(|e| format!("Failed reading GB/GBC save: {e}"))?;
+        return match detect_gb_save_kind(save_path, &bytes) {
+            GbSaveKind::Gen1 => write_gen1_pc_boxes(save_path, slots),
+            GbSaveKind::Gen2GoldSilver => write_gen2_pc_boxes(save_path, false, slots),
+            GbSaveKind::Gen2Crystal => write_gen2_pc_boxes(save_path, true, slots),
+        };
+    }
     let mut bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
     let layout = locate_pc_box_layout(&bytes)?;
     let total_slots = layout.box_count * SLOTS_PER_BOX;
@@ -1231,6 +2224,7 @@ struct BankUiState {
     selected_bank_slot: Option<usize>,
     status_msg: Option<(String, bool)>,
     pending_conflict: Option<PendingConflict>,
+    stats_modal: Option<[u8; PK6_STORED_SIZE]>,
 }
 
 impl Default for BankUiState {
@@ -1248,6 +2242,7 @@ impl Default for BankUiState {
             selected_bank_slot: None,
             status_msg: None,
             pending_conflict: None,
+            stats_modal: None,
         }
     }
 }
@@ -1264,7 +2259,9 @@ pub fn is_pokebank_open() -> bool {
 
 pub fn close_pokebank() {
     if let Ok(mut st) = bank_ui().lock() {
-        if st.pending_conflict.is_some() {
+        if st.stats_modal.is_some() {
+            st.stats_modal = None;
+        } else if st.pending_conflict.is_some() {
             st.pending_conflict = None;
         } else {
             st.open = false;
@@ -1293,6 +2290,7 @@ pub fn open_pokebank(data_dir: &Path, preferred_title_id: u64) {
     st.open = true;
     st.status_msg = None;
     st.pending_conflict = None;
+    st.stats_modal = None;
     st.selected_game_slot = None;
     st.selected_bank_slot = None;
 
@@ -1342,14 +2340,47 @@ fn reload_selected_game(st: &mut BankUiState, data_dir: &Path) {
     }
 }
 
-fn first_free_in_box(slots: &[Option<[u8; PK6_STORED_SIZE]>], box_idx: usize) -> Option<usize> {
+fn first_free_in_box(
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+    box_idx: usize,
+    max_per_box: usize,
+) -> Option<usize> {
     let start = box_idx * SLOTS_PER_BOX;
-    let end = (start + SLOTS_PER_BOX).min(slots.len());
+    let end = (start + max_per_box.min(SLOTS_PER_BOX)).min(slots.len());
     (start..end).find(|&i| slots[i].is_none())
 }
 
-fn first_free_anywhere(slots: &[Option<[u8; PK6_STORED_SIZE]>], preferred_box: usize) -> Option<usize> {
-    first_free_in_box(slots, preferred_box).or_else(|| slots.iter().position(Option::is_none))
+fn first_free_anywhere(
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+    preferred_box: usize,
+    max_per_box: usize,
+) -> Option<usize> {
+    if let Some(idx) = first_free_in_box(slots, preferred_box, max_per_box) {
+        return Some(idx);
+    }
+    let box_count = slots.len() / SLOTS_PER_BOX;
+    for b in 0..box_count {
+        if b == preferred_box {
+            continue;
+        }
+        if let Some(idx) = first_free_in_box(slots, b, max_per_box) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn count_in_box(
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+    box_idx: usize,
+    max_per_box: usize,
+) -> usize {
+    let start = box_idx * SLOTS_PER_BOX;
+    let end = (start + max_per_box.min(SLOTS_PER_BOX)).min(slots.len());
+    if start >= end {
+        return 0;
+    }
+    slots[start..end].iter().filter(|s| s.is_some()).count()
 }
 
 pub fn draw_pokebank_modal(
@@ -1373,13 +2404,13 @@ pub fn draw_pokebank_modal(
         .show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(4, 6, 10, 186));
-            if resp.clicked() && st.pending_conflict.is_none() {
+            if resp.clicked() && st.pending_conflict.is_none() && st.stats_modal.is_none() {
                 close = true;
             }
         });
 
-    let win_w = (screen.width() - 32.0).clamp(620.0, 960.0);
-    let win_h = (screen.height() - 32.0).clamp(440.0, 640.0);
+    let win_w = (screen.width() - 32.0).clamp(640.0, 980.0);
+    let win_h = (screen.height() - 32.0).clamp(480.0, 710.0);
 
     egui::Area::new(egui::Id::new("blueorb_pokebank_modal"))
         .order(egui::Order::Foreground)
@@ -1430,7 +2461,7 @@ pub fn draw_pokebank_modal(
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.label(RichText::new(if fr { "Jeu :" } else { "Game:" }).size(12.0).color(TEXT_SECONDARY));
                         for tid in SUPPORTED_BANK_TITLES {
-                            let spec = POKEMON_3DS_GAMES.iter().find(|g| g.title_id == tid).unwrap();
+                            let spec = spec_for_title(tid);
                             let has_save = save_path_for_title(data_dir, tid).is_file();
                             let selected = st.selected_game == tid;
                             let lbl = if has_save {
@@ -1491,10 +2522,26 @@ pub fn draw_pokebank_modal(
 
                         // LEFT PANE: Game PC Box
                         controller_ui::frosted_card(ui, pane_w, |ui, icw| {
+                            let max_per_box = slots_per_box_for_title(st.selected_game);
+                            let box_used = st
+                                .game_slots
+                                .as_ref()
+                                .map(|s| count_in_box(s, st.game_box, max_per_box))
+                                .unwrap_or(0);
                             ui.horizontal(|ui| {
                                 let gspec = crate::launcher_ui::spec_for_title(st.selected_game);
                                 let max_boxes = box_count_for_title(st.selected_game);
                                 ui.label(RichText::new(format!("{} PC", gspec.short_name)).size(13.5).strong().color(Color32::WHITE));
+                                ui.label(
+                                    RichText::new(format!("{box_used}/{max_per_box}"))
+                                        .size(11.0)
+                                        .monospace()
+                                        .color(if box_used >= max_per_box {
+                                            Color32::from_rgb(255, 190, 75)
+                                        } else {
+                                            TEXT_SECONDARY
+                                        }),
+                                );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if controller_ui::secondary_button(ui, 28.0, 24.0, ">", st.game_box + 1 < max_boxes) {
                                         st.game_box += 1;
@@ -1529,6 +2576,7 @@ pub fn draw_pokebank_modal(
                                     icw,
                                     slots,
                                     st.game_box,
+                                    max_per_box,
                                     st.selected_game_slot,
                                     "game_pc",
                                 );
@@ -1541,8 +2589,19 @@ pub fn draw_pokebank_modal(
 
                         // RIGHT PANE: Pokémon Bank Box
                         controller_ui::frosted_card(ui, pane_w, |ui, icw| {
+                            let bank_used = count_in_box(&st.bank_slots, st.bank_box, SLOTS_PER_BOX);
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Pokémon Bank").size(13.5).strong().color(ACCENT_CYAN));
+                                ui.label(
+                                    RichText::new(format!("{bank_used}/{SLOTS_PER_BOX}"))
+                                        .size(11.0)
+                                        .monospace()
+                                        .color(if bank_used >= SLOTS_PER_BOX {
+                                            Color32::from_rgb(255, 190, 75)
+                                        } else {
+                                            TEXT_SECONDARY
+                                        }),
+                                );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if controller_ui::secondary_button(ui, 28.0, 24.0, ">", st.bank_box + 1 < BANK_BOX_COUNT) {
                                         st.bank_box += 1;
@@ -1570,6 +2629,7 @@ pub fn draw_pokebank_modal(
                                 icw,
                                 &st.bank_slots,
                                 st.bank_box,
+                                SLOTS_PER_BOX,
                                 st.selected_bank_slot,
                                 "bank_pc",
                             );
@@ -1581,7 +2641,16 @@ pub fn draw_pokebank_modal(
                     });
 
                     ui.add_space(10.0);
-                    // Bottom Action Bar for the selected Pokémon
+                    // Bottom Pokémon Action Bar + "See Stats" button
+                    let selected_pk: Option<([u8; PK6_STORED_SIZE], bool)> = if let Some(gidx) = st.selected_game_slot {
+                        st.game_slots.as_ref().and_then(|s| s.get(gidx)).and_then(|o| o.as_ref()).map(|pk| (*pk, true))
+                    } else if let Some(bidx) = st.selected_bank_slot {
+                        st.bank_slots.get(bidx).and_then(|o| o.as_ref()).map(|pk| (*pk, false))
+                    } else {
+                        None
+                    };
+                    let mut open_stats_for: Option<[u8; PK6_STORED_SIZE]> = None;
+
                     egui::Frame::NONE
                         .fill(BG_CARD)
                         .stroke(Stroke::new(1.0, BORDER_STRONG))
@@ -1589,77 +2658,103 @@ pub fn draw_pokebank_modal(
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.set_min_width((cw - 30.0).max(200.0));
-                            ui.horizontal(|ui| {
-                                if let Some(gidx) = st.selected_game_slot {
-                                    if let Some(pk) = st.game_slots.as_ref().and_then(|s| s.get(gidx)).and_then(|o| o.as_ref()) {
-                                        let sum = summarize_pk6(pk);
-                                        let shiny_tag = if sum.is_shiny { " ★ SHINY" } else { "" };
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "#{} {}{}  ·  Item #{}",
-                                                sum.species, sum.nickname, shiny_tag, sum.held_item
-                                            ))
-                                            .size(12.5)
-                                            .strong()
-                                            .color(Color32::WHITE),
+                            if let Some((pk, from_game)) = selected_pk {
+                                let sum = summarize_pk6(&pk);
+                                let sprite = get_or_request_sprite(ctx, icons, data_dir, sum.species, sum.is_shiny);
+                                ui.horizontal(|ui| {
+                                    let (srect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                                    ui.painter().rect_filled(srect, CornerRadius::same(7), BG_WELL);
+                                    if let Some(tex) = sprite {
+                                        ui.painter().image(
+                                            tex,
+                                            srect.shrink(2.0),
+                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                            Color32::WHITE,
                                         );
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    }
+                                    ui.add_space(4.0);
+                                    let shiny_tag = if sum.is_shiny { " ★" } else { "" };
+                                    ui.label(
+                                        RichText::new(format!("#{:03} {}{}", sum.species, sum.nickname, shiny_tag))
+                                            .size(13.0)
+                                            .strong()
+                                            .color(if sum.is_shiny { Color32::from_rgb(255, 214, 80) } else { Color32::WHITE }),
+                                    );
+                                    egui::Frame::NONE
+                                        .fill(controller_ui::SAPPHIRE_BLUE)
+                                        .corner_radius(CornerRadius::same(5))
+                                        .inner_margin(egui::Margin::symmetric(6, 1))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(format!("Lv. {}", sum.level))
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(Color32::WHITE),
+                                            );
+                                        });
+                                    ui.label(
+                                        RichText::new(nature_name(sum.nature, fr))
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    );
+
+                                    // Right-aligned buttons: Transfer + See Stats
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if from_game {
                                             if controller_ui::primary_button(
                                                 ui,
-                                                186.0,
+                                                178.0,
                                                 30.0,
                                                 if fr { "Déposer en Banque ->" } else { "Deposit to Bank ->" },
                                             ) {
                                                 do_deposit = true;
                                             }
-                                        });
-                                    }
-                                } else if let Some(bidx) = st.selected_bank_slot {
-                                    if let Some(pk) = st.bank_slots.get(bidx).and_then(|o| o.as_ref()) {
-                                        let sum = summarize_pk6(pk);
-                                        let shiny_tag = if sum.is_shiny { " ★ SHINY" } else { "" };
-                                        let gspec = crate::launcher_ui::spec_for_title(st.selected_game);
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "#{} {}{}  ·  Item #{}",
-                                                sum.species, sum.nickname, shiny_tag, sum.held_item
-                                            ))
-                                            .size(12.5)
-                                            .strong()
-                                            .color(Color32::WHITE),
-                                        );
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        } else {
+                                            let gspec = crate::launcher_ui::spec_for_title(st.selected_game);
                                             let can_withdraw = st.game_slots.is_some();
                                             let lbl = if fr {
-                                                format!("<- Transférer vers {}", gspec.short_name)
+                                                format!("<- Vers {}", gspec.short_name)
                                             } else {
-                                                format!("<- Withdraw to {}", gspec.short_name)
+                                                format!("<- To {}", gspec.short_name)
                                             };
-                                            if can_withdraw && controller_ui::primary_button(ui, 210.0, 30.0, &lbl) {
+                                            if can_withdraw && controller_ui::primary_button(ui, 178.0, 30.0, &lbl) {
                                                 do_withdraw = true;
                                             } else if !can_withdraw {
-                                                let _ = controller_ui::secondary_button(ui, 180.0, 30.0, "No Target Save", false);
+                                                let _ = controller_ui::secondary_button(ui, 150.0, 30.0, "No Target Save", false);
                                             }
-                                        });
-                                    }
-                                } else {
-                                    ui.label(
-                                        RichText::new(if fr {
-                                            "Clique sur un Pokémon dans le PC du jeu ou dans la Banque pour le transférer."
-                                        } else {
-                                            "Click any Pokémon in the Game PC or Pokémon Bank to transfer it."
-                                        })
-                                        .size(12.0)
-                                        .color(TEXT_SECONDARY),
-                                    );
-                                }
-                            });
+                                        }
+                                        ui.add_space(8.0);
+                                        if controller_ui::secondary_button(
+                                            ui,
+                                            112.0,
+                                            30.0,
+                                            if fr { "Voir Stats" } else { "See Stats" },
+                                            true,
+                                        ) {
+                                            open_stats_for = Some(pk);
+                                        }
+                                    });
+                                });
+                            } else {
+                                ui.label(
+                                    RichText::new(if fr {
+                                        "Clique sur un Pokémon dans le PC du jeu ou dans la Banque pour voir ses stats ou le transférer."
+                                    } else {
+                                        "Click any Pokémon in the Game PC or Pokémon Bank to inspect its stats or transfer it."
+                                    })
+                                    .size(12.0)
+                                    .color(TEXT_SECONDARY),
+                                );
+                            }
                         });
+                    if let Some(pk) = open_stats_for {
+                        st.stats_modal = Some(pk);
+                    }
 
                     // Execute Deposit (Game PC -> Bank)
                     if do_deposit {
                         if let Some(gidx) = st.selected_game_slot {
-                            if let Some(dest) = first_free_anywhere(&st.bank_slots, st.bank_box) {
+                            if let Some(dest) = first_free_anywhere(&st.bank_slots, st.bank_box, SLOTS_PER_BOX) {
                                 let pk_opt = st.game_slots.as_mut().and_then(|s| s[gidx].take());
                                 if let Some(pk) = pk_opt {
                                     let sum = summarize_pk6(&pk);
@@ -1823,7 +2918,379 @@ pub fn draw_pokebank_modal(
         }
     }
 
-    if close || (st.pending_conflict.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+    // 3DS-Style Pokémon Stats & Hexagonal Radar Modal
+    if let Some(pk) = st.stats_modal {
+        let sum = summarize_pk6(&pk);
+        let sprite = get_or_request_sprite(ctx, icons, data_dir, sum.species, sum.is_shiny);
+        let mut close_stats = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+
+        egui::Area::new(egui::Id::new("blueorb_pokebank_stats_scrim"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(screen.min)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(4, 6, 12, 175));
+                if resp.clicked() {
+                    close_stats = true;
+                }
+            });
+
+        let sw = (screen.width() - 64.0).clamp(580.0, 680.0);
+        let sh = (screen.height() - 48.0).clamp(430.0, 470.0);
+        egui::Area::new(egui::Id::new("blueorb_pokebank_stats_modal"))
+            .order(egui::Order::Tooltip)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_size(Vec2::new(sw, sh));
+                ui.set_max_size(Vec2::new(sw, sh));
+                let rect = Rect::from_min_size(ui.max_rect().min, Vec2::new(sw, sh));
+                controller_ui::paint_sapphire_backdrop(ui.painter(), rect, 14);
+
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(18, 14))
+                    .show(ui, |ui| {
+                        let inner_w = (sw - 36.0).max(520.0);
+                        ui.set_min_width(inner_w);
+                        ui.set_max_width(inner_w);
+                        // Header bar
+                        ui.horizontal(|ui| {
+                            let shiny_tag = if sum.is_shiny { " ★ SHINY" } else { "" };
+                            ui.label(
+                                RichText::new(format!("#{:03} {}{}", sum.species, sum.nickname, shiny_tag))
+                                    .size(16.5)
+                                    .strong()
+                                    .color(if sum.is_shiny { Color32::from_rgb(255, 214, 80) } else { Color32::WHITE }),
+                            );
+                            ui.add_space(6.0);
+                            egui::Frame::NONE
+                                .fill(controller_ui::SAPPHIRE_BLUE)
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(8, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("Lv. {}", sum.level))
+                                            .size(12.0)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    );
+                                });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if controller_ui::secondary_button(ui, 82.0, 28.0, if fr { "Fermer" } else { "Close" }, true) {
+                                    close_stats = true;
+                                }
+                            });
+                        });
+                        ui.add_space(12.0);
+
+                        // Body: Left (Sprite + Identity + Moves) | Right (3DS Hexagonal Radar Graph)
+                        ui.horizontal_top(|ui| {
+                            let left_w = 246.0;
+                            ui.vertical(|ui| {
+                                ui.set_min_width(left_w);
+                                ui.set_max_width(left_w);
+
+                                // Sprite pedestal card
+                                egui::Frame::NONE
+                                    .fill(BG_CARD)
+                                    .stroke(Stroke::new(
+                                        1.2,
+                                        if sum.is_shiny { Color32::from_rgb(255, 214, 80) } else { BORDER_STRONG },
+                                    ))
+                                    .corner_radius(CornerRadius::same(11))
+                                    .inner_margin(egui::Margin::symmetric(12, 10))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(left_w - 26.0);
+                                        ui.vertical_centered(|ui| {
+                                            let (srect, _) = ui.allocate_exact_size(Vec2::splat(104.0), Sense::hover());
+                                            ui.painter().circle_filled(
+                                                srect.center(),
+                                                48.0,
+                                                Color32::from_rgba_unmultiplied(10, 132, 255, 28),
+                                            );
+                                            if let Some(tex) = sprite {
+                                                ui.painter().image(
+                                                    tex,
+                                                    srect,
+                                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                                    Color32::WHITE,
+                                                );
+                                            } else {
+                                                ui.painter().text(
+                                                    srect.center(),
+                                                    Align2::CENTER_CENTER,
+                                                    format!("#{:03}", sum.species),
+                                                    FontId::proportional(16.0),
+                                                    TEXT_SECONDARY,
+                                                );
+                                            }
+                                            ui.add_space(4.0);
+                                            let origin_lbl = match sum.origin_game {
+                                                24 => "Pokémon X",
+                                                25 => "Pokémon Y",
+                                                26 => "Alpha Sapphire",
+                                                27 => "Omega Ruby",
+                                                30 => "Pokémon Sun",
+                                                31 => "Pokémon Moon",
+                                                32 => "Ultra Sun",
+                                                33 => "Ultra Moon",
+                                                35 => "Game Boy (Gen 1)",
+                                                36 => "Game Boy Color (Gen 2)",
+                                                _ => "Pokémon",
+                                            };
+                                            let ot_str = if sum.ot_name.is_empty() { "---" } else { sum.ot_name.as_str() };
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{}  ·  {}: {}",
+                                                    nature_name(sum.nature, fr),
+                                                    if fr { "DO" } else { "OT" },
+                                                    ot_str
+                                                ))
+                                                .size(11.5)
+                                                .color(ACCENT_CYAN),
+                                            );
+                                            ui.label(RichText::new(origin_lbl).size(10.5).color(TEXT_SECONDARY));
+                                        });
+                                    });
+
+                                ui.add_space(10.0);
+
+                                // Moves card
+                                egui::Frame::NONE
+                                    .fill(BG_CARD)
+                                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                    .corner_radius(CornerRadius::same(11))
+                                    .inner_margin(egui::Margin::symmetric(12, 10))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(left_w - 26.0);
+                                        ui.label(
+                                            RichText::new(if fr { "ATTAQUES" } else { "MOVES" })
+                                                .size(10.5)
+                                                .strong()
+                                                .color(TEXT_SECONDARY),
+                                        );
+                                        ui.add_space(6.0);
+                                        let mut count = 0;
+                                        for &mv in &sum.moves {
+                                            if mv == 0 {
+                                                continue;
+                                            }
+                                            count += 1;
+                                            egui::Frame::NONE
+                                                .fill(BG_WELL)
+                                                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                                .corner_radius(CornerRadius::same(7))
+                                                .inner_margin(egui::Margin::symmetric(10, 5))
+                                                .show(ui, |ui| {
+                                                    ui.set_min_width(left_w - 48.0);
+                                                    ui.label(
+                                                        RichText::new(move_name(mv, fr))
+                                                            .size(12.0)
+                                                            .strong()
+                                                            .color(TEXT_PRIMARY),
+                                                    );
+                                                });
+                                            ui.add_space(4.0);
+                                        }
+                                        if count == 0 {
+                                            ui.label(
+                                                RichText::new(if fr { "Aucune attaque" } else { "No moves" })
+                                                    .size(11.5)
+                                                    .color(TEXT_MUTED),
+                                            );
+                                        }
+                                    });
+                            });
+
+                            ui.add_space(14.0);
+
+                            // Right panel: 3DS Hexagonal Radar Graph
+                            let right_w = (inner_w - left_w - 14.0).max(280.0);
+                            egui::Frame::NONE
+                                .fill(BG_CARD)
+                                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                .corner_radius(CornerRadius::same(11))
+                                .inner_margin(egui::Margin::symmetric(14, 12))
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        let rcw = (right_w - 28.0).max(240.0);
+                                        ui.set_min_width(rcw);
+                                        ui.set_max_width(rcw);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(if fr { "GRAPHIQUE DES STATS (3DS)" } else { "STAT RADAR (3DS)" })
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                            let iv_total: u16 = sum.ivs.iter().map(|&v| v as u16).sum();
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                ui.label(
+                                                    RichText::new(format!("IV {iv_total}/186"))
+                                                        .size(10.5)
+                                                        .monospace()
+                                                        .color(ACCENT_CYAN),
+                                                );
+                                            });
+                                        });
+                                        ui.add_space(6.0);
+
+                                        let chart_size = Vec2::new(rcw, 268.0);
+                                        let (crect, _) = ui.allocate_exact_size(chart_size, Sense::hover());
+                                        let painter = ui.painter();
+                                        painter.rect_filled(crect, CornerRadius::same(9), BG_WELL);
+                                        painter.rect_stroke(crect, CornerRadius::same(9), Stroke::new(1.0, BORDER_SUBTLE), StrokeKind::Inside);
+
+                                        let center = crect.center();
+                                        let max_r = (crect.height().min(crect.width()) * 0.5 - 42.0).max(56.0);
+
+                                        // 3DS order clockwise from top: HP, Atk, Def, Spe, SpD, SpA
+                                        let order_idx = [0usize, 1, 2, 5, 4, 3];
+                                        let labels = if fr {
+                                            ["PV", "Atq", "Déf", "Vit", "Déf.Sp", "Atq.Sp"]
+                                        } else {
+                                            ["HP", "Atk", "Def", "Spe", "SpD", "SpA"]
+                                        };
+                                        let nat_up = sum.nature / 5;
+                                        let nat_dn = sum.nature % 5;
+                                        let nat_stat_for_corner: [Option<u8>; 6] = [None, Some(0), Some(1), Some(2), Some(4), Some(3)];
+
+                                        let hex_pt = |corner: usize, frac: f32| -> Pos2 {
+                                            let ang = -std::f32::consts::FRAC_PI_2 + (corner as f32) * (std::f32::consts::TAU / 6.0);
+                                            Pos2::new(center.x + max_r * frac * ang.cos(), center.y + max_r * frac * ang.sin())
+                                        };
+
+                                        for ring in 1..=4 {
+                                            let frac = ring as f32 * 0.25;
+                                            let pts: Vec<Pos2> = (0..6).map(|c| hex_pt(c, frac)).collect();
+                                            painter.add(egui::Shape::closed_line(
+                                                pts,
+                                                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, if ring == 4 { 42 } else { 18 })),
+                                            ));
+                                        }
+                                        for c in 0..6 {
+                                            painter.line_segment(
+                                                [center, hex_pt(c, 1.0)],
+                                                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+                                            );
+                                        }
+
+                                        let stats = compute_pokemon_stats(&sum);
+                                        let max_stat = stats.iter().copied().max().unwrap_or(100).max(50) as f32;
+                                        let scale_max = (max_stat * 1.08).max(60.0);
+
+                                        // Actual Stats polygon (3DS Summary screen style — each species has its true shape!)
+                                        let stat_pts: Vec<Pos2> = (0..6)
+                                            .map(|c| {
+                                                let val = stats[order_idx[c]] as f32;
+                                                hex_pt(c, (val / scale_max).clamp(0.10, 1.0))
+                                            })
+                                            .collect();
+                                        let stat_fill = Color32::from_rgba_unmultiplied(10, 132, 255, 105);
+                                        for c in 0..6 {
+                                            painter.add(egui::Shape::convex_polygon(
+                                                vec![center, stat_pts[c], stat_pts[(c + 1) % 6]],
+                                                stat_fill,
+                                                Stroke::NONE,
+                                            ));
+                                        }
+                                        painter.add(egui::Shape::closed_line(
+                                            stat_pts.clone(),
+                                            Stroke::new(2.0, Color32::from_rgb(100, 181, 255)),
+                                        ));
+                                        for (c, &pt) in stat_pts.iter().enumerate() {
+                                            let iv = sum.ivs[order_idx[c]];
+                                            let dot_col = if iv >= 31 {
+                                                Color32::from_rgb(72, 224, 130)
+                                            } else {
+                                                Color32::from_rgb(140, 205, 255)
+                                            };
+                                            painter.circle_filled(pt, 3.2, dot_col);
+                                        }
+
+                                        if sum.evs.iter().any(|&e| e > 0) {
+                                            let ev_pts: Vec<Pos2> = (0..6)
+                                                .map(|c| {
+                                                    let ev = sum.evs[order_idx[c]] as f32;
+                                                    hex_pt(c, (ev / 252.0).clamp(0.06, 1.0))
+                                                })
+                                                .collect();
+                                            let ev_fill = Color32::from_rgba_unmultiplied(255, 204, 64, 78);
+                                            for c in 0..6 {
+                                                painter.add(egui::Shape::convex_polygon(
+                                                    vec![center, ev_pts[c], ev_pts[(c + 1) % 6]],
+                                                    ev_fill,
+                                                    Stroke::NONE,
+                                                ));
+                                            }
+                                            painter.add(egui::Shape::closed_line(
+                                                ev_pts,
+                                                Stroke::new(1.5, Color32::from_rgb(255, 214, 80)),
+                                            ));
+                                        }
+
+                                        for c in 0..6 {
+                                            let lp = hex_pt(c, 1.25);
+                                            let st_val = stats[order_idx[c]];
+                                            let iv = sum.ivs[order_idx[c]];
+                                            let (suffix, name_col) = if nat_up != nat_dn {
+                                                match nat_stat_for_corner[c] {
+                                                    Some(ns) if ns == nat_up => ("+", Color32::from_rgb(255, 118, 108)),
+                                                    Some(ns) if ns == nat_dn => ("-", Color32::from_rgb(100, 195, 255)),
+                                                    _ => ("", TEXT_PRIMARY),
+                                                }
+                                            } else {
+                                                ("", TEXT_PRIMARY)
+                                            };
+                                            let val_col = if iv >= 31 {
+                                                Color32::from_rgb(72, 224, 130)
+                                            } else {
+                                                TEXT_PRIMARY
+                                            };
+                                            painter.text(
+                                                Pos2::new(lp.x, lp.y - 8.0),
+                                                Align2::CENTER_CENTER,
+                                                format!("{}{}", labels[c], suffix),
+                                                FontId::proportional(10.5),
+                                                name_col,
+                                            );
+                                            painter.text(
+                                                Pos2::new(lp.x, lp.y + 4.0),
+                                                Align2::CENTER_CENTER,
+                                                format!("{st_val}"),
+                                                FontId::monospace(11.0),
+                                                val_col,
+                                            );
+                                            painter.text(
+                                                Pos2::new(lp.x, lp.y + 15.0),
+                                                Align2::CENTER_CENTER,
+                                                format!("IV {iv}"),
+                                                FontId::monospace(8.5),
+                                                TEXT_MUTED,
+                                            );
+                                        }
+
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("● Stats").size(10.5).color(Color32::from_rgb(100, 181, 255)));
+                                            ui.add_space(10.0);
+                                            ui.label(RichText::new("● EVs").size(10.5).color(Color32::from_rgb(255, 214, 80)));
+                                            ui.add_space(10.0);
+                                            ui.label(RichText::new("+ Nature").size(10.5).color(Color32::from_rgb(255, 118, 108)));
+                                            ui.label(RichText::new("- Nature").size(10.5).color(Color32::from_rgb(100, 195, 255)));
+                                        });
+                                    });
+                                });
+                        });
+                    });
+            });
+
+        if close_stats {
+            st.stats_modal = None;
+        }
+    }
+
+    if close || (st.pending_conflict.is_none() && st.stats_modal.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
         st.open = false;
         // Release Bank sprite GPU textures on close so VRAM stays light (reloaded instantly from disk cache next time)
         icons.retain(|k, _| !k.to_string_lossy().starts_with("__pk_spr_"));
@@ -1845,8 +3312,9 @@ fn complete_withdraw(
         st.status_msg = Some(("No target game save loaded.".to_owned(), true));
         return;
     };
-    let Some(dest) = first_free_anywhere(gslots, st.game_box) else {
-        st.status_msg = Some(("Target game PC is full!".to_owned(), true));
+    let max_per_box = slots_per_box_for_title(st.selected_game);
+    let Some(dest) = first_free_anywhere(gslots, st.game_box, max_per_box) else {
+        st.status_msg = Some((format!("Target game PC is full ({max_per_box}/box max)!"), true));
         return;
     };
     let sum = summarize_pk6(&pk_to_insert);
@@ -1889,15 +3357,19 @@ fn draw_box_grid(
     width: f32,
     slots: &[Option<[u8; PK6_STORED_SIZE]>],
     box_idx: usize,
+    max_per_box: usize,
     selected_slot: Option<usize>,
     id_prefix: &str,
 ) -> Option<usize> {
     let mut clicked = None;
-    let cols = 6usize;
-    let rows = 5usize;
+    let (cols, rows) = if max_per_box <= 20 { (5usize, 4usize) } else { (6usize, 5usize) };
     let gap = 5.0;
     let cell_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).floor().max(40.0);
-    let cell_h = (cell_w * 0.92).clamp(40.0, 58.0).floor();
+    let cell_h = if rows == 4 {
+        (cell_w * 0.90).clamp(48.0, 68.0).floor()
+    } else {
+        (cell_w * 0.92).clamp(40.0, 58.0).floor()
+    };
     let base = box_idx * SLOTS_PER_BOX;
 
     for row in 0..rows {
@@ -2155,5 +3627,44 @@ mod tests {
         let sig_copy = sig_slice.to_vec();
         sign_sav7_memecrypto(&mut save);
         assert_eq!(&save[0x6BA00 + 0x100..0x6BA00 + 0x180], sig_copy.as_slice());
+    }
+
+    #[test]
+    fn gen1_sav_pc_box_roundtrip_and_species_blocker() {
+        let tmp_path = std::env::temp_dir().join("blueorb_test_gen1_bank.sav");
+        let save = vec![0u8; GEN1_SAV_SIZE];
+        fs::write(&tmp_path, &save).unwrap();
+
+        let mut pika = [0u8; PK6_STORED_SIZE];
+        write_u16(&mut pika, 0x08, 25); // Pikachu
+        write_u16(&mut pika, 0x5A, 84); // Thunder Shock
+        pika[0xDD] = 12;
+        let csum = pk6_checksum(&pika);
+        write_u16(&mut pika, 0x06, csum);
+
+        let mut slots = vec![None; GEN1_BOX_COUNT * SLOTS_PER_BOX];
+        slots[0] = Some(pika);
+        write_gen1_pc_boxes(&tmp_path, &slots).unwrap();
+
+        let reloaded = read_gen1_pc_boxes(&tmp_path).unwrap();
+        let got = reloaded[0].expect("Pikachu must reload from Gen 1 box 1 slot 1");
+        assert_eq!(read_u16(&got, 0x08), 25);
+        assert_eq!(read_u16(&got, 0x5A), 84);
+        assert_eq!(got[0xDD], 12);
+
+        let raw = fs::read(&tmp_path).unwrap();
+        assert_eq!(raw[GEN1_CHECKSUM_ADDR], gen1_checksum(&raw));
+
+        // Gen 2+ species (#722 Rowlet) must be blocked when transferring into Gen 1
+        let mut rowlet = [0u8; PK6_STORED_SIZE];
+        write_u16(&mut rowlet, 0x08, 722);
+        let rcsum = pk6_checksum(&rowlet);
+        write_u16(&mut rowlet, 0x06, rcsum);
+        assert!(check_transfer_conflicts(&rowlet, TITLE_GB_RED)
+            .iter()
+            .any(TransferConflict::is_blocking));
+
+        let _ = fs::remove_file(&tmp_path);
+        let _ = fs::remove_file(tmp_path.with_extension("bank.bak"));
     }
 }
