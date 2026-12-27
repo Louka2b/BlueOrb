@@ -6,21 +6,11 @@
 **15 Playable Pokémon Games** — **Gen 1 · Gen 2 · Gen 6 · Gen 7** — running natively on **Windows**, **macOS (Apple Silicon)** & **Linux / Steam Deck**.
 
 <p>
-  <a href="https://github.com/Louka2b/BlueOrb/stargazers">
-    <img src="https://img.shields.io/github/stars/Louka2b/BlueOrb?style=for-the-badge&color=FFCC00&labelColor=16181E&logo=github" alt="GitHub Stars">
-  </a>
-  <a href="https://github.com/Louka2b/BlueOrb/releases">
-    <img src="https://img.shields.io/github/downloads/Louka2b/BlueOrb/total?style=for-the-badge&color=30D158&labelColor=16181E" alt="Downloads">
-  </a>
-  <a href="https://github.com/Louka2b/BlueOrb/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Louka2b/BlueOrb?style=for-the-badge&color=0A84FF&labelColor=16181E&label=Release" alt="Latest Release">
-  </a>
-  <a href="https://github.com/Louka2b/BlueOrb/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/Louka2b/BlueOrb/ci.yml?style=for-the-badge&labelColor=16181E&label=CI" alt="Build Status">
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-CC%20BY--NC%204.0-5E5CE6?style=for-the-badge&labelColor=16181E" alt="CC BY-NC 4.0">
-  </a>
+  <a href="https://github.com/Louka2b/BlueOrb/stargazers"><img src="https://img.shields.io/github/stars/Louka2b/BlueOrb?style=for-the-badge&color=FFCC00&labelColor=16181E&logo=github" alt="GitHub Stars"></a>
+  <a href="https://github.com/Louka2b/BlueOrb/releases"><img src="https://img.shields.io/github/downloads/Louka2b/BlueOrb/total?style=for-the-badge&color=30D158&labelColor=16181E" alt="Downloads"></a>
+  <a href="https://github.com/Louka2b/BlueOrb/releases/latest"><img src="https://img.shields.io/github/v/release/Louka2b/BlueOrb?style=for-the-badge&color=0A84FF&labelColor=16181E&label=Release" alt="Latest Release"></a>
+  <a href="https://github.com/Louka2b/BlueOrb/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Louka2b/BlueOrb/ci.yml?style=for-the-badge&labelColor=16181E&label=CI" alt="Build Status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-CC%20BY--NC%204.0-5E5CE6?style=for-the-badge&labelColor=16181E" alt="CC BY-NC 4.0"></a>
 </p>
 
 <p>
