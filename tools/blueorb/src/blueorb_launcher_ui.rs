@@ -2964,16 +2964,43 @@ pub fn draw_multi_pokemon_launcher(
         }
     }
 
-    // Pokémon Bank Modal (PC Boxes <-> Local Bank with backward-transfer conflict resolver)
+    // Pokémon Bank Modal & direct CLI launch hooks (`--pokebank`, `--gb-title=... --gb-rom=...`)
     let bank_data_dir = crate::storage::active_data_dir()
         .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
     {
-        static AUTO_OPENED_POKEBANK: std::sync::atomic::AtomicBool =
+        static AUTO_CLI_HANDLED: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
-        if !AUTO_OPENED_POKEBANK.swap(true, std::sync::atomic::Ordering::Relaxed)
-            && std::env::args().any(|a| a == "--pokebank")
-        {
-            crate::pokebank::open_pokebank(&bank_data_dir, selected_tid);
+        if !AUTO_CLI_HANDLED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let cli_args: Vec<String> = std::env::args().collect();
+            if cli_args.iter().any(|a| a == "--pokebank") {
+                crate::pokebank::open_pokebank(&bank_data_dir, selected_tid);
+            } else if let (Some(tid_hex), Some(gb_rom_str)) = (
+                cli_args.iter().find_map(|a| a.strip_prefix("--gb-title=")),
+                cli_args.iter().find_map(|a| a.strip_prefix("--gb-rom=")),
+            ) {
+                if let Ok(gb_tid) = u64::from_str_radix(tid_hex.trim(), 16) {
+                    let gb_rom = PathBuf::from(gb_rom_str);
+                    if gb_rom.is_file() {
+                        settings.blueorb_library_roms.insert(title_key(gb_tid), gb_rom.clone());
+                        actions.push(Action::Settings);
+                        let gspec = spec_for_title(gb_tid);
+                        if crate::gb_recomp::is_compiled_at(gb_tid, &gb_rom, &bank_data_dir) {
+                            match crate::gb3d::open_gb3d(gb_tid, gspec.full_name, &gb_rom, &bank_data_dir) {
+                                Ok(()) => actions.push(Action::Quit),
+                                Err(err) => *toast = Some((err, std::time::Instant::now())),
+                            }
+                        } else {
+                            crate::gb_recomp::start_background_recompile(
+                                gb_tid,
+                                gspec.full_name.to_owned(),
+                                gb_rom,
+                                bank_data_dir.clone(),
+                                bank_data_dir.clone(),
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
     crate::pokebank::draw_pokebank_modal(ui.ctx(), icons, &bank_data_dir, settings.app_language);

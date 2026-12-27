@@ -6,115 +6,300 @@
   "handles_discord_presence": true,
   "inputs": [
     {
-      "id": "game",
-      "label": "Your decrypted 3DS (.3ds/.cci/.cxi) or Game Boy (.gb/.gbc) Pokémon ROM",
-      "help": "Supports all 8 mainline 3DS Pokémon games (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon) and all 7 Game Boy / Game Boy Color classics (Red, Green JP, Blue, Yellow, Gold, Silver, Crystal). Encrypted 3DS dumps must be decrypted first.",
-      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "gb", "gbc"] }],
-      "check": { "ids": ["000400000011C500", "000400000011C400", "0004000000055D00", "0004000000055E00", "0004000000164800", "0004000000175E00", "00040000001B5000", "00040000001B5100"] }
+      "id": "rom_alphasapphire",
+      "label": "Pokémon Alpha Sapphire ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon Alpha Sapphire ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["000400000011C500"] }
     },
     {
-      "id": "update",
-      "label": "Game Update (.cia — ORAS 1.4, X/Y 1.5, or SM/USUM 1.2)",
-      "help": "Decrypted update matching your game. Optional — the game plays without it.",
+      "id": "upd_alphasapphire",
+      "label": "Pokémon Alpha Sapphire Update 1.4 (.cia)",
+      "help": "Optional decrypted Update 1.4 (.cia).",
       "role": "update",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_omegaruby",
+      "label": "Pokémon Omega Ruby ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon Omega Ruby ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["000400000011C400"] }
+    },
+    {
+      "id": "upd_omegaruby",
+      "label": "Pokémon Omega Ruby Update 1.4 (.cia)",
+      "help": "Optional decrypted Update 1.4 (.cia).",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_x",
+      "label": "Pokémon X ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon X ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["0004000000055D00"] }
+    },
+    {
+      "id": "upd_x",
+      "label": "Pokémon X Update 1.5 (.cia)",
+      "help": "Optional decrypted Update 1.5 (.cia).",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_y",
+      "label": "Pokémon Y ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon Y ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["0004000000055E00"] }
+    },
+    {
+      "id": "upd_y",
+      "label": "Pokémon Y Update 1.5 (.cia)",
+      "help": "Optional decrypted Update 1.5 (.cia).",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_sun",
+      "label": "Pokémon Sun ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon Sun ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["0004000000164800"] }
+    },
+    {
+      "id": "upd_sun",
+      "label": "Pokémon Sun Update 1.2 (.cia)",
+      "help": "Optional decrypted Update 1.2 (.cia).",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_moon",
+      "label": "Pokémon Moon ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon Moon ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["0004000000175E00"] }
+    },
+    {
+      "id": "upd_moon",
+      "label": "Pokémon Moon Update 1.2 (.cia)",
+      "help": "Optional decrypted Update 1.2 (.cia).",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_ultrasun",
+      "label": "Pokémon Ultra Sun ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon Ultra Sun ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["00040000001B5000"] }
+    },
+    {
+      "id": "upd_ultrasun",
+      "label": "Pokémon Ultra Sun Update 1.2 (.cia)",
+      "help": "Optional decrypted Update 1.2 (.cia — required for No Outlines HD).",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_ultramoon",
+      "label": "Pokémon Ultra Moon ROM (.3ds / .cci / .cxi)",
+      "help": "Your legally dumped, decrypted Pokémon Ultra Moon ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi"] }],
+      "check": { "ids": ["00040000001B5100"] }
+    },
+    {
+      "id": "upd_ultramoon",
+      "label": "Pokémon Ultra Moon Update 1.2 (.cia)",
+      "help": "Optional decrypted Update 1.2 (.cia — required for No Outlines HD).",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["cia"] }]
+    },
+    {
+      "id": "rom_red",
+      "label": "Pokémon Red ROM (.gb)",
+      "help": "Your legally dumped Pokémon Red (.gb) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gb", "gbc"] }]
+    },
+    {
+      "id": "rom_green",
+      "label": "Pokémon Green ROM (.gb)",
+      "help": "Your legally dumped Pokémon Green (JP) (.gb) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gb", "gbc"] }]
+    },
+    {
+      "id": "rom_blue",
+      "label": "Pokémon Blue ROM (.gb)",
+      "help": "Your legally dumped Pokémon Blue (.gb) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gb", "gbc"] }]
+    },
+    {
+      "id": "rom_yellow",
+      "label": "Pokémon Yellow ROM (.gb / .gbc)",
+      "help": "Your legally dumped Pokémon Yellow (.gb / .gbc) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gb", "gbc"] }]
+    },
+    {
+      "id": "rom_gold",
+      "label": "Pokémon Gold ROM (.gbc)",
+      "help": "Your legally dumped Pokémon Gold (.gbc / .gb) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gbc", "gb"] }]
+    },
+    {
+      "id": "rom_silver",
+      "label": "Pokémon Silver ROM (.gbc)",
+      "help": "Your legally dumped Pokémon Silver (.gbc / .gb) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gbc", "gb"] }]
+    },
+    {
+      "id": "rom_crystal",
+      "label": "Pokémon Crystal ROM (.gbc)",
+      "help": "Your legally dumped Pokémon Crystal (.gbc) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gbc", "gb"] }]
     }
   ],
   "start": {
     "program": ["BlueOrb.exe", "BlueOrb-Windows-x64.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
-    "args": ["--game={input:game}", "--update={input:update}"],
-    "opens": "game"
+    "args": [],
+    "opens": "launcher"
   },
   "games": [
     {
       "id": "red",
       "name": "Pokémon Red",
       "console": "gb",
+      "inputs": ["rom_red"],
+      "args": ["--gb-title=FFFF000100000001", "--gb-rom={input:rom_red}"],
       "opens": "game"
     },
     {
       "id": "green",
       "name": "Pokémon Green",
       "console": "gb",
+      "inputs": ["rom_green"],
+      "args": ["--gb-title=FFFF000100000002", "--gb-rom={input:rom_green}"],
       "opens": "game"
     },
     {
       "id": "blue",
       "name": "Pokémon Blue",
       "console": "gb",
+      "inputs": ["rom_blue"],
+      "args": ["--gb-title=FFFF000100000003", "--gb-rom={input:rom_blue}"],
       "opens": "game"
     },
     {
       "id": "yellow",
       "name": "Pokémon Yellow",
       "console": "gb",
+      "inputs": ["rom_yellow"],
+      "args": ["--gb-title=FFFF000100000004", "--gb-rom={input:rom_yellow}"],
       "opens": "game"
     },
     {
       "id": "gold",
       "name": "Pokémon Gold",
       "console": "gbc",
+      "inputs": ["rom_gold"],
+      "args": ["--gb-title=FFFF000200000001", "--gb-rom={input:rom_gold}"],
       "opens": "game"
     },
     {
       "id": "silver",
       "name": "Pokémon Silver",
       "console": "gbc",
+      "inputs": ["rom_silver"],
+      "args": ["--gb-title=FFFF000200000002", "--gb-rom={input:rom_silver}"],
       "opens": "game"
     },
     {
       "id": "crystal",
       "name": "Pokémon Crystal",
       "console": "gbc",
+      "inputs": ["rom_crystal"],
+      "args": ["--gb-title=FFFF000200000003", "--gb-rom={input:rom_crystal}"],
       "opens": "game"
     },
     {
       "id": "x",
       "name": "Pokémon X",
       "console": "3ds",
+      "title_id": "0004000000055D00",
+      "inputs": ["rom_x", "upd_x"],
+      "args": ["--game={input:rom_x}", "--update={input:upd_x}"],
       "opens": "game"
     },
     {
       "id": "y",
       "name": "Pokémon Y",
       "console": "3ds",
+      "title_id": "0004000000055E00",
+      "inputs": ["rom_y", "upd_y"],
+      "args": ["--game={input:rom_y}", "--update={input:upd_y}"],
       "opens": "game"
     },
     {
       "id": "omegaruby",
       "name": "Pokémon Omega Ruby",
       "console": "3ds",
+      "title_id": "000400000011C400",
+      "inputs": ["rom_omegaruby", "upd_omegaruby"],
+      "args": ["--game={input:rom_omegaruby}", "--update={input:upd_omegaruby}"],
       "opens": "game"
     },
     {
       "id": "alphasapphire",
       "name": "Pokémon Alpha Sapphire",
       "console": "3ds",
+      "title_id": "000400000011C500",
+      "inputs": ["rom_alphasapphire", "upd_alphasapphire"],
+      "args": ["--game={input:rom_alphasapphire}", "--update={input:upd_alphasapphire}"],
       "opens": "game"
     },
     {
       "id": "sun",
       "name": "Pokémon Sun",
       "console": "3ds",
+      "title_id": "0004000000164800",
+      "inputs": ["rom_sun", "upd_sun"],
+      "args": ["--game={input:rom_sun}", "--update={input:upd_sun}"],
       "opens": "game"
     },
     {
       "id": "moon",
       "name": "Pokémon Moon",
       "console": "3ds",
+      "title_id": "0004000000175E00",
+      "inputs": ["rom_moon", "upd_moon"],
+      "args": ["--game={input:rom_moon}", "--update={input:upd_moon}"],
       "opens": "game"
     },
     {
       "id": "ultrasun",
       "name": "Pokémon Ultra Sun",
       "console": "3ds",
+      "title_id": "00040000001B5000",
+      "inputs": ["rom_ultrasun", "upd_ultrasun"],
+      "args": ["--game={input:rom_ultrasun}", "--update={input:upd_ultrasun}"],
       "opens": "game"
     },
     {
       "id": "ultramoon",
       "name": "Pokémon Ultra Moon",
       "console": "3ds",
+      "title_id": "00040000001B5100",
+      "inputs": ["rom_ultramoon", "upd_ultramoon"],
+      "args": ["--game={input:rom_ultramoon}", "--update={input:upd_ultramoon}"],
       "opens": "game"
     },
     {
@@ -122,33 +307,11 @@
       "name": "Pokémon Bank",
       "console": "3ds",
       "title_id": "00040000000C9B00",
-      "args": ["--pokebank"],
       "inputs": [],
+      "args": ["--pokebank"],
       "opens": "game"
     }
   ],
-  "prepare": {
-    "program": ["BlueOrb.exe", "BlueOrb-Windows-x64.exe", "BlueOrb.app", "BlueOrb-Linux-x86_64.AppImage"],
-    "args": ["--prepare", "--game={input:game}", "--update={input:update}"],
-    "label": "Compiles all 15 Pokémon games (8 3DS + 4 GB Gen 1 + 3 GBC Gen 2) natively",
-    "done": ["{data}/build/prepared.txt"],
-    "options": [
-      {
-        "id": "omega_ruby",
-        "label": "Include Version Exclusives (AS + OR)",
-        "note": "Mixes Omega Ruby and Alpha Sapphire exclusive Pokémon into wild encounters. Saves stay compatible.",
-        "default": false,
-        "args": ["--omega-ruby-exclusives"]
-      },
-      {
-        "id": "level_trade",
-        "label": "Trade evolutions by level",
-        "note": "Pokémon that evolve by trading evolve by level instead.",
-        "default": false,
-        "args": ["--level-trade-evolutions"]
-      }
-    ]
-  },
   "config": [{ "format": "toml", "file": [{ "path": "{data}/settings.toml" }] }],
   "settings": [
     {
