@@ -116,6 +116,14 @@
       "name": "Pokémon Ultra Moon",
       "console": "3ds",
       "opens": "game"
+    },
+    {
+      "id": "pokebank",
+      "name": "Pokémon Bank",
+      "console": "3ds",
+      "title_id": "00040000000C9B00",
+      "inputs": [],
+      "opens": "game"
     }
   ],
   "prepare": {
