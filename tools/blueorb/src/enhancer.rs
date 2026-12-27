@@ -38,7 +38,7 @@ fn read_lf(path: &Path) -> Result<String, String> {
 
 /// Version des patchs BlueOrb. Incrémenter cette valeur force le re-clonage
 /// du SDK lors de la prochaine reconstruction (utile après un correctif de patch).
-pub const BLUEORB_PATCH_VERSION: u32 = 25;
+pub const BLUEORB_PATCH_VERSION: u32 = 26;
 
 pub fn apply_sdk_enhancements(recomp_repo: &Path, zakuro_repo: &Path) -> Result<(), String> {
     patch_recomp_incremental(recomp_repo)?;

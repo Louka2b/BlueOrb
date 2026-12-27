@@ -85,7 +85,10 @@ jobs:
             libgl1-mesa-dev \
             libegl1-mesa-dev \
             libdbus-1-dev \
-            libfontconfig1-dev
+            libfontconfig1-dev \
+            cmake \
+            libsdl2-dev \
+            zip
 
       - name: Ensure LLVM for PE Icon Embedding (Windows x86_64)
         if: runner.os == 'Windows'
@@ -116,13 +119,86 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build & Stage GB/GBC Recompiler Pack (gbrecomp + runtime + SDL2)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $gbRepo = "build/recomp_sdk/gb-recompiled"
+          if (-not (Test-Path "$gbRepo/CMakeLists.txt")) {
+            New-Item -ItemType Directory -Force -Path "build/recomp_sdk" | Out-Null
+            git clone --depth 1 https://github.com/arcanite24/gb-recompiled.git $gbRepo
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Copy-Item -Force "tools/blueorb/gb_runtime/platform_sdl.cpp" "$gbRepo/runtime/src/platform_sdl.cpp"
+          New-Item -ItemType Directory -Force -Path "$gbRepo/runtime/controllers" | Out-Null
+          Copy-Item -Force "tools/blueorb/src/controllers/*.png" "$gbRepo/runtime/controllers/"
+
+          cmake -S $gbRepo -B "$gbRepo/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$gbRepo/build" --target gbrecomp --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $packDir = "gbrecomp-pack"
+          if (Test-Path $packDir) { Remove-Item -Recurse -Force $packDir }
+          New-Item -ItemType Directory -Force -Path "$packDir/sdl2/include", "$packDir/sdl2/lib" | Out-Null
+          Copy-Item -Recurse -Force "$gbRepo/runtime" "$packDir/runtime"
+
+          if ($IsWindows) {
+            $gbExe = Get-ChildItem -Path "$gbRepo/build" -Recurse -Filter "gbrecomp.exe" | Select-Object -First 1
+            if (-not $gbExe) { throw "gbrecomp.exe not found after build!" }
+            Copy-Item -Force $gbExe.FullName "$packDir/gbrecomp.exe"
+
+            # Download official SDL2 MinGW dev pack (ABI-matched with Zig's x86_64-windows-gnu target)
+            $sdlTar = "build/recomp_sdk/SDL2-devel-2.30.10-mingw.tar.gz"
+            curl.exe -fsSL -o $sdlTar "https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-devel-2.30.10-mingw.tar.gz"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sdlUnpack = "build/recomp_sdk/_sdl2_mingw"
+            if (Test-Path $sdlUnpack) { Remove-Item -Recurse -Force $sdlUnpack }
+            New-Item -ItemType Directory -Force -Path $sdlUnpack | Out-Null
+            tar.exe -xf $sdlTar -C $sdlUnpack
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sdlRoot = "$sdlUnpack/SDL2-2.30.10/x86_64-w64-mingw32"
+            Copy-Item -Recurse -Force "$sdlRoot/include/*" "$packDir/sdl2/include/"
+            Copy-Item -Force "$sdlRoot/lib/libSDL2.dll.a" "$packDir/sdl2/lib/"
+            New-Item -ItemType Directory -Force -Path "$packDir/sdl2/bin" | Out-Null
+            Copy-Item -Force "$sdlRoot/bin/SDL2.dll" "$packDir/sdl2/bin/"
+          } elseif ($IsMacOS) {
+            $gbBin = Get-ChildItem -Path "$gbRepo/build" -Recurse -File | Where-Object { $_.Name -eq "gbrecomp" } | Select-Object -First 1
+            if (-not $gbBin) { throw "gbrecomp binary not found after build!" }
+            Copy-Item -Force $gbBin.FullName "$packDir/gbrecomp"
+            chmod +x "$packDir/gbrecomp"
+
+            brew install sdl2
+            $sdlPrefix = (brew --prefix sdl2).Trim()
+            Copy-Item -Recurse -Force "$sdlPrefix/include/*" "$packDir/sdl2/include/"
+            Copy-Item -Force "$sdlPrefix/lib/libSDL2-2.0.0.dylib" "$packDir/sdl2/lib/libSDL2-2.0.0.dylib"
+            chmod u+w "$packDir/sdl2/lib/libSDL2-2.0.0.dylib"
+            install_name_tool -id "@rpath/libSDL2-2.0.0.dylib" "$packDir/sdl2/lib/libSDL2-2.0.0.dylib"
+            codesign --force --sign - "$packDir/sdl2/lib/libSDL2-2.0.0.dylib"
+            ln -sf "libSDL2-2.0.0.dylib" "$packDir/sdl2/lib/libSDL2.dylib"
+          } else {
+            $gbBin = Get-ChildItem -Path "$gbRepo/build" -Recurse -File | Where-Object { $_.Name -eq "gbrecomp" } | Select-Object -First 1
+            if (-not $gbBin) { throw "gbrecomp binary not found after build!" }
+            Copy-Item -Force $gbBin.FullName "$packDir/gbrecomp"
+            chmod +x "$packDir/gbrecomp"
+
+            Copy-Item -Recurse -Force "/usr/include/SDL2" "$packDir/sdl2/include/SDL2"
+            $sdlSo = (bash -c "ldconfig -p | awk '/libSDL2-2\.0\.so\.0 / && /x86-64/ { print `$NF; exit }'").Trim()
+            if (-not $sdlSo -or -not (Test-Path $sdlSo)) { throw "libSDL2-2.0.so.0 not found!" }
+            Copy-Item -Force $sdlSo "$packDir/sdl2/lib/libSDL2-2.0.so.0"
+            ln -sf "libSDL2-2.0.so.0" "$packDir/sdl2/lib/libSDL2.so"
+          }
+
       - name: Package Archive & Smoke-Test Binary (macOS ARM64)
         if: runner.os == 'macOS'
         run: |
           mkdir -p release-assets dmg-stage zip-stage
+          cp -R gbrecomp-pack "dist/BlueOrb.app/Contents/Resources/gbrecomp"
           xattr -cr "dist/BlueOrb.app"
+          codesign --force --deep --sign - "dist/BlueOrb.app"
           codesign --verify --deep --strict "dist/BlueOrb.app"
           "dist/BlueOrb.app/Contents/MacOS/BlueOrb" --test-pattern --headless 1 --mute
+          ditto -c -k "gbrecomp-pack" "release-assets/BlueOrb-gbrecomp-macos-arm64.zip"
           ditto "dist/BlueOrb.app" "zip-stage/BlueOrb.app"
           cp recomplauncher.json zip-stage/recomplauncher.json
           ditto -c -k "zip-stage" "release-assets/BlueOrb-macOS-AppleSilicon.zip"
@@ -142,7 +218,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          mkdir -p release-assets BlueOrb.AppDir/usr/bin BlueOrb.AppDir/usr/lib
+          mkdir -p release-assets BlueOrb.AppDir/usr/bin BlueOrb.AppDir/usr/lib BlueOrb.AppDir/usr/share
+          cp -a gbrecomp-pack BlueOrb.AppDir/usr/share/gbrecomp
+          (cd gbrecomp-pack && zip -r -q ../release-assets/BlueOrb-gbrecomp-linux-x64.zip .)
           cp dist/BlueOrb/BlueOrb BlueOrb.AppDir/usr/bin/BlueOrb
           chmod +x BlueOrb.AppDir/usr/bin/BlueOrb
           # Bundle runtime-dlopen'd XKB/X11 helper libs so the AppImage runs on minimal Linux systems (AppImageHub / SteamOS)
@@ -214,8 +292,14 @@ jobs:
           if (-not (Test-Path "release-assets\BlueOrb-Windows-x64.exe")) {
             throw "release-assets\BlueOrb-Windows-x64.exe missing after copy!"
           }
-          Compress-Archive -Path ".\dist\BlueOrb\BlueOrb.exe", ".\recomplauncher.json" -DestinationPath "release-assets\BlueOrb-Windows-x64.zip" -Force
-          Get-Item "release-assets\BlueOrb-Windows-x64.*" | Format-List Name, Length
+          if (Test-Path "win-zip-stage") { Remove-Item -Recurse -Force "win-zip-stage" }
+          New-Item -ItemType Directory -Force -Path "win-zip-stage" | Out-Null
+          Copy-Item -Path ".\dist\BlueOrb\BlueOrb.exe" -Destination "win-zip-stage\BlueOrb.exe" -Force
+          Copy-Item -Path ".\recomplauncher.json" -Destination "win-zip-stage\recomplauncher.json" -Force
+          Copy-Item -Recurse -Force "gbrecomp-pack" "win-zip-stage\gbrecomp"
+          Compress-Archive -Path "win-zip-stage\*" -DestinationPath "release-assets\BlueOrb-Windows-x64.zip" -Force
+          Compress-Archive -Path "gbrecomp-pack\*" -DestinationPath "release-assets\BlueOrb-gbrecomp-windows-x64.zip" -Force
+          Get-Item "release-assets\BlueOrb-*" | Format-List Name, Length
 
       - name: Upload Legal Standalone App Artifact
         uses: actions/upload-artifact@v4
@@ -249,7 +333,10 @@ jobs:
             "release-files/BlueOrb-Windows-x64.zip" \
             "release-files/BlueOrb-macOS-AppleSilicon.dmg" \
             "release-files/BlueOrb-macOS-AppleSilicon.zip" \
-            "release-files/BlueOrb-Linux-x86_64.AppImage"; do
+            "release-files/BlueOrb-Linux-x86_64.AppImage" \
+            "release-files/BlueOrb-gbrecomp-windows-x64.zip" \
+            "release-files/BlueOrb-gbrecomp-macos-arm64.zip" \
+            "release-files/BlueOrb-gbrecomp-linux-x64.zip"; do
             if [[ ! -s "$f" ]]; then
               echo "ERROR: Missing or empty release asset: $f" >&2
               exit 1
@@ -331,6 +418,9 @@ jobs:
             release-files/BlueOrb-macOS-AppleSilicon.dmg \
             release-files/BlueOrb-macOS-AppleSilicon.zip \
             release-files/BlueOrb-Linux-x86_64.AppImage \
+            release-files/BlueOrb-gbrecomp-windows-x64.zip \
+            release-files/BlueOrb-gbrecomp-macos-arm64.zip \
+            release-files/BlueOrb-gbrecomp-linux-x64.zip \
             release-files/update-manifest.json \
             recomplauncher.json \
             --repo "${GITHUB_REPOSITORY}" \

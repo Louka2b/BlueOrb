@@ -2052,20 +2052,52 @@ pub fn draw_multi_pokemon_launcher(
                                 _ => {
                                     ui.ctx().request_repaint();
                                     let secs = gb_job.started.elapsed().as_secs();
-                                    let (step_txt, frac) = match &gb_job.stage {
+                                    let (step_txt, frac): (String, f32) = match &gb_job.stage {
+                                        crate::gb_recomp::GbBuildStage::Downloading(what) => (
+                                            if fr {
+                                                format!("Téléchargement ({what})…")
+                                            } else {
+                                                format!("Downloading ({what})…")
+                                            },
+                                            0.12,
+                                        ),
                                         crate::gb_recomp::GbBuildStage::Generating => (
-                                            if fr { "Analyse SM83 & génération du projet C (gb-recompiled)…" } else { "Analyzing SM83 & generating C project (gb-recompiled)…" },
-                                            0.25f32,
+                                            if fr {
+                                                "Analyse SM83 & génération du projet C (gb-recompiled)…".to_owned()
+                                            } else {
+                                                "Analyzing SM83 & generating C project (gb-recompiled)…".to_owned()
+                                            },
+                                            0.28,
                                         ),
                                         crate::gb_recomp::GbBuildStage::Configuring => (
-                                            if fr { "Configuration CMake / Ninja…" } else { "Configuring CMake / Ninja…" },
-                                            0.45f32,
+                                            if fr {
+                                                "Préparation de la compilation…".to_owned()
+                                            } else {
+                                                "Preparing native build…".to_owned()
+                                            },
+                                            0.35,
                                         ),
-                                        crate::gb_recomp::GbBuildStage::Compiling => (
-                                            if fr { "Compilation C native + runtime SDL2/APU…" } else { "Compiling native C + SDL2/APU runtime…" },
-                                            0.75f32,
+                                        crate::gb_recomp::GbBuildStage::Compiling { done, total } => {
+                                            let t = (*total).max(1);
+                                            let p = (*done as f32 / t as f32).clamp(0.0, 1.0);
+                                            (
+                                                if fr {
+                                                    format!("Compilation C/C++ native ({done} / {t})…")
+                                                } else {
+                                                    format!("Compiling native C/C++ units ({done} / {t})…")
+                                                },
+                                                0.30 + p * 0.60,
+                                            )
+                                        }
+                                        crate::gb_recomp::GbBuildStage::Linking => (
+                                            if fr {
+                                                "Édition de liens avec SDL2…".to_owned()
+                                            } else {
+                                                "Linking native executable with SDL2…".to_owned()
+                                            },
+                                            0.94,
                                         ),
-                                        _ => ("", 1.0f32),
+                                        _ => (String::new(), 1.0),
                                     };
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {

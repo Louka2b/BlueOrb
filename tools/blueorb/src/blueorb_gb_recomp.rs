@@ -1,29 +1,65 @@
 //! BlueOrb GB/GBC Static Recompiler Integration — powered by `arcanite24/gb-recompiled` (MIT).
 //!
 //! Translates user-supplied legally dumped `.gb` / `.gbc` ROMs into native C projects
-//! using `gbrecomp`, compiles them via CMake + Ninja (or native CMake generator) into
-//! standalone native executables with full SDL2 video, APU audio, GBC color, MBC1/3/5 + RTC,
-//! battery `.sav` persistence, savestates, and controller support.
+//! using `gbrecomp`, then compiles them directly with BlueOrb's portable Zig C/C++
+//! toolchain (`zig cc` / `zig c++`) and bundled SDL2 into standalone native executables
+//! with full SDL2 video, APU audio, GBC color, MBC1/3/5 + RTC, battery `.sav` persistence,
+//! savestates, and controller support — with ZERO external tools required on Windows,
+//! macOS, or Linux (no CMake, no Ninja, no Visual Studio, no Homebrew, no `libsdl2-dev`).
 //!
 //! Zero copyrighted ROM bytes are stored in the repository or binary.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
-/// Bump whenever the integration layout changes.
-pub const GB_RECOMP_ABI_VERSION: u32 = 11;
+/// Bump whenever the integration layout or runtime compilation flags change.
+pub const GB_RECOMP_ABI_VERSION: u32 = 12;
+
+/// GitHub Release base URL for on-demand `gbrecomp` pack downloads (used by portable single-file builds).
+const GBRECOMP_RELEASE_BASE: &str =
+    "https://github.com/Louka2b/BlueOrb/releases/latest/download";
+
+/// Exact C runtime files from `arcanite24/gb-recompiled/runtime/CMakeLists.txt`.
+const GBRT_C_SOURCES: &[&str] = &[
+    "src/gbrt.c",
+    "src/gbrt_data_mod.c",
+    "src/gbrt_hash.c",
+    "src/gbrt_host_configuration.c",
+    "src/gbrt_port.c",
+    "src/gbrt_presentation.c",
+    "src/gbrt_semantic.c",
+    "src/differential.c",
+    "src/interpreter.c",
+    "src/ppu.c",
+    "src/audio.c",
+    "src/audio_stats.c",
+];
+
+/// Exact C++ runtime + Dear ImGui files from `arcanite24/gb-recompiled/runtime/CMakeLists.txt`.
+const GBRT_CXX_SOURCES: &[&str] = &[
+    "src/platform_sdl.cpp",
+    "vendor/imgui/imgui.cpp",
+    "vendor/imgui/imgui_draw.cpp",
+    "vendor/imgui/imgui_tables.cpp",
+    "vendor/imgui/imgui_widgets.cpp",
+    "vendor/imgui/backends/imgui_impl_sdl2.cpp",
+    "vendor/imgui/backends/imgui_impl_sdlrenderer2.cpp",
+];
 
 #[derive(Clone, Debug)]
 pub enum GbBuildStage {
+    Downloading(String),
     Generating,
     Configuring,
-    Compiling,
+    Compiling { done: usize, total: usize },
+    Linking,
     Done(PathBuf),
     Failed(String),
 }
@@ -34,6 +70,13 @@ pub struct GbBuildJob {
     pub game_name: String,
     pub started: Instant,
     pub stage: GbBuildStage,
+}
+
+#[derive(Clone, Debug)]
+pub struct GbTools {
+    pub bin: PathBuf,
+    pub runtime: PathBuf,
+    pub sdl2: Option<PathBuf>,
 }
 
 static ACTIVE_GB_JOB: OnceLock<Mutex<Option<GbBuildJob>>> = OnceLock::new();
@@ -58,6 +101,19 @@ fn set_job_stage(stage: GbBuildStage) {
             job.stage = stage;
         }
     }
+}
+
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
+        cmd.creation_flags(0x0800_0000);
+        return cmd;
+    }
+    #[allow(unreachable_code)]
+    cmd
 }
 
 pub fn recomp_dir(title_id: u64, base_dir: &Path) -> PathBuf {
@@ -92,50 +148,696 @@ fn rom_sha256_hex(rom: &[u8]) -> String {
     s
 }
 
-/// Locates the bundled or local `gbrecomp` binary and its `runtime/` directory.
-pub fn find_gbrecomp(data_dir: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
+/// Returns the GitHub Release asset name for the current OS/arch `gbrecomp` pack.
+pub fn gbrecomp_pack_name() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some("BlueOrb-gbrecomp-windows-x64.zip"),
+        ("macos", "aarch64") => Some("BlueOrb-gbrecomp-macos-arm64.zip"),
+        ("linux", "x86_64") => Some("BlueOrb-gbrecomp-linux-x64.zip"),
+        _ => None,
+    }
+}
+
+fn has_sdl2_headers(prefix: &Path) -> bool {
+    prefix.join("include/SDL2/SDL.h").is_file() || prefix.join("include/SDL.h").is_file()
+}
+
+fn find_system_sdl2() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        for p in ["/opt/homebrew/opt/sdl2", "/usr/local/opt/sdl2", "/opt/homebrew", "/usr/local"] {
+            let path = PathBuf::from(p);
+            if has_sdl2_headers(&path) && path.join("lib").is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for p in ["/usr", "/usr/local"] {
+            let path = PathBuf::from(p);
+            if has_sdl2_headers(&path) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Locates the bundled, downloaded, or local `gbrecomp` binary, its `runtime/` directory,
+/// and its bundled (or system) `sdl2/` prefix.
+pub fn find_gbrecomp(data_dir: &Path) -> Result<GbTools, String> {
     let exe_name = if cfg!(target_os = "windows") {
         "gbrecomp.exe"
     } else {
         "gbrecomp"
     };
 
-    let mut candidates: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(cur_exe) = std::env::current_exe() {
         if let Some(dir) = cur_exe.parent() {
             // macOS .app bundle: Contents/MacOS/BlueOrb -> Contents/Resources/gbrecomp/
-            let mac_res = dir.join("../Resources/gbrecomp");
-            candidates.push((mac_res.join(exe_name), Some(mac_res.join("runtime"))));
-            // Portable Windows/Linux: next to executable
-            candidates.push((dir.join("gbrecomp").join(exe_name), Some(dir.join("gbrecomp").join("runtime"))));
-            candidates.push((dir.join(exe_name), Some(dir.join("runtime"))));
+            roots.push(dir.join("../Resources/gbrecomp"));
+            // Linux AppImage: usr/bin/BlueOrb -> usr/share/gbrecomp/
+            roots.push(dir.join("../share/gbrecomp"));
+            // Portable Windows/Linux zip: gbrecomp/ next to BlueOrb[.exe]
+            roots.push(dir.join("gbrecomp"));
+            // Direct sibling
+            roots.push(dir.to_path_buf());
         }
     }
-    candidates.push((
-        data_dir.join("tools/gbrecomp").join(exe_name),
-        Some(data_dir.join("tools/gbrecomp/runtime")),
-    ));
-    candidates.push((
-        PathBuf::from("build/recomp_sdk/gb-recompiled/build/bin").join(exe_name),
-        Some(PathBuf::from("build/recomp_sdk/gb-recompiled/runtime")),
-    ));
+    // Auto-downloaded pack in BlueOrb user data dir
+    roots.push(data_dir.join("tools").join("gbrecomp"));
 
-    for (bin, rt) in candidates {
-        if bin.is_file() {
-            let rt_ok = rt.filter(|p| p.is_dir());
-            return Ok((bin, rt_ok));
+    for root in roots {
+        let bin = root.join(exe_name);
+        let runtime = root.join("runtime");
+        if bin.is_file() && runtime.is_dir() {
+            let bundled_sdl = root.join("sdl2");
+            let sdl2 = if has_sdl2_headers(&bundled_sdl) {
+                Some(bundled_sdl)
+            } else {
+                find_system_sdl2()
+            };
+            // On Windows, require bundled SDL2 headers/libs so an incomplete install triggers a clean download
+            if cfg!(windows) && sdl2.is_none() {
+                continue;
+            }
+            return Ok(GbTools { bin, runtime, sdl2 });
         }
     }
-    Err("gbrecomp tool not found. Rebuild BlueOrb with `make fast` or install gb-recompiled.".to_owned())
+
+    // Local developer checkout fallback
+    let dev_bin = PathBuf::from("build/recomp_sdk/gb-recompiled/build/bin").join(exe_name);
+    let dev_rt = PathBuf::from("build/recomp_sdk/gb-recompiled/runtime");
+    if dev_bin.is_file() && dev_rt.is_dir() {
+        let dev_sdl = PathBuf::from("build/recomp_sdk/gb-recompiled/sdl2");
+        let sdl2 = if has_sdl2_headers(&dev_sdl) {
+            Some(dev_sdl)
+        } else {
+            find_system_sdl2()
+        };
+        return Ok(GbTools {
+            bin: dev_bin,
+            runtime: dev_rt,
+            sdl2,
+        });
+    }
+
+    Err("gbrecomp pack not found locally.".to_owned())
+}
+
+/// Ensures `gbrecomp` + `runtime/` + `sdl2/` are present, auto-downloading the official
+/// BlueOrb platform pack from GitHub Releases if needed (e.g. for portable `BlueOrb-Windows-x64.exe`).
+fn ensure_gbrecomp(data_dir: &Path) -> Result<GbTools, String> {
+    if let Ok(tools) = find_gbrecomp(data_dir) {
+        return Ok(tools);
+    }
+
+    let pack_name = gbrecomp_pack_name().ok_or_else(|| {
+        "Automatic GB/GBC toolchain download is not available for this platform.".to_owned()
+    })?;
+
+    set_job_stage(GbBuildStage::Downloading("gbrecomp & SDL2 pack".to_owned()));
+
+    let tools_root = data_dir.join("tools");
+    fs::create_dir_all(&tools_root)
+        .map_err(|e| format!("Failed creating tools directory {}: {e}", tools_root.display()))?;
+
+    let zip_path = tools_root.join(format!("{pack_name}.part"));
+    let unpack_dir = tools_root.join("_gbrecomp_unpack");
+    let final_dir = tools_root.join("gbrecomp");
+    let _ = fs::remove_file(&zip_path);
+    let _ = fs::remove_dir_all(&unpack_dir);
+
+    let url = format!("{GBRECOMP_RELEASE_BASE}/{pack_name}");
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let dl = hidden_command(curl_bin)
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "180",
+            "-o",
+        ])
+        .arg(&zip_path)
+        .arg(&url)
+        .output()
+        .map_err(|e| format!("Failed running {curl_bin} to download {pack_name}: {e}"))?;
+
+    if !dl.status.success() {
+        let _ = fs::remove_file(&zip_path);
+        let err = String::from_utf8_lossy(&dl.stderr);
+        return Err(format!(
+            "Failed downloading GB/GBC toolchain ({pack_name}): {}",
+            err.trim()
+        ));
+    }
+
+    fs::create_dir_all(&unpack_dir)
+        .map_err(|e| format!("Failed creating unpack dir: {e}"))?;
+    extract_zip(&zip_path, &unpack_dir)?;
+    let _ = fs::remove_file(&zip_path);
+
+    // Support both flat archive (gbrecomp[.exe] + runtime/ + sdl2/ at root)
+    // and nested archive (gbrecomp/gbrecomp[.exe] + gbrecomp/runtime/ + gbrecomp/sdl2/)
+    let exe_name = if cfg!(windows) { "gbrecomp.exe" } else { "gbrecomp" };
+    let source_dir = if unpack_dir.join(exe_name).is_file() {
+        unpack_dir.clone()
+    } else if unpack_dir.join("gbrecomp").join(exe_name).is_file() {
+        unpack_dir.join("gbrecomp")
+    } else {
+        let _ = fs::remove_dir_all(&unpack_dir);
+        return Err(format!("Downloaded {pack_name} did not contain {exe_name}"));
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = source_dir.join(exe_name);
+        if let Ok(meta) = fs::metadata(&bin) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = fs::set_permissions(&bin, perms);
+        }
+    }
+
+    if final_dir.exists() {
+        let _ = fs::remove_dir_all(&final_dir);
+    }
+    if fs::rename(&source_dir, &final_dir).is_err() {
+        copy_dir_all(&source_dir, &final_dir)?;
+    }
+    let _ = fs::remove_dir_all(&unpack_dir);
+
+    find_gbrecomp(data_dir)
+}
+
+fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // Windows 10/11 ships with bsdtar (`tar.exe`) which extracts .zip natively and fast
+        let tar_ok = hidden_command("tar.exe")
+            .arg("-xf")
+            .arg(zip_path)
+            .arg("-C")
+            .arg(dest)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if tar_ok {
+            return Ok(());
+        }
+        let ps = hidden_command("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!(
+                    "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                    zip_path.display().to_string().replace('\'', "''"),
+                    dest.display().to_string().replace('\'', "''")
+                ),
+            ])
+            .output()
+            .map_err(|e| format!("Failed extracting zip with PowerShell: {e}"))?;
+        if !ps.status.success() {
+            return Err(format!(
+                "Failed extracting zip: {}",
+                String::from_utf8_lossy(&ps.stderr).trim()
+            ));
+        }
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let out = hidden_command("ditto")
+            .args(["-x", "-k"])
+            .arg(zip_path)
+            .arg(dest)
+            .output()
+            .map_err(|e| format!("Failed running ditto: {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let unzip_ok = hidden_command("unzip")
+            .args(["-o", "-q"])
+            .arg(zip_path)
+            .arg("-d")
+            .arg(dest)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if unzip_ok {
+            return Ok(());
+        }
+        let py = hidden_command("python3")
+            .args(["-m", "zipfile", "-e"])
+            .arg(zip_path)
+            .arg(dest)
+            .output()
+            .map_err(|e| format!("Failed extracting zip (neither unzip nor python3 worked): {e}"))?;
+        if !py.status.success() {
+            return Err(format!(
+                "Failed extracting zip: {}",
+                String::from_utf8_lossy(&py.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("Failed creating {}: {e}", dst.display()))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("Failed reading {}: {e}", src.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let sp = entry.path();
+        let dp = dst.join(entry.file_name());
+        if sp.is_dir() {
+            copy_dir_all(&sp, &dp)?;
+        } else {
+            fs::copy(&sp, &dp).map_err(|e| format!("Failed copying {}: {e}", sp.display()))?;
+            #[cfg(unix)]
+            if let Ok(meta) = fs::metadata(&sp) {
+                let _ = fs::set_permissions(&dp, meta.permissions());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ensures BlueOrb's portable Zig compiler is installed (downloads it automatically if missing).
+fn ensure_zig_binary(data_dir: &Path) -> Result<PathBuf, String> {
+    let tools_dir = crate::zig::tools_dir(Some(data_dir))
+        .ok_or_else(|| "Could not determine tools directory for portable Zig".to_owned())?;
+    if let Some(compiler) = crate::zig::installed(&tools_dir) {
+        return Ok(compiler.program);
+    }
+    set_job_stage(GbBuildStage::Downloading("Zig compiler (0%)".to_owned()));
+    let cancel = AtomicBool::new(false);
+    let compiler = crate::zig::download(
+        &tools_dir,
+        &|pct| {
+            let p = (pct.clamp(0.0, 1.0) * 100.0).round() as u32;
+            set_job_stage(GbBuildStage::Downloading(format!("Zig compiler ({p}%)")));
+        },
+        &cancel,
+    )?;
+    Ok(compiler.program)
+}
+
+fn zig_command(zig_bin: &Path, subcmd: &str, data_dir: &Path) -> Command {
+    let mut cmd = hidden_command(zig_bin);
+    cmd.arg(subcmd);
+    let zig_cache = data_dir.join("cache").join("zig");
+    let _ = fs::create_dir_all(&zig_cache);
+    cmd.env("ZIG_GLOBAL_CACHE_DIR", &zig_cache)
+        .env("ZIG_LOCAL_CACHE_DIR", &zig_cache);
+    cmd
+}
+
+fn platform_define() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "-DGB_PLATFORM_MACOS"
+    } else if cfg!(target_os = "windows") {
+        "-DGB_PLATFORM_WINDOWS"
+    } else {
+        "-DGB_PLATFORM_LINUX"
+    }
+}
+
+fn common_compile_flags(runtime_dir: &Path, sdl2_dir: &Path, out_dir: &Path) -> Vec<String> {
+    let mut flags = vec![
+        "-DGB_HAS_SDL2".to_owned(),
+        "-DSDL_MAIN_HANDLED".to_owned(),
+        platform_define().to_owned(),
+        "-w".to_owned(),
+        format!("-I{}", runtime_dir.join("include").display()),
+        format!("-I{}", runtime_dir.join("vendor").join("imgui").display()),
+        format!(
+            "-I{}",
+            runtime_dir.join("vendor").join("imgui").join("backends").display()
+        ),
+        format!("-I{}", sdl2_dir.join("include").display()),
+        format!("-I{}", sdl2_dir.join("include").join("SDL2").display()),
+        format!("-I{}", out_dir.display()),
+    ];
+    #[cfg(not(windows))]
+    {
+        flags.push("-fPIC".to_owned());
+    }
+    flags
+}
+
+struct CompileTask {
+    src: PathBuf,
+    obj: PathBuf,
+    is_cxx: bool,
+    opt_flag: &'static str,
+}
+
+fn compile_units_parallel(
+    zig_bin: &Path,
+    data_dir: &Path,
+    common_flags: &[String],
+    tasks: Vec<CompileTask>,
+) -> Result<Vec<PathBuf>, String> {
+    let total = tasks.len();
+    let mut objs = Vec::with_capacity(total);
+    let mut pending = Vec::new();
+    let mut already_done = 0usize;
+
+    for task in tasks {
+        objs.push(task.obj.clone());
+        if task.obj.is_file() {
+            already_done += 1;
+        } else {
+            pending.push(task);
+        }
+    }
+
+    set_job_stage(GbBuildStage::Compiling {
+        done: already_done,
+        total,
+    });
+
+    if pending.is_empty() {
+        return Ok(objs);
+    }
+
+    let num_workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(pending.len())
+        .max(1);
+
+    let queue = Arc::new(Mutex::new(pending.into_iter()));
+    let done_count = Arc::new(AtomicUsize::new(already_done));
+    let failed = Arc::new(AtomicBool::new(false));
+    let first_err: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let flags_arc = Arc::new(common_flags.to_vec());
+
+    let mut handles = Vec::with_capacity(num_workers);
+    for _ in 0..num_workers {
+        let queue = Arc::clone(&queue);
+        let done_count = Arc::clone(&done_count);
+        let failed = Arc::clone(&failed);
+        let first_err = Arc::clone(&first_err);
+        let flags_arc = Arc::clone(&flags_arc);
+        let zig_bin = zig_bin.to_path_buf();
+        let data_dir = data_dir.to_path_buf();
+
+        handles.push(std::thread::spawn(move || loop {
+            if failed.load(Ordering::Relaxed) {
+                break;
+            }
+            let next_task = {
+                let mut q = match queue.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                q.next()
+            };
+            let Some(task) = next_task else {
+                break;
+            };
+
+            if let Some(parent) = task.obj.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let tmp_obj = task.obj.with_extension("o.tmp");
+            let subcmd = if task.is_cxx { "c++" } else { "cc" };
+            let std_flag = if task.is_cxx { "-std=c++17" } else { "-std=c11" };
+
+            let mut cmd = zig_command(&zig_bin, subcmd, &data_dir);
+            cmd.arg("-c")
+                .arg(task.opt_flag)
+                .arg(std_flag)
+                .args(flags_arc.as_slice())
+                .arg(&task.src)
+                .arg("-o")
+                .arg(&tmp_obj);
+
+            match cmd.output() {
+                Ok(out) if out.status.success() => {
+                    if let Err(e) = fs::rename(&tmp_obj, &task.obj) {
+                        let _ = fs::remove_file(&tmp_obj);
+                        failed.store(true, Ordering::Relaxed);
+                        if let Ok(mut err) = first_err.lock() {
+                            if err.is_none() {
+                                *err = Some(format!(
+                                    "Failed finalizing {}: {e}",
+                                    task.obj.display()
+                                ));
+                            }
+                        }
+                        break;
+                    }
+                    let d = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                    set_job_stage(GbBuildStage::Compiling { done: d, total });
+                }
+                Ok(out) => {
+                    let _ = fs::remove_file(&tmp_obj);
+                    failed.store(true, Ordering::Relaxed);
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let snippet: String = stderr.trim().chars().take(600).collect();
+                    if let Ok(mut err) = first_err.lock() {
+                        if err.is_none() {
+                            *err = Some(format!(
+                                "Failed compiling {}: {}",
+                                task.src.file_name().unwrap_or_default().to_string_lossy(),
+                                snippet
+                            ));
+                        }
+                    }
+                    break;
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp_obj);
+                    failed.store(true, Ordering::Relaxed);
+                    if let Ok(mut err) = first_err.lock() {
+                        if err.is_none() {
+                            *err = Some(format!("Failed spawning zig {subcmd}: {e}"));
+                        }
+                    }
+                    break;
+                }
+            }
+        }));
+    }
+
+    for h in handles {
+        let _ = h.join();
+    }
+
+    if let Ok(err) = first_err.lock() {
+        if let Some(ref msg) = *err {
+            return Err(msg.clone());
+        }
+    }
+    Ok(objs)
+}
+
+/// Copies bundled runtime SDL2 shared library next to the compiled executable so it launches
+/// cleanly even if BlueOrb is moved or run from an AppImage / portable folder.
+fn stage_sdl2_runtime_lib(sdl2_dir: &Path, build_dir: &Path) {
+    #[cfg(windows)]
+    {
+        for candidate in [
+            sdl2_dir.join("bin").join("SDL2.dll"),
+            sdl2_dir.join("lib").join("SDL2.dll"),
+        ] {
+            if candidate.is_file() {
+                let _ = fs::copy(&candidate, build_dir.join("SDL2.dll"));
+                break;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for name in ["libSDL2-2.0.0.dylib", "libSDL2.dylib"] {
+            let src = sdl2_dir.join("lib").join(name);
+            if src.is_file() {
+                let _ = fs::copy(&src, build_dir.join(name));
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for name in ["libSDL2-2.0.so.0", "libSDL2.so"] {
+            let src = sdl2_dir.join("lib").join(name);
+            if src.is_file() {
+                let _ = fs::copy(&src, build_dir.join(name));
+            }
+        }
+    }
+}
+
+/// Direct zero-CMake compilation using portable Zig (`zig cc` / `zig c++`) + bundled SDL2.
+fn compile_with_zig(
+    zig_bin: &Path,
+    tools: &GbTools,
+    sdl2_dir: &Path,
+    out_dir: &Path,
+    build_dir: &Path,
+    exe_out: &Path,
+    recomp_base_dir: &Path,
+    data_dir: &Path,
+) -> Result<(), String> {
+    fs::create_dir_all(build_dir)
+        .map_err(|e| format!("Failed creating build dir {}: {e}", build_dir.display()))?;
+
+    let rt_obj_dir = recomp_base_dir
+        .join("gb_recomp")
+        .join(format!("_runtime_objs_v{GB_RECOMP_ABI_VERSION}"));
+    let game_obj_dir = build_dir.join("objs");
+    fs::create_dir_all(&rt_obj_dir).map_err(|e| format!("Failed creating runtime obj dir: {e}"))?;
+    fs::create_dir_all(&game_obj_dir).map_err(|e| format!("Failed creating game obj dir: {e}"))?;
+
+    let mut tasks = Vec::new();
+
+    // 1. Runtime C sources (cached once across all GB/GBC games!)
+    for rel in GBRT_C_SOURCES {
+        let src = tools.runtime.join(rel);
+        if src.is_file() {
+            let stem = rel.replace('/', "_").replace(".c", "");
+            tasks.push(CompileTask {
+                src,
+                obj: rt_obj_dir.join(format!("{stem}.o")),
+                is_cxx: false,
+                opt_flag: "-O2",
+            });
+        }
+    }
+
+    // 2. Runtime C++ + Dear ImGui sources (cached once across all GB/GBC games!)
+    for rel in GBRT_CXX_SOURCES {
+        let src = tools.runtime.join(rel);
+        if src.is_file() {
+            let stem = rel.replace('/', "_").replace(".cpp", "");
+            tasks.push(CompileTask {
+                src,
+                obj: rt_obj_dir.join(format!("{stem}.o")),
+                is_cxx: true,
+                opt_flag: "-O2",
+            });
+        }
+    }
+
+    // 3. Generated game C files in out_dir
+    let mut gen_c_files: Vec<PathBuf> = fs::read_dir(out_dir)
+        .map_err(|e| format!("Failed reading generated C dir {}: {e}", out_dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+        })
+        .collect();
+    gen_c_files.sort();
+
+    if gen_c_files.is_empty() {
+        return Err(format!(
+            "gbrecomp did not generate any .c files in {}",
+            out_dir.display()
+        ));
+    }
+
+    for src in gen_c_files {
+        let stem = src
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        tasks.push(CompileTask {
+            src,
+            obj: game_obj_dir.join(format!("{stem}.o")),
+            is_cxx: false,
+            opt_flag: "-O1",
+        });
+    }
+
+    let common_flags = common_compile_flags(&tools.runtime, sdl2_dir, out_dir);
+    let objs = compile_units_parallel(zig_bin, data_dir, &common_flags, tasks)?;
+
+    // 4. Link all object files + SDL2 into final native executable
+    set_job_stage(GbBuildStage::Linking);
+    let tmp_exe = exe_out.with_extension(if cfg!(windows) { "exe.tmp" } else { "tmp" });
+    let mut link = zig_command(zig_bin, "c++", data_dir);
+    for obj in &objs {
+        link.arg(obj);
+    }
+    link.arg("-o").arg(&tmp_exe);
+
+    let sdl_lib_dir = sdl2_dir.join("lib");
+    if sdl_lib_dir.is_dir() {
+        link.arg(format!("-L{}", sdl_lib_dir.display()));
+    }
+    link.arg("-lSDL2");
+
+    #[cfg(windows)]
+    {
+        link.arg("-mwindows");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        link.args(["-lm", "-lpthread"]);
+        link.arg("-Wl,-rpath,@executable_path");
+        if sdl_lib_dir.is_dir() {
+            link.arg(format!("-Wl,-rpath,{}", sdl_lib_dir.display()));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        link.args(["-lm", "-lpthread", "-ldl"]);
+        link.arg("-Wl,-rpath,$ORIGIN");
+        if sdl_lib_dir.is_dir() {
+            link.arg(format!("-Wl,-rpath,{}", sdl_lib_dir.display()));
+        }
+    }
+
+    let link_out = link
+        .output()
+        .map_err(|e| format!("Failed spawning zig c++ linker: {e}"))?;
+    if !link_out.status.success() {
+        let _ = fs::remove_file(&tmp_exe);
+        let stderr = String::from_utf8_lossy(&link_out.stderr);
+        let snippet: String = stderr.trim().chars().take(800).collect();
+        return Err(format!("Linking GB/GBC executable failed: {snippet}"));
+    }
+
+    let _ = fs::remove_file(exe_out);
+    fs::rename(&tmp_exe, exe_out)
+        .map_err(|e| format!("Failed finalizing {}: {e}", exe_out.display()))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(exe_out) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = fs::set_permissions(exe_out, perms);
+        }
+    }
+
+    stage_sdl2_runtime_lib(sdl2_dir, build_dir);
+    Ok(())
 }
 
 fn find_tool(names: &[&str]) -> Option<PathBuf> {
     let extra_dirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
     for name in names {
-        if Command::new(name)
+        if hidden_command(name)
             .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
         {
             return Some(PathBuf::from(name));
         }
@@ -147,6 +849,64 @@ fn find_tool(names: &[&str]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Optional fallback if a local dev machine has CMake + system SDL2 without bundled SDL2.
+fn compile_with_cmake_fallback(out_dir: &Path, build_dir: &Path) -> Result<(), String> {
+    let cmake_bin = find_tool(&["cmake"]).ok_or_else(|| {
+        "Bundled SDL2 not found and CMake is not installed.".to_owned()
+    })?;
+    let ninja_bin = find_tool(&["ninja"]);
+
+    set_job_stage(GbBuildStage::Configuring);
+    let mut cfg_cmd = hidden_command(&cmake_bin);
+    if let Some(ref ninja) = ninja_bin {
+        cfg_cmd
+            .arg("-G")
+            .arg("Ninja")
+            .arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()));
+    }
+    cfg_cmd
+        .arg("-S")
+        .arg(out_dir)
+        .arg("-B")
+        .arg(build_dir)
+        .arg("-DCMAKE_BUILD_TYPE=Release");
+    #[cfg(unix)]
+    {
+        let cur_path = std::env::var("PATH").unwrap_or_default();
+        cfg_cmd.env(
+            "PATH",
+            format!("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{cur_path}"),
+        );
+    }
+    let cfg_out = cfg_cmd
+        .output()
+        .map_err(|e| format!("Failed running cmake configure: {e}"))?;
+    if !cfg_out.status.success() {
+        let err = String::from_utf8_lossy(&cfg_out.stderr);
+        return Err(format!("CMake configure failed: {}", err.trim()));
+    }
+
+    set_job_stage(GbBuildStage::Compiling { done: 0, total: 1 });
+    let mut bld_cmd = hidden_command(&cmake_bin);
+    bld_cmd.arg("--build").arg(build_dir).arg("--parallel");
+    #[cfg(unix)]
+    {
+        let cur_path = std::env::var("PATH").unwrap_or_default();
+        bld_cmd.env(
+            "PATH",
+            format!("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{cur_path}"),
+        );
+    }
+    let bld_out = bld_cmd
+        .output()
+        .map_err(|e| format!("Failed running cmake build: {e}"))?;
+    if !bld_out.status.success() {
+        let err = String::from_utf8_lossy(&bld_out.stderr);
+        return Err(format!("C build failed: {}", err.trim()));
+    }
+    Ok(())
 }
 
 pub fn is_compiled_at(title_id: u64, rom_path: &Path, base_dir: &Path) -> bool {
@@ -179,12 +939,13 @@ pub fn launch_compiled(
     fs::create_dir_all(&save_dir).map_err(|e| format!("Failed creating GB save dir: {e}"))?;
 
     // Migrate any legacy `<TITLE_ID>.sav` into the game's dedicated save folder if none exists yet
-    let has_sav = fs::read_dir(&save_dir)
-        .ok()
-        .is_some_and(|rd| {
-            rd.flatten()
-                .any(|e| e.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sav")))
-        });
+    let has_sav = fs::read_dir(&save_dir).ok().is_some_and(|rd| {
+        rd.flatten().any(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sav"))
+        })
+    });
     if !has_sav {
         let legacy = save_data_dir
             .join("user")
@@ -200,13 +961,37 @@ pub fn launch_compiled(
     if !game_name.is_empty() {
         cmd.env("BLUEORB_GAME_TITLE", game_name);
     }
-    if let Ok((_, Some(rt))) = find_gbrecomp(save_data_dir) {
-        let ctrl_dir = rt.join("controllers");
+    if let Ok(tools) = find_gbrecomp(save_data_dir) {
+        let ctrl_dir = tools.runtime.join("controllers");
         if ctrl_dir.is_dir() {
             cmd.env("BLUEORB_CONTROLLERS_DIR", ctrl_dir);
         }
+        if let Some(ref sdl2) = tools.sdl2 {
+            let sdl_lib = sdl2.join("lib");
+            if sdl_lib.is_dir() {
+                #[cfg(target_os = "linux")]
+                {
+                    let cur = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+                    let val = if cur.is_empty() {
+                        sdl_lib.display().to_string()
+                    } else {
+                        format!("{}:{cur}", sdl_lib.display())
+                    };
+                    cmd.env("LD_LIBRARY_PATH", val);
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let cur = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
+                    let val = if cur.is_empty() {
+                        sdl_lib.display().to_string()
+                    } else {
+                        format!("{}:{cur}", sdl_lib.display())
+                    };
+                    cmd.env("DYLD_LIBRARY_PATH", val);
+                }
+            }
+        }
     }
-    // Ensure Homebrew /usr/local/lib & /opt/homebrew/lib are visible on macOS
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
@@ -215,7 +1000,9 @@ pub fn launch_compiled(
     Ok(())
 }
 
-/// Starts a background `arcanite24/gb-recompiled` build (C generation + CMake + Ninja) and launches when done.
+/// Starts a background `arcanite24/gb-recompiled` build (auto-downloads `gbrecomp` pack &
+/// portable Zig if needed, translates SM83 -> C, compiles directly with `zig cc` / `zig c++`,
+/// and launches the resulting native executable when done).
 pub fn start_background_recompile(
     title_id: u64,
     game_name: String,
@@ -239,16 +1026,13 @@ pub fn start_background_recompile(
             let out_dir = recomp_dir(title_id, &recomp_base_dir);
             let _ = fs::create_dir_all(&out_dir);
 
-            let (gbrecomp_bin, runtime_dir) = find_gbrecomp(&save_data_dir)?;
-            let cmake_bin = find_tool(&["cmake"]).ok_or_else(|| {
-                "cmake not found (install CMake to compile GB/GBC projects).".to_owned()
-            })?;
-            let ninja_bin = find_tool(&["ninja"]);
+            // Stage 0: Ensure gbrecomp + runtime + SDL2 pack is present (bundled or auto-downloaded)
+            let tools = ensure_gbrecomp(&save_data_dir)?;
 
             // Stage 1: Static analysis & C code generation via gbrecomp
             set_job_stage(GbBuildStage::Generating);
             let prefix = format!("gb_{title_id:016X}");
-            let mut gen_cmd = Command::new(&gbrecomp_bin);
+            let mut gen_cmd = hidden_command(&tools.bin);
             gen_cmd
                 .arg(&rom_path)
                 .arg("-o")
@@ -256,10 +1040,9 @@ pub fn start_background_recompile(
                 .arg("--output-prefix")
                 .arg(&prefix)
                 .arg("-j")
-                .arg("0");
-            if let Some(ref rt) = runtime_dir {
-                gen_cmd.arg("--runtime-dir").arg(rt);
-            }
+                .arg("0")
+                .arg("--runtime-dir")
+                .arg(&tools.runtime);
             let gen_out = gen_cmd
                 .output()
                 .map_err(|e| format!("Failed running gbrecomp: {e}"))?;
@@ -268,49 +1051,31 @@ pub fn start_background_recompile(
                 return Err(format!("gbrecomp failed: {}", err.trim()));
             }
 
-            // Stage 2: Configure CMake project
-            set_job_stage(GbBuildStage::Configuring);
+            // Stage 2 & 3: Direct zero-CMake compilation with portable Zig + bundled SDL2
             let build_dir = out_dir.join("build");
-            let mut cfg_cmd = Command::new(&cmake_bin);
-            if let Some(ref ninja) = ninja_bin {
-                cfg_cmd.arg("-G").arg("Ninja").arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()));
-            }
-            cfg_cmd
-                .arg("-S")
-                .arg(&out_dir)
-                .arg("-B")
-                .arg(&build_dir)
-                .arg("-DCMAKE_BUILD_TYPE=Release");
-            // Ensure /opt/homebrew/bin is on PATH so cmake finds sdl2-config/clang cleanly from macOS .app
-            let cur_path = std::env::var("PATH").unwrap_or_default();
-            cfg_cmd.env("PATH", format!("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{cur_path}"));
-            let cfg_out = cfg_cmd
-                .output()
-                .map_err(|e| format!("Failed running cmake configure: {e}"))?;
-            if !cfg_out.status.success() {
-                let err = String::from_utf8_lossy(&cfg_out.stderr);
-                return Err(format!("CMake configure failed: {}", err.trim()));
-            }
-
-            // Stage 3: Compile generated C + SDL2 runtime in parallel
-            set_job_stage(GbBuildStage::Compiling);
-            let mut bld_cmd = Command::new(&cmake_bin);
-            bld_cmd
-                .arg("--build")
-                .arg(&build_dir)
-                .arg("--parallel");
-            bld_cmd.env("PATH", format!("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{cur_path}"));
-            let bld_out = bld_cmd
-                .output()
-                .map_err(|e| format!("Failed running cmake build: {e}"))?;
-            if !bld_out.status.success() {
-                let err = String::from_utf8_lossy(&bld_out.stderr);
-                return Err(format!("C build failed: {}", err.trim()));
-            }
-
             let exe = executable_path(title_id, &recomp_base_dir);
+
+            if let Some(ref sdl2_dir) = tools.sdl2 {
+                let zig_bin = ensure_zig_binary(&save_data_dir)?;
+                compile_with_zig(
+                    &zig_bin,
+                    &tools,
+                    sdl2_dir,
+                    &out_dir,
+                    &build_dir,
+                    &exe,
+                    &recomp_base_dir,
+                    &save_data_dir,
+                )?;
+            } else {
+                compile_with_cmake_fallback(&out_dir, &build_dir)?;
+            }
+
             if !exe.is_file() {
-                return Err(format!("Expected compiled binary not found: {}", exe.display()));
+                return Err(format!(
+                    "Expected compiled binary not found: {}",
+                    exe.display()
+                ));
             }
             let _ = fs::write(out_dir.join("recomp.sha256"), &expected_hash);
             launch_compiled(title_id, &game_name, &recomp_base_dir, &save_data_dir)?;
@@ -332,8 +1097,35 @@ mod tests {
     fn executable_and_save_paths_are_stable() {
         let base = PathBuf::from("/tmp/blueorb_test");
         let exe = executable_path(0xFFFF_0001_0000_0004, &base);
-        assert!(exe.to_string_lossy().contains("gb_recomp/FFFF000100000004/build/gb_FFFF000100000004"));
+        let exe_s = exe.to_string_lossy().replace('\\', "/");
+        assert!(exe_s.contains("gb_recomp/FFFF000100000004/build/gb_FFFF000100000004"));
         let sdir = save_dir_for_title(0xFFFF_0001_0000_0004, &base);
         assert!(sdir.ends_with("user/gb_saves/FFFF000100000004"));
+    }
+
+    #[test]
+    fn platform_pack_and_runtime_sources_are_valid() {
+        assert_eq!(GBRT_C_SOURCES.len(), 12);
+        assert_eq!(GBRT_CXX_SOURCES.len(), 7);
+        assert!(GBRT_CXX_SOURCES.contains(&"src/platform_sdl.cpp"));
+        if matches!(
+            (std::env::consts::OS, std::env::consts::ARCH),
+            ("windows", "x86_64") | ("macos", "aarch64") | ("linux", "x86_64")
+        ) {
+            assert!(gbrecomp_pack_name().is_some());
+        }
+    }
+
+    #[test]
+    fn common_compile_flags_include_sdl2_and_platform_define() {
+        let flags = common_compile_flags(
+            Path::new("/rt"),
+            Path::new("/sdl2"),
+            Path::new("/out"),
+        );
+        assert!(flags.iter().any(|f| f == "-DGB_HAS_SDL2"));
+        assert!(flags.iter().any(|f| f == "-DSDL_MAIN_HANDLED"));
+        assert!(flags.iter().any(|f| f == platform_define()));
+        assert!(flags.iter().any(|f| f.contains("vendor") && f.contains("imgui")));
     }
 }
