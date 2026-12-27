@@ -32,6 +32,9 @@ fast:
 	cp $(ZAKURO_DIR)/target/release/zakuro $(APP_DIST)/Contents/MacOS/BlueOrb
 	mkdir -p $(APP_DIST)/Contents/Resources/gbrecomp
 	if [ -f build/recomp_sdk/gb-recompiled/build/bin/gbrecomp ]; then \
+		if [ -f tools/blueorb/gb_runtime/platform_sdl.cpp ]; then \
+			cp tools/blueorb/gb_runtime/platform_sdl.cpp build/recomp_sdk/gb-recompiled/runtime/src/platform_sdl.cpp; \
+		fi; \
 		cp build/recomp_sdk/gb-recompiled/build/bin/gbrecomp $(APP_DIST)/Contents/Resources/gbrecomp/gbrecomp; \
 		rm -rf $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \
 		cp -R build/recomp_sdk/gb-recompiled/runtime $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \

@@ -691,9 +691,9 @@ impl TransferConflict {
         match *self {
             TransferConflict::IncompatibleSpecies { species } => {
                 if fr {
-                    format!("Espèce #{species:03} (Gen 7 Alola) inexistante en Gen 6 — transfert impossible vers ce jeu.")
+                    format!("Espèce #{species:03} inexistante dans ce jeu — transfert impossible.")
                 } else {
-                    format!("Species #{species:03} (Gen 7 Alola) does not exist in Gen 6 — cannot be transferred to this game.")
+                    format!("Species #{species:03} does not exist in this game — cannot be transferred.")
                 }
             }
             TransferConflict::ExclusiveHeldItem { item_id } => {

@@ -1976,7 +1976,11 @@ pub fn draw_multi_pokemon_launcher(
                 ui.painter().text(
                     Pos2::new(text_x, bank_rect.center().y + 8.0),
                     Align2::LEFT_CENTER,
-                    "Transfer & store Pokémon across all 8 3DS titles",
+                    if fr {
+                        "Transfère & stocke tes Pokémon sur les 15 jeux (GB, GBC & 3DS)"
+                    } else {
+                        "Transfer & store Pokémon across all 15 titles (GB, GBC & 3DS)"
+                    },
                     FontId::proportional(11.0),
                     TEXT_SECONDARY,
                 );
@@ -3013,9 +3017,9 @@ pub fn draw_multi_pokemon_launcher(
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(if fr {
-                                "Choisis le dossier où générer le code C natif et la bibliothèque compilée (.dylib / .dll / .so)."
+                                "Choisis le dossier où générer le projet C natif et l'exécutable compilé."
                             } else {
-                                "Choose where to generate the native C code and compiled library (.dylib / .dll / .so)."
+                                "Choose where to generate the native C project and compiled executable."
                             })
                             .size(12.0)
                             .color(TEXT_SECONDARY),
