@@ -122,6 +122,7 @@
       "name": "Pokémon Bank",
       "console": "3ds",
       "title_id": "00040000000C9B00",
+      "args": ["--pokebank"],
       "inputs": [],
       "opens": "game"
     }

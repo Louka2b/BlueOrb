@@ -2967,6 +2967,15 @@ pub fn draw_multi_pokemon_launcher(
     // Pokémon Bank Modal (PC Boxes <-> Local Bank with backward-transfer conflict resolver)
     let bank_data_dir = crate::storage::active_data_dir()
         .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
+    {
+        static AUTO_OPENED_POKEBANK: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !AUTO_OPENED_POKEBANK.swap(true, std::sync::atomic::Ordering::Relaxed)
+            && std::env::args().any(|a| a == "--pokebank")
+        {
+            crate::pokebank::open_pokebank(&bank_data_dir, selected_tid);
+        }
+    }
     crate::pokebank::draw_pokebank_modal(ui.ctx(), icons, &bank_data_dir, settings.app_language);
 
     // Game Boy Gen 1 AOT C Recompile Folder Picker Modal (same flow as 3DS games)
