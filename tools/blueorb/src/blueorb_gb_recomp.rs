@@ -453,6 +453,11 @@ fn ensure_zig_binary(data_dir: &Path) -> Result<PathBuf, String> {
 fn zig_command(zig_bin: &Path, subcmd: &str, data_dir: &Path) -> Command {
     let mut cmd = hidden_command(zig_bin);
     cmd.arg(subcmd);
+    // Explicitly target MinGW on Windows so portable Zig never depends on a local Visual Studio SDK
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    cmd.args(["-target", "x86_64-windows-gnu"]);
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    cmd.args(["-target", "aarch64-windows-gnu"]);
     let zig_cache = data_dir.join("cache").join("zig");
     let _ = fs::create_dir_all(&zig_cache);
     cmd.env("ZIG_GLOBAL_CACHE_DIR", &zig_cache)
@@ -766,12 +771,22 @@ fn compile_with_zig(
     let objs = compile_units_parallel(zig_bin, data_dir, &common_flags, tasks)?;
 
     // 4. Link all object files + SDL2 into final native executable
+    // Use a response file (@link_objs.rsp) to avoid Windows' 32,767-char CreateProcessW limit!
     set_job_stage(GbBuildStage::Linking);
+    let rsp_path = build_dir.join("link_objs.rsp");
+    let mut rsp_body = String::with_capacity(objs.len() * 96);
+    for obj in &objs {
+        let p = obj.to_string_lossy().replace('\\', "/");
+        rsp_body.push('"');
+        rsp_body.push_str(&p);
+        rsp_body.push_str("\"\n");
+    }
+    fs::write(&rsp_path, &rsp_body)
+        .map_err(|e| format!("Failed writing linker response file: {e}"))?;
+
     let tmp_exe = exe_out.with_extension(if cfg!(windows) { "exe.tmp" } else { "tmp" });
     let mut link = zig_command(zig_bin, "c++", data_dir);
-    for obj in &objs {
-        link.arg(obj);
-    }
+    link.arg(format!("@{}", rsp_path.display()));
     link.arg("-o").arg(&tmp_exe);
 
     let sdl_lib_dir = sdl2_dir.join("lib");
@@ -780,10 +795,9 @@ fn compile_with_zig(
     }
     link.arg("-lSDL2");
 
-    #[cfg(windows)]
-    {
-        link.arg("-mwindows");
-    }
+    // Note: do NOT pass `-mwindows` on Windows! Generated main.c defines `main()` (with
+    // `-DSDL_MAIN_HANDLED`), whereas `-mwindows` requires `WinMain` and fails to link.
+    // Console window suppression on Windows is handled via CREATE_NO_WINDOW at spawn time.
     #[cfg(target_os = "macos")]
     {
         link.args(["-lm", "-lpthread"]);
@@ -956,7 +970,8 @@ pub fn launch_compiled(
         }
     }
 
-    let mut cmd = Command::new(&exe);
+    // On Windows, hide the console window cleanly with CREATE_NO_WINDOW (without needing -mwindows/WinMain)
+    let mut cmd = hidden_command(&exe);
     cmd.arg("--save-dir").arg(&save_dir);
     if !game_name.is_empty() {
         cmd.env("BLUEORB_GAME_TITLE", game_name);
@@ -1083,8 +1098,14 @@ pub fn start_background_recompile(
         })();
 
         match res {
-            Ok(exe) => set_job_stage(GbBuildStage::Done(exe)),
-            Err(err) => set_job_stage(GbBuildStage::Failed(err)),
+            Ok(exe) => {
+                log::info!("[gb_recomp] successfully built and launched {}", exe.display());
+                set_job_stage(GbBuildStage::Done(exe));
+            }
+            Err(err) => {
+                log::error!("[gb_recomp] failed compiling {game_name}: {err}");
+                set_job_stage(GbBuildStage::Failed(err));
+            }
         }
     });
 }
