@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use egui::{Color32, RichText};
 
 pub const BLUE_ORB_BADGE_URL: &str =
-    "https://github.githubassets.com/favicons/favicon-dark.png";
+    "https://cdn.jsdelivr.net/gh/Louka2b/BlueOrb@main/docs/assets/blueorb-icon.png";
 pub const GITHUB_REPO_URL: &str = "https://github.com/Louka2b/BlueOrb";
 /// Built-in official BlueOrb Discord Application ID (zero setup required).
 /// Can also be overridden at build time via `BLUEORB_DISCORD_CLIENT_ID`.
@@ -185,7 +185,7 @@ pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) ->
     };
 
     let state = if !snap.in_game {
-        "3DS Pokémon Library".to_owned()
+        "Pokémon Library (GB · GBC · 3DS)".to_owned()
     } else if snap.party_count > 0 {
         format!("{region} · {} Party Pokémon", snap.party_count)
     } else {
@@ -195,7 +195,22 @@ pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) ->
     let (large_img, large_txt) = if snap.in_game {
         (cover_url, format!("{game_name} — BlueOrb"))
     } else {
-        (BLUE_ORB_BADGE_URL.to_owned(), "BlueOrb — 3DS Pokémon Native AOT".to_owned())
+        (BLUE_ORB_BADGE_URL.to_owned(), "BlueOrb — Pokémon Native AOT".to_owned())
+    };
+
+    let assets_json = if snap.in_game {
+        format!(
+            "\"large_image\":\"{logo}\",\"large_text\":\"{ltxt}\",\"small_image\":\"{badge}\",\"small_text\":\"BlueOrb Native AOT\"",
+            logo = json_escape(&large_img),
+            ltxt = json_escape(&large_txt),
+            badge = json_escape(BLUE_ORB_BADGE_URL),
+        )
+    } else {
+        format!(
+            "\"large_image\":\"{logo}\",\"large_text\":\"{ltxt}\"",
+            logo = json_escape(&large_img),
+            ltxt = json_escape(&large_txt),
+        )
     };
 
     let party_json = if snap.coop_members >= 2 {
@@ -208,12 +223,10 @@ pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) ->
     };
 
     format!(
-        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{\"details\":\"{det}\",\"state\":\"{st}\",\"timestamps\":{{\"start\":{start_epoch}}},\"assets\":{{\"large_image\":\"{logo}\",\"large_text\":\"{ltxt}\",\"small_image\":\"{badge}\",\"small_text\":\"BlueOrb Native AOT\"}},\"buttons\":[{{\"label\":\"BlueOrb on GitHub\",\"url\":\"{repo}\"}}]{party}}}}},\"nonce\":\"{pid}-{start_epoch}\"}}",
+        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{\"details\":\"{det}\",\"state\":\"{st}\",\"timestamps\":{{\"start\":{start_epoch}}},\"assets\":{{{assets}}},\"buttons\":[{{\"label\":\"BlueOrb on GitHub\",\"url\":\"{repo}\"}}]{party}}}}},\"nonce\":\"{pid}-{start_epoch}\"}}",
         det = json_escape(&details),
         st = json_escape(&state),
-        logo = json_escape(&large_img),
-        ltxt = json_escape(&large_txt),
-        badge = json_escape(BLUE_ORB_BADGE_URL),
+        assets = assets_json,
         repo = json_escape(GITHUB_REPO_URL),
         party = party_json,
     )
