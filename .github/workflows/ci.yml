@@ -160,6 +160,7 @@ jobs:
             $sdlRoot = "$sdlUnpack/SDL2-2.30.10/x86_64-w64-mingw32"
             Copy-Item -Recurse -Force "$sdlRoot/include/*" "$packDir/sdl2/include/"
             Copy-Item -Force "$sdlRoot/lib/libSDL2.dll.a" "$packDir/sdl2/lib/"
+            Copy-Item -Force "$sdlRoot/lib/libSDL2.dll.a" "$packDir/sdl2/lib/libSDL2.a"
             New-Item -ItemType Directory -Force -Path "$packDir/sdl2/bin" | Out-Null
             Copy-Item -Force "$sdlRoot/bin/SDL2.dll" "$packDir/sdl2/bin/"
           } elseif ($IsMacOS) {

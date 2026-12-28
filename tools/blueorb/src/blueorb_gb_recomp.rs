@@ -801,10 +801,38 @@ fn compile_with_zig(
     link.arg("-o").arg(&tmp_exe);
 
     let sdl_lib_dir = sdl2_dir.join("lib");
-    if sdl_lib_dir.is_dir() {
-        link.arg(format!("-L{}", sdl_lib_dir.display()));
+    #[cfg(windows)]
+    {
+        // Zig's `-lSDL2` search on Windows only checks `SDL2.dll`, `SDL2.lib`, and `libSDL2.a`,
+        // missing MinGW's `libSDL2.dll.a` import library. Pass the import library explicitly when present.
+        let sdl_bin_dir = sdl2_dir.join("bin");
+        let explicit_lib = [
+            sdl_lib_dir.join("libSDL2.dll.a"),
+            sdl_lib_dir.join("SDL2.lib"),
+            sdl_lib_dir.join("libSDL2.a"),
+            sdl_bin_dir.join("SDL2.dll"),
+        ]
+        .into_iter()
+        .find(|p| p.is_file());
+        if let Some(lib_path) = explicit_lib {
+            link.arg(&lib_path);
+        } else {
+            if sdl_lib_dir.is_dir() {
+                link.arg(format!("-L{}", sdl_lib_dir.display()));
+            }
+            if sdl_bin_dir.is_dir() {
+                link.arg(format!("-L{}", sdl_bin_dir.display()));
+            }
+            link.arg("-lSDL2");
+        }
     }
-    link.arg("-lSDL2");
+    #[cfg(not(windows))]
+    {
+        if sdl_lib_dir.is_dir() {
+            link.arg(format!("-L{}", sdl_lib_dir.display()));
+        }
+        link.arg("-lSDL2");
+    }
 
     // Note: do NOT pass `-mwindows` on Windows! Generated main.c defines `main()` (with
     // `-DSDL_MAIN_HANDLED`), whereas `-mwindows` requires `WinMain` and fails to link.
