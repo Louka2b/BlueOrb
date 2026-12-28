@@ -139,7 +139,18 @@ pub fn save_dir_for_title(title_id: u64, data_dir: &Path) -> PathBuf {
 fn rom_sha256_hex(rom: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(rom);
-    h.update(GB_RECOMP_ABI_VERSION.to_le_bytes());
+    let digest = h.finalize();
+    let mut s = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+fn rom_sha256_with_abi_hex(rom: &[u8], abi: u32) -> String {
+    let mut h = Sha256::new();
+    h.update(rom);
+    h.update(abi.to_le_bytes());
     let digest = h.finalize();
     let mut s = String::with_capacity(digest.len() * 2);
     for b in digest {
@@ -932,10 +943,14 @@ pub fn is_compiled_at(title_id: u64, rom_path: &Path, base_dir: &Path) -> bool {
     let Ok(rom) = fs::read(rom_path) else {
         return false;
     };
-    let expected = rom_sha256_hex(&rom);
-    fs::read_to_string(&hash_path)
-        .ok()
-        .is_some_and(|h| h.trim() == expected)
+    let Ok(stored) = fs::read_to_string(&hash_path) else {
+        return false;
+    };
+    let stored = stored.trim();
+    // Accept pure ROM hash as well as legacy ABI-tagged hashes (v10..=current) so
+    // BlueOrb launcher updates NEVER force unnecessary GB/GBC recompilations.
+    stored == rom_sha256_hex(&rom)
+        || (10..=GB_RECOMP_ABI_VERSION).any(|v| stored == rom_sha256_with_abi_hex(&rom, v))
 }
 
 /// Launches an already-compiled `gb-recompiled` native executable in its own SDL2 window.
