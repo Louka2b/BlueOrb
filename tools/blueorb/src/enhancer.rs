@@ -1242,7 +1242,7 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
     let build_rs = zakuro_crate.join("build.rs");
     if build_rs.exists() {
         let src = read_lf(&build_rs).map_err(|e| e.to_string())?;
-        if !src.contains("C:/Program Files/LLVM/bin/llvm-rc.exe") {
+        if !src.contains("BLUEORB_EMBED_GBRECOMP") {
             let win_icon_hook = r#"
     // BLUEORB_WIN_ICON
     if windows && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -1278,6 +1278,25 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
                     println!("cargo:rustc-link-arg-bins={}", res_file.display());
                 }
             }
+        }
+    }
+
+    // BLUEORB_EMBED_GBRECOMP
+    println!("cargo:rerun-if-env-changed=BLUEORB_EMBED_GBRECOMP_ZIP");
+    if let Ok(out_dir) = std::env::var("OUT_DIR") {
+        let dest = std::path::PathBuf::from(out_dir).join("embedded_gbrecomp.zip");
+        let mut embedded = false;
+        if let Ok(zip_path) = std::env::var("BLUEORB_EMBED_GBRECOMP_ZIP") {
+            let src = std::path::PathBuf::from(zip_path.trim());
+            if src.is_file() {
+                println!("cargo:rerun-if-changed={}", src.display());
+                if std::fs::copy(&src, &dest).is_ok() {
+                    embedded = true;
+                }
+            }
+        }
+        if !embedded {
+            let _ = std::fs::write(&dest, &[]);
         }
     }
 }"#;

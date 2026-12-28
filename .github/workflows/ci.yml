@@ -106,19 +106,6 @@ jobs:
           cargo build --release --manifest-path tools/blueorb/Cargo.toml
           cargo test --release --manifest-path tools/blueorb/Cargo.toml
 
-      - name: Build 100% Legal Zero-ROM Standalone BlueOrb GUI App
-        shell: pwsh
-        env:
-          BLUEORB_DISCORD_CLIENT_ID: ${{ vars.BLUEORB_DISCORD_CLIENT_ID }}
-          GITHUB_SHA: ${{ github.sha }}
-        run: |
-          if ($IsWindows) {
-            & ".\tools\blueorb\target\release\blueorb.exe" release
-          } else {
-            & "./tools/blueorb/target/release/blueorb" release
-          }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Build & Stage GB/GBC Recompiler Pack (gbrecomp + runtime + SDL2)
         shell: pwsh
         run: |
@@ -163,6 +150,12 @@ jobs:
             Copy-Item -Force "$sdlRoot/lib/libSDL2.dll.a" "$packDir/sdl2/lib/libSDL2.a"
             New-Item -ItemType Directory -Force -Path "$packDir/sdl2/bin" | Out-Null
             Copy-Item -Force "$sdlRoot/bin/SDL2.dll" "$packDir/sdl2/bin/"
+
+            # Embed the full gbrecomp + runtime + SDL2 pack inside BlueOrb-Windows-x64.exe
+            $embedZip = (Resolve-Path ".").Path + "\gbrecomp-embed-win.zip"
+            if (Test-Path $embedZip) { Remove-Item -Force $embedZip }
+            Compress-Archive -Path "$packDir\*" -DestinationPath $embedZip -Force
+            "BLUEORB_EMBED_GBRECOMP_ZIP=$embedZip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           } elseif ($IsMacOS) {
             $gbBin = Get-ChildItem -Path "$gbRepo/build" -Recurse -File | Where-Object { $_.Name -eq "gbrecomp" } | Select-Object -First 1
             if (-not $gbBin) { throw "gbrecomp binary not found after build!" }
@@ -189,6 +182,19 @@ jobs:
             Copy-Item -Force $sdlSo "$packDir/sdl2/lib/libSDL2-2.0.so.0"
             ln -sf "libSDL2-2.0.so.0" "$packDir/sdl2/lib/libSDL2.so"
           }
+
+      - name: Build 100% Legal Zero-ROM Standalone BlueOrb GUI App
+        shell: pwsh
+        env:
+          BLUEORB_DISCORD_CLIENT_ID: ${{ vars.BLUEORB_DISCORD_CLIENT_ID }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          if ($IsWindows) {
+            & ".\tools\blueorb\target\release\blueorb.exe" release
+          } else {
+            & "./tools/blueorb/target/release/blueorb" release
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Archive & Smoke-Test Binary (macOS ARM64)
         if: runner.os == 'macOS'

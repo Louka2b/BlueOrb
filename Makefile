@@ -38,6 +38,16 @@ fast:
 		cp build/recomp_sdk/gb-recompiled/build/bin/gbrecomp $(APP_DIST)/Contents/Resources/gbrecomp/gbrecomp; \
 		rm -rf $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \
 		cp -R build/recomp_sdk/gb-recompiled/runtime $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \
+		if [ -d /opt/homebrew/opt/sdl2/include ] && [ -f /opt/homebrew/opt/sdl2/lib/libSDL2-2.0.0.dylib ]; then \
+			rm -rf $(APP_DIST)/Contents/Resources/gbrecomp/sdl2; \
+			mkdir -p $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/include $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib; \
+			cp -R /opt/homebrew/opt/sdl2/include/* $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/include/; \
+			cp /opt/homebrew/opt/sdl2/lib/libSDL2-2.0.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
+			chmod u+w $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
+			install_name_tool -id "@rpath/libSDL2-2.0.0.dylib" $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
+			codesign --force --sign - $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
+			ln -sf libSDL2-2.0.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2.dylib; \
+		fi; \
 	fi
 	xattr -cr $(APP_DIST)
 	codesign --force --deep --sign - $(APP_DIST)

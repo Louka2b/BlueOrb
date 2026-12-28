@@ -24,9 +24,14 @@ use sha2::{Digest, Sha256};
 /// Never bump on launcher/UI/3DS-only updates.
 pub const GB_RECOMP_ABI_VERSION: u32 = 12;
 
-/// GitHub Release base URL for on-demand `gbrecomp` pack downloads (used by portable single-file builds).
+/// GitHub Release base URL for on-demand `gbrecomp` pack downloads (fallback if not bundled/embedded).
 const GBRECOMP_RELEASE_BASE: &str =
     "https://github.com/Louka2b/BlueOrb/releases/latest/download";
+
+/// Embedded `gbrecomp` + `runtime/` + `sdl2/` zip archive (populated in single-file builds like
+/// `BlueOrb-Windows-x64.exe` so GB/GBC compilation works 100% offline with zero extra downloads).
+const EMBEDDED_GBRECOMP_ZIP: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/embedded_gbrecomp.zip"));
 
 /// Exact C runtime files from `arcanite24/gb-recompiled/runtime/CMakeLists.txt`.
 const GBRT_C_SOURCES: &[&str] = &[
@@ -249,9 +254,90 @@ pub fn find_gbrecomp(data_dir: &Path) -> Result<GbTools, String> {
     Err("gbrecomp pack not found locally.".to_owned())
 }
 
-/// Ensures `gbrecomp` + `runtime/` + `sdl2/` are present, auto-downloading the official
-/// BlueOrb platform pack from GitHub Releases if needed (e.g. for portable `BlueOrb-Windows-x64.exe`).
+/// Ensures `gbrecomp` + `runtime/` + `sdl2/` are present.
+/// Prefers bundled app resources (`Contents/Resources/gbrecomp`, `usr/share/gbrecomp`, `./gbrecomp`),
+/// then extracts the embedded archive inside the executable (Windows single-file `.exe`),
+/// and only falls back to GitHub Releases if neither is present.
 fn ensure_gbrecomp(data_dir: &Path) -> Result<GbTools, String> {
+    let exe_name = if cfg!(target_os = "windows") { "gbrecomp.exe" } else { "gbrecomp" };
+
+    // 1. If a bundle ships directly beside/inside the app (.app / .AppImage / portable zip), use it immediately.
+    if let Ok(cur_exe) = std::env::current_exe() {
+        if let Some(dir) = cur_exe.parent() {
+            for rel in ["../Resources/gbrecomp", "../share/gbrecomp", "gbrecomp"] {
+                let root = dir.join(rel);
+                if root.join(exe_name).is_file() && root.join("runtime").is_dir() {
+                    return find_gbrecomp(data_dir);
+                }
+            }
+        }
+    }
+
+    // 2. If the executable itself embeds `gbrecomp` + `runtime/` + `sdl2/`, extract it offline into
+    // `data_dir/tools/gbrecomp` (and automatically refresh whenever BlueOrb is updated with a new pack).
+    if !EMBEDDED_GBRECOMP_ZIP.is_empty() {
+        let tools_root = data_dir.join("tools");
+        let final_dir = tools_root.join("gbrecomp");
+        let stamp_file = final_dir.join(".pack.sha256");
+        let wanted_stamp = {
+            let mut h = Sha256::new();
+            h.update(EMBEDDED_GBRECOMP_ZIP);
+            let d = h.finalize();
+            let mut s = String::with_capacity(d.len() * 2);
+            for b in d {
+                let _ = write!(&mut s, "{b:02x}");
+            }
+            s
+        };
+        let up_to_date = final_dir.join(exe_name).is_file()
+            && final_dir.join("runtime").is_dir()
+            && fs::read_to_string(&stamp_file)
+                .ok()
+                .is_some_and(|s| s.trim() == wanted_stamp);
+        if !up_to_date {
+            set_job_stage(GbBuildStage::Downloading("Extracting bundled gbrecomp".to_owned()));
+            fs::create_dir_all(&tools_root)
+                .map_err(|e| format!("Failed creating tools directory {}: {e}", tools_root.display()))?;
+            let zip_path = tools_root.join("_embedded_gbrecomp.zip");
+            let unpack_dir = tools_root.join("_gbrecomp_unpack");
+            let _ = fs::remove_file(&zip_path);
+            let _ = fs::remove_dir_all(&unpack_dir);
+            fs::write(&zip_path, EMBEDDED_GBRECOMP_ZIP)
+                .map_err(|e| format!("Failed writing embedded gbrecomp archive: {e}"))?;
+            fs::create_dir_all(&unpack_dir)
+                .map_err(|e| format!("Failed creating unpack dir: {e}"))?;
+            extract_zip(&zip_path, &unpack_dir)?;
+            let _ = fs::remove_file(&zip_path);
+            let source_dir = if unpack_dir.join(exe_name).is_file() {
+                unpack_dir.clone()
+            } else if unpack_dir.join("gbrecomp").join(exe_name).is_file() {
+                unpack_dir.join("gbrecomp")
+            } else {
+                let _ = fs::remove_dir_all(&unpack_dir);
+                return Err(format!("Embedded gbrecomp archive did not contain {exe_name}"));
+            };
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let bin = source_dir.join(exe_name);
+                if let Ok(meta) = fs::metadata(&bin) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o755);
+                    let _ = fs::set_permissions(&bin, perms);
+                }
+            }
+            if final_dir.exists() {
+                let _ = fs::remove_dir_all(&final_dir);
+            }
+            if fs::rename(&source_dir, &final_dir).is_err() {
+                copy_dir_all(&source_dir, &final_dir)?;
+            }
+            let _ = fs::remove_dir_all(&unpack_dir);
+            let _ = fs::write(&stamp_file, &wanted_stamp);
+        }
+        return find_gbrecomp(data_dir);
+    }
+
     if let Ok(tools) = find_gbrecomp(data_dir) {
         return Ok(tools);
     }
