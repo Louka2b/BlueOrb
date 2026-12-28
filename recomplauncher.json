@@ -341,7 +341,7 @@
         { "label": "1440p", "set": { "resolution": "5" } },
         { "label": "4K", "set": { "resolution": "8" } }
       ],
-      "defaults": { "resolution": "5" }
+      "defaults": { "resolution": "4" }
     },
     {
       "id": "aspect",

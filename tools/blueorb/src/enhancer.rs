@@ -1355,7 +1355,7 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
             );
             src = src.replace(
                 "            games: None,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 3,",
-                "            games: None,\n            blueorb_rom: None,\n            blueorb_rom_as: None,\n            blueorb_rom_or: None,\n            blueorb_update: None,\n            blueorb_library_roms: std::collections::BTreeMap::new(),\n            blueorb_library_updates: std::collections::BTreeMap::new(),\n            selected_title_id: 0,\n            app_language: 0,\n            fetch_boxart_covers: true,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 5,",
+                "            games: None,\n            blueorb_rom: None,\n            blueorb_rom_as: None,\n            blueorb_rom_or: None,\n            blueorb_update: None,\n            blueorb_library_roms: std::collections::BTreeMap::new(),\n            blueorb_library_updates: std::collections::BTreeMap::new(),\n            selected_title_id: 0,\n            app_language: 0,\n            fetch_boxart_covers: true,\n            language: Language::English,\n            renderer: Renderer::Vulkan,\n            hardware_rasterizer: true,\n            resolution: 4,",
             );
             src = src.replace(
                 "            filter: Filter::Smooth,",
