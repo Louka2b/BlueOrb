@@ -57,6 +57,8 @@ pub const ACCENT_CYAN: Color32 = SAPPHIRE_LIGHT;
 pub const GLASS_FILL: Color32 = rgba(28, 30, 38, 224);
 pub const GLASS_BORDER: Color32 = rgba(255, 255, 255, 30);
 pub const FEEDBACK_DISCORD: &str = "louka2b";
+/// 3DS recompilation ABI version. ONLY bump when 3DS recompiler output, ROM mods,
+/// or core runtime ABI changes require recompiling existing 3DS games (never on UI/launcher/GB updates).
 pub const BLUEORB_RECOMP_VERSION: u32 = 10;
 
 const PNG_STEAM_DECK: &[u8] = include_bytes!("controllers/steam_deck.png");

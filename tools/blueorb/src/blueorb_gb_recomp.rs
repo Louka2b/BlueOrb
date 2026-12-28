@@ -19,7 +19,9 @@ use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
-/// Bump whenever the integration layout or runtime compilation flags change.
+/// GB/GBC recompilation ABI version. ONLY bump when `gbrecomp` or the GB/GBC runtime
+/// (`platform_sdl.cpp`, flags, etc.) actually changes and requires recompiling existing GB/GBC games.
+/// Never bump on launcher/UI/3DS-only updates.
 pub const GB_RECOMP_ABI_VERSION: u32 = 12;
 
 /// GitHub Release base URL for on-demand `gbrecomp` pack downloads (used by portable single-file builds).
@@ -139,18 +141,7 @@ pub fn save_dir_for_title(title_id: u64, data_dir: &Path) -> PathBuf {
 fn rom_sha256_hex(rom: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(rom);
-    let digest = h.finalize();
-    let mut s = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        let _ = write!(&mut s, "{b:02x}");
-    }
-    s
-}
-
-fn rom_sha256_with_abi_hex(rom: &[u8], abi: u32) -> String {
-    let mut h = Sha256::new();
-    h.update(rom);
-    h.update(abi.to_le_bytes());
+    h.update(GB_RECOMP_ABI_VERSION.to_le_bytes());
     let digest = h.finalize();
     let mut s = String::with_capacity(digest.len() * 2);
     for b in digest {
@@ -974,11 +965,9 @@ pub fn is_compiled_at(title_id: u64, rom_path: &Path, base_dir: &Path) -> bool {
     let Ok(stored) = fs::read_to_string(&hash_path) else {
         return false;
     };
-    let stored = stored.trim();
-    // Accept pure ROM hash as well as legacy ABI-tagged hashes (v10..=current) so
-    // BlueOrb launcher updates NEVER force unnecessary GB/GBC recompilations.
-    stored == rom_sha256_hex(&rom)
-        || (10..=GB_RECOMP_ABI_VERSION).any(|v| stored == rom_sha256_with_abi_hex(&rom, v))
+    // Matches ROM bytes + GB_RECOMP_ABI_VERSION: stays cached across unrelated BlueOrb updates,
+    // and automatically recompiles when GB_RECOMP_ABI_VERSION is bumped for GB/GBC runtime changes.
+    stored.trim() == rom_sha256_hex(&rom)
 }
 
 /// Launches an already-compiled `gb-recompiled` native executable in its own SDL2 window.
