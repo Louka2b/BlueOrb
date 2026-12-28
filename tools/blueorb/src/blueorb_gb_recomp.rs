@@ -1128,8 +1128,23 @@ pub fn launch_compiled(
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
-    cmd.spawn()
+    let child = cmd
+        .spawn()
         .map_err(|e| format!("Failed to launch {}: {e}", exe.display()))?;
+    // Keep Discord Rich Presence active while the standalone GB/GBC executable runs
+    // (the launcher exits right after launching the game).
+    if let Ok(cur_exe) = std::env::current_exe() {
+        let _ = hidden_command(cur_exe)
+            .args([
+                "--gb-rpc",
+                &child.id().to_string(),
+                &format!("{title_id:016X}"),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
     Ok(())
 }
 

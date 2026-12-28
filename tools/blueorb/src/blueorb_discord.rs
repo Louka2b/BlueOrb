@@ -98,8 +98,11 @@ impl DiscordRpcRuntime {
             });
         }
 
+        let major_change = self.last_snapshot.as_ref().is_none_or(|prev| {
+            prev.in_game != snap.in_game || prev.title_id != snap.title_id
+        });
         if self.last_snapshot.as_ref() != Some(&snap)
-            && self.last_sent.elapsed() >= Duration::from_secs(4)
+            && (major_change || self.last_sent.elapsed() >= Duration::from_secs(4))
         {
             self.last_snapshot = Some(snap.clone());
             self.last_sent = Instant::now();
@@ -161,20 +164,33 @@ fn json_escape(input: &str) -> String {
     out
 }
 
-fn game_rpc_meta(title_id: Option<u64>) -> (&'static str, &'static str, String) {
+fn game_rpc_meta(title_id: Option<u64>) -> (&'static str, &'static str, String, bool) {
     let tid = title_id.unwrap_or(crate::launcher_ui::TITLE_AS);
     let spec = crate::launcher_ui::spec_for_title(tid);
+    let is_gb = crate::launcher_ui::is_gb_gen1_title(tid);
     let region = match tid {
+        0xFFFF_0001_0000_0001..=0xFFFF_0001_0000_0004 => "Kanto",
+        0xFFFF_0002_0000_0001..=0xFFFF_0002_0000_0003 => "Johto",
         crate::launcher_ui::TITLE_X | crate::launcher_ui::TITLE_Y => "Kalos",
         crate::launcher_ui::TITLE_AS | crate::launcher_ui::TITLE_OR => "Hoenn",
         _ => "Alola",
     };
-    let cover_url = format!("https://art.gametdb.com/3ds/coverM/US/{}.jpg", spec.gametdb_code);
-    (spec.full_name, region, cover_url)
+    let cover_url = crate::launcher_ui::cover_url_for_spec(spec)
+        .unwrap_or_else(|| BLUE_ORB_BADGE_URL.to_owned());
+    (spec.full_name, region, cover_url, is_gb)
 }
 
 pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) -> String {
-    let (game_name, region, cover_url) = game_rpc_meta(snap.title_id);
+    build_activity_payload_with_nonce(pid, start_epoch, snap, &format!("{pid}-{start_epoch}"))
+}
+
+fn build_activity_payload_with_nonce(
+    pid: u32,
+    start_epoch: u64,
+    snap: &RpcSnapshot,
+    nonce: &str,
+) -> String {
+    let (game_name, region, cover_url, is_gb) = game_rpc_meta(snap.title_id);
 
     let details = if !snap.in_game {
         "In BlueOrb Launcher".to_owned()
@@ -188,6 +204,8 @@ pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) ->
         "Pokémon Library (GB · GBC · 3DS)".to_owned()
     } else if snap.party_count > 0 {
         format!("{region} · {} Party Pokémon", snap.party_count)
+    } else if is_gb {
+        format!("{region} · Native AOT")
     } else {
         format!("{region} · Native HD & Ultrawide")
     };
@@ -223,12 +241,13 @@ pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) ->
     };
 
     format!(
-        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{\"details\":\"{det}\",\"state\":\"{st}\",\"timestamps\":{{\"start\":{start_epoch}}},\"assets\":{{{assets}}},\"buttons\":[{{\"label\":\"BlueOrb on GitHub\",\"url\":\"{repo}\"}}]{party}}}}},\"nonce\":\"{pid}-{start_epoch}\"}}",
+        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{\"details\":\"{det}\",\"state\":\"{st}\",\"timestamps\":{{\"start\":{start_epoch}}},\"assets\":{{{assets}}},\"buttons\":[{{\"label\":\"BlueOrb on GitHub\",\"url\":\"{repo}\"}}]{party}}}}},\"nonce\":\"{nonce}\"}}",
         det = json_escape(&details),
         st = json_escape(&state),
         assets = assets_json,
         repo = json_escape(GITHUB_REPO_URL),
         party = party_json,
+        nonce = json_escape(nonce),
     )
 }
 
@@ -311,6 +330,7 @@ fn rpc_worker_loop(rx: std::sync::mpsc::Receiver<RpcMsg>, state: Arc<Mutex<RpcCo
     let mut latest_snap = RpcSnapshot::default();
     let mut conn: Option<IpcStream> = None;
     let mut dirty = false;
+    let mut seq: u64 = 0;
 
     loop {
         match rx.recv_timeout(Duration::from_secs(3)) {
@@ -385,7 +405,9 @@ fn rpc_worker_loop(rx: std::sync::mpsc::Receiver<RpcMsg>, state: Arc<Mutex<RpcCo
 
         if let Some(stream) = &mut conn {
             if dirty {
-                let activity = build_activity_payload(pid, start_epoch, &latest_snap);
+                seq = seq.wrapping_add(1);
+                let nonce = format!("{pid}-{start_epoch}-{seq}");
+                let activity = build_activity_payload_with_nonce(pid, start_epoch, &latest_snap, &nonce);
                 if ipc_send_and_drain(stream, 1, &activity) {
                     dirty = false;
                     if let Ok(mut s) = state.lock() {
@@ -404,6 +426,99 @@ fn rpc_worker_loop(rx: std::sync::mpsc::Receiver<RpcMsg>, state: Arc<Mutex<RpcCo
             *s = RpcConnectionState::Unavailable;
         }
     }
+}
+
+#[cfg(unix)]
+fn is_process_alive(pid: u32) -> bool {
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let res = unsafe { kill(pid as i32, 0) };
+    if res == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(1) // EPERM
+}
+
+#[cfg(windows)]
+fn is_process_alive(pid: u32) -> bool {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(handle: *mut std::ffi::c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code: u32 = 0;
+        let ok = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        ok && code == STILL_ACTIVE
+    }
+}
+
+/// Headless CLI mode `--gb-rpc <child_pid> <title_id_hex>`: keeps Discord Rich Presence alive
+/// while a standalone GB/GBC executable is running (after the BlueOrb launcher closes), with
+/// zero GUI window and zero Dock icon, exiting automatically when the game closes.
+pub fn maybe_run_gb_rpc_watcher_from_args() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(pos) = args.iter().position(|a| a == "--gb-rpc") else {
+        return false;
+    };
+    let Some(child_pid) = args.get(pos + 1).and_then(|s| s.parse::<u32>().ok()) else {
+        return true;
+    };
+    let Some(title_id) = args
+        .get(pos + 2)
+        .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+    else {
+        return true;
+    };
+
+    let settings = crate::settings::Settings::load();
+    if !settings.discord_rpc {
+        return true;
+    }
+    let client_id = resolved_client_id(&settings.discord_client_id);
+    if client_id.is_empty() {
+        return true;
+    }
+
+    let start_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let snap = RpcSnapshot {
+        in_game: true,
+        title_id: Some(title_id),
+        ..Default::default()
+    };
+
+    let mut conn: Option<IpcStream> = None;
+    let mut seq: u64 = 0;
+    while is_process_alive(child_pid) {
+        if conn.is_none() {
+            if let Some(mut stream) = connect_discord_ipc() {
+                let handshake = format!("{{\"v\":1,\"client_id\":\"{}\"}}", json_escape(&client_id));
+                if ipc_send_and_drain(&mut stream, 0, &handshake) {
+                    seq = seq.wrapping_add(1);
+                    let nonce = format!("{child_pid}-{start_epoch}-{seq}");
+                    let activity =
+                        build_activity_payload_with_nonce(child_pid, start_epoch, &snap, &nonce);
+                    if ipc_send_and_drain(&mut stream, 1, &activity) {
+                        conn = Some(stream);
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    drop(conn);
+    true
 }
 
 /// Renders the Discord Rich Presence configuration card inside `Esc -> System & Cheats`.

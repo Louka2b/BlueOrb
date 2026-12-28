@@ -1238,6 +1238,22 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
     let zakuro_crate = zakuro_repo.join("crates").join("zakuro");
     let zakuro_src = zakuro_crate.join("src");
 
+    // Wire --gb-rpc headless Discord Rich Presence watcher before winit initializes
+    {
+        let lib_rs = zakuro_src.join("lib.rs");
+        if lib_rs.exists() {
+            let mut src = read_lf(&lib_rs).map_err(|e| e.to_string())?;
+            if !src.contains("maybe_run_gb_rpc_watcher_from_args") {
+                src = src.replacen(
+                    "pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {\n    report::init();",
+                    "pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {\n    if discord::maybe_run_gb_rpc_watcher_from_args() {\n        return;\n    }\n    report::init();",
+                    1,
+                );
+                fs::write(&lib_rs, src).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
     // 4a-bis. `build.rs` : embed AppIcon.ico into BlueOrb.exe on Windows MSVC when llvm-rc / rc is available
     let build_rs = zakuro_crate.join("build.rs");
     if build_rs.exists() {

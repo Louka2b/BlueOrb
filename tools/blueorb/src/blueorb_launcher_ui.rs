@@ -992,7 +992,7 @@ pub fn clear_cover_cache() {
     COVER_CACHE_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
-fn cover_url_for_spec(spec: &PokemonTitleSpec) -> Option<String> {
+pub fn cover_url_for_spec(spec: &PokemonTitleSpec) -> Option<String> {
     if !spec.wip && !spec.gametdb_code.is_empty() {
         return Some(format!("https://art.gametdb.com/3ds/coverM/US/{}.jpg", spec.gametdb_code));
     }
