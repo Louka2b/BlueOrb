@@ -2617,9 +2617,11 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
 
             begin_card("##CardSession", "SESSION");
             {
-                const int btns = g_launcher_return_enabled ? 2 : 1;
+                const char* launcher_env = getenv("BLUEORB_LAUNCHER_EXE");
+                const bool can_return = g_launcher_return_enabled || (launcher_env && launcher_env[0] != '\0');
+                const int btns = can_return ? 2 : 1;
                 const float btn_w = (ImGui::GetContentRegionAvail().x - (btns - 1) * 8.0f) / (float)btns;
-                if (g_launcher_return_enabled) {
+                if (can_return) {
                     if (ImGui::Button("Return to Launcher", ImVec2(btn_w, 34.0f))) {
                         g_exit_action = GB_PLATFORM_EXIT_RETURN_TO_LAUNCHER;
                         SDL_Event quit_event;
@@ -3175,6 +3177,43 @@ void gb_platform_shutdown(void) {
     g_app_suspended = false;
     g_renderer_reset_pending = false;
     SDL_Quit();
+
+    if (g_exit_action == GB_PLATFORM_EXIT_RETURN_TO_LAUNCHER) {
+        const char* launcher = getenv("BLUEORB_LAUNCHER_EXE");
+        if (launcher && launcher[0] != '\0') {
+#if defined(_WIN32)
+            STARTUPINFOA si;
+            PROCESS_INFORMATION pi;
+            ZeroMemory(&si, sizeof(si));
+            si.cb = sizeof(si);
+            ZeroMemory(&pi, sizeof(pi));
+            std::string cmdline = std::string("\"") + launcher + "\"";
+            std::vector<char> mutable_cmd(cmdline.begin(), cmdline.end());
+            mutable_cmd.push_back('\0');
+            if (CreateProcessA(
+                    launcher,
+                    mutable_cmd.data(),
+                    NULL,
+                    NULL,
+                    FALSE,
+                    DETACHED_PROCESS,
+                    NULL,
+                    NULL,
+                    &si,
+                    &pi)) {
+                CloseHandle(pi.hProcess);
+                CloseHandle(pi.hThread);
+            }
+#else
+            pid_t pid = fork();
+            if (pid == 0) {
+                setsid();
+                execl(launcher, launcher, (char*)NULL);
+                _exit(127);
+            }
+#endif
+        }
+    }
 }
 
 void gb_platform_set_benchmark_mode(bool enabled) {

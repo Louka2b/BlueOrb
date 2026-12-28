@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 /// GB/GBC recompilation ABI version. ONLY bump when `gbrecomp` or the GB/GBC runtime
 /// (`platform_sdl.cpp`, flags, etc.) actually changes and requires recompiling existing GB/GBC games.
 /// Never bump on launcher/UI/3DS-only updates.
-pub const GB_RECOMP_ABI_VERSION: u32 = 12;
+pub const GB_RECOMP_ABI_VERSION: u32 = 13;
 
 /// GitHub Release base URL for on-demand `gbrecomp` pack downloads (fallback if not bundled/embedded).
 const GBRECOMP_RELEASE_BASE: &str =
@@ -1094,6 +1094,13 @@ pub fn launch_compiled(
     if !game_name.is_empty() {
         cmd.env("BLUEORB_GAME_TITLE", game_name);
     }
+    let launcher_exe = std::env::var_os("APPIMAGE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
+    if let Some(ref exe_path) = launcher_exe {
+        cmd.env("BLUEORB_LAUNCHER_EXE", exe_path);
+    }
     if let Ok(tools) = find_gbrecomp(save_data_dir) {
         let ctrl_dir = tools.runtime.join("controllers");
         if ctrl_dir.is_dir() {
@@ -1173,6 +1180,22 @@ pub fn start_background_recompile(
             let expected_hash = rom_sha256_hex(&rom);
             let out_dir = recomp_dir(title_id, &recomp_base_dir);
             let _ = fs::create_dir_all(&out_dir);
+            // Clean stale generated C/header files and object files from any previous ROM
+            // or failed build (saves live separately in `user/gb_saves/` and are never touched).
+            let _ = fs::remove_file(out_dir.join("recomp.sha256"));
+            let _ = fs::remove_dir_all(out_dir.join("build").join("objs"));
+            if let Ok(entries) = fs::read_dir(&out_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file()
+                        && p.extension().is_some_and(|e| {
+                            e.eq_ignore_ascii_case("c") || e.eq_ignore_ascii_case("h")
+                        })
+                    {
+                        let _ = fs::remove_file(&p);
+                    }
+                }
+            }
 
             // Stage 0: Ensure gbrecomp + runtime + SDL2 pack is present (bundled or auto-downloaded)
             let tools = ensure_gbrecomp(&save_data_dir)?;
