@@ -17,7 +17,6 @@ use egui::{Color32, CornerRadius, RichText, Stroke};
 use sha2::{Digest, Sha256};
 
 use crate::menus::Action;
-use crate::prepare::managed_by_launcher;
 
 pub const CURRENT_BUILD_COMMIT: &str = "__BLUEORB_BUILD_COMMIT__";
 const MANIFEST_URL: &str = "https://github.com/Louka2b/BlueOrb/releases/latest/download/update-manifest.json";
@@ -103,10 +102,9 @@ impl UpdaterRuntime {
     }
 
     /// Starts a background check against GitHub Releases `update-manifest.json`.
+    /// Works both standalone and when launched from RecompLauncher so players always get
+    /// the latest BlueOrb release immediately even if RecompLauncher's catalog is behind.
     pub fn start_check(&mut self, manual: bool) {
-        if managed_by_launcher() {
-            return;
-        }
         if !manual && Self::short_commit() == "dev" {
             return;
         }
@@ -161,9 +159,6 @@ impl UpdaterRuntime {
 
     /// Downloads, SHA-256 verifies, stages, and schedules an in-place launcher swap + restart.
     pub fn start_install(&mut self, auto_triggered: bool) {
-        if managed_by_launcher() {
-            return;
-        }
         if auto_triggered && Self::short_commit() == "dev" {
             return;
         }
@@ -543,24 +538,31 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     let _ = Command::new("xattr").args(["-cr"]).arg(&staged_app).status();
 
     let pid_str = std::process::id().to_string();
-    let script = r#"PID="$1"; CUR="$2"; NEW="$3"; WORK="$4"
+    let script = r#"PID="$1"; CUR="$2"; NEW="$3"; WORK="$4"; shift 4
 while kill -0 "$PID" 2>/dev/null; do sleep 0.2; done
 rm -rf "${CUR}.old"
 if mv "$CUR" "${CUR}.old" && mv "$NEW" "$CUR"; then
   rm -rf "${CUR}.old" "$WORK"
   xattr -cr "$CUR" 2>/dev/null || true
-  open -n "$CUR"
+  if [ -n "${RECOMPLAUNCHER_DATA:-}" ] || [ "$#" -gt 0 ]; then
+    "$CUR/Contents/MacOS/BlueOrb" "$@" >/dev/null 2>&1 &
+  else
+    open -n "$CUR"
+  fi
 else
   rm -rf "$CUR" 2>/dev/null || true
   mv "${CUR}.old" "$CUR" 2>/dev/null || true
   exit 1
 fi"#;
-    Command::new("/bin/sh")
-        .args(["-c", script, "_", &pid_str])
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", script, "_", &pid_str])
         .arg(&current_app)
         .arg(&staged_app)
-        .arg(work_dir)
-        .stdin(Stdio::null())
+        .arg(work_dir);
+    for arg in std::env::args_os().skip(1) {
+        cmd.arg(arg);
+    }
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -641,9 +643,13 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     atomic_swap_running_exe(&exe, &staged_exe, &old_exe)?;
     let _ = fs::remove_dir_all(work_dir);
 
-    // Relaunch the updated executable directly (zero cmd.exe / zero .bat / zero console flashes).
-    if let Err(e) = Command::new(&exe)
-        .current_dir(parent)
+    // Relaunch the updated executable directly (preserving RecompLauncher env & CLI args).
+    let mut relaunch = Command::new(&exe);
+    relaunch.current_dir(parent);
+    for arg in std::env::args_os().skip(1) {
+        relaunch.arg(arg);
+    }
+    if let Err(e) = relaunch
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -690,13 +696,19 @@ fn install_and_spawn_relauncher(work_dir: &Path, archive_path: &Path) -> Result<
     let _ = fs::remove_file(&backup);
     let _ = fs::remove_dir_all(work_dir);
 
-    // Strip stale AppImage mount env vars so the new AppImage mounts cleanly on its own.
-    Command::new(&target)
+    // Strip stale AppImage mount env vars so the new AppImage mounts cleanly on its own
+    // (while preserving RECOMPLAUNCHER_DATA and original CLI args).
+    let mut relaunch = Command::new(&target);
+    relaunch
         .env_remove("APPDIR")
         .env_remove("APPIMAGE")
         .env_remove("ARGV0")
         .env_remove("OWD")
-        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("LD_LIBRARY_PATH");
+    for arg in std::env::args_os().skip(1) {
+        relaunch.arg(arg);
+    }
+    relaunch
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -712,9 +724,6 @@ fn install_and_spawn_relauncher(_work_dir: &Path, _archive_path: &Path) -> Resul
 
 /// Compact pill for the Launcher top header showing live update state + quick click action.
 pub fn draw_launcher_update_bar(ui: &mut egui::Ui, status: &UpdateStatus) -> Option<Action> {
-    if managed_by_launcher() {
-        return None;
-    }
     match status {
         UpdateStatus::Checking => {
             ui.label(RichText::new("Checking updates…").size(11.5).color(Color32::from_rgb(174, 218, 255)));
@@ -781,10 +790,6 @@ pub fn draw_pause_update_section(
         });
     });
     ui.add_space(6.0);
-    if managed_by_launcher() {
-        ui.label(RichText::new("RecompLauncher keeps BlueOrb up to date.").size(12.0).color(crate::controller_ui::TEXT_SECONDARY));
-        return actions;
-    }
     crate::controller_ui::toggle_row(
         ui,
         cw,
