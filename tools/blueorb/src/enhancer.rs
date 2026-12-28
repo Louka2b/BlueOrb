@@ -923,8 +923,8 @@ pub fn top_aspect_scale() -> f32 {
             && bound.levels == 1
             && bound.width >= 8
             && bound.height >= 8
-            && bound.width <= 512
-            && bound.height <= 512
+            && bound.width <= 128
+            && bound.height <= 128
             && (bound.width * 4) <= self.max_image_size
             && (bound.height * 4) <= self.max_image_size
             && std::env::var_os("BLUEORB_NO_TEX_UPSCALE").is_none();
@@ -953,6 +953,13 @@ pub fn top_aspect_scale() -> f32 {
             src = src.replace(
                 "words.extend([unit.bool_uniforms as u32, unit.entry_point, 0, 0]);",
                 "words.extend([unit.bool_uniforms as u32, unit.entry_point, crate::top_aspect_scale().to_bits(), 0]);",
+            );
+        }
+        // Enable GPU vertex shading on Apple Silicon (unified high-bandwidth memory)
+        if !src.contains("starts_with(\"Apple \")") {
+            src = src.replace(
+                "(None, None) => properties.device_type != vk::PhysicalDeviceType::INTEGRATED_GPU,",
+                "(None, None) => properties.device_type != vk::PhysicalDeviceType::INTEGRATED_GPU || properties.device_name_as_c_str().ok().and_then(|s| s.to_str().ok()).is_some_and(|n| n.starts_with(\"Apple \")),",
             );
         }
         fs::write(&hw_rs, src).map_err(|e| e.to_string())?;
