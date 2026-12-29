@@ -117,6 +117,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Copy-Item -Force "tools/blueorb/gb_runtime/platform_sdl.cpp" "$gbRepo/runtime/src/platform_sdl.cpp"
+          Copy-Item -Force "tools/blueorb/gb_runtime/sgb.h" "$gbRepo/runtime/include/sgb.h"
+          Copy-Item -Force "tools/blueorb/gb_runtime/sgb.c" "$gbRepo/runtime/src/sgb.c"
+          Copy-Item -Force "tools/blueorb/gb_runtime/gbrt.c" "$gbRepo/runtime/src/gbrt.c"
+          Copy-Item -Force "tools/blueorb/gb_runtime/ppu.c" "$gbRepo/runtime/src/ppu.c"
           New-Item -ItemType Directory -Force -Path "$gbRepo/runtime/controllers" | Out-Null
           Copy-Item -Force "tools/blueorb/src/controllers/*.png" "$gbRepo/runtime/controllers/"
 
@@ -170,6 +174,18 @@ jobs:
             install_name_tool -id "@rpath/libSDL2-2.0.0.dylib" "$packDir/sdl2/lib/libSDL2-2.0.0.dylib"
             codesign --force --sign - "$packDir/sdl2/lib/libSDL2-2.0.0.dylib"
             ln -sf "libSDL2-2.0.0.dylib" "$packDir/sdl2/lib/libSDL2.dylib"
+            # Homebrew sdl2 is sdl2-compat, which dlopens libSDL3.0.dylib at runtime
+            $sdl3Prefix = (brew --prefix sdl3 2>$null)
+            if ($sdl3Prefix) {
+              $sdl3Lib = "$($sdl3Prefix.Trim())/lib/libSDL3.0.dylib"
+              if (Test-Path $sdl3Lib) {
+                Copy-Item -Force $sdl3Lib "$packDir/sdl2/lib/libSDL3.0.dylib"
+                chmod u+w "$packDir/sdl2/lib/libSDL3.0.dylib"
+                install_name_tool -id "@rpath/libSDL3.0.dylib" "$packDir/sdl2/lib/libSDL3.0.dylib"
+                codesign --force --sign - "$packDir/sdl2/lib/libSDL3.0.dylib"
+                ln -sf "libSDL3.0.dylib" "$packDir/sdl2/lib/libSDL3.dylib"
+              }
+            }
           } else {
             $gbBin = Get-ChildItem -Path "$gbRepo/build" -Recurse -File | Where-Object { $_.Name -eq "gbrecomp" } | Select-Object -First 1
             if (-not $gbBin) { throw "gbrecomp binary not found after build!" }

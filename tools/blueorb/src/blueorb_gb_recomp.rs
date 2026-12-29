@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 /// GB/GBC recompilation ABI version. ONLY bump when `gbrecomp` or the GB/GBC runtime
 /// (`platform_sdl.cpp`, flags, etc.) actually changes and requires recompiling existing GB/GBC games.
 /// Never bump on launcher/UI/3DS-only updates.
-pub const GB_RECOMP_ABI_VERSION: u32 = 13;
+pub const GB_RECOMP_ABI_VERSION: u32 = 15;
 
 /// GitHub Release base URL for on-demand `gbrecomp` pack downloads (fallback if not bundled/embedded).
 const GBRECOMP_RELEASE_BASE: &str =
@@ -45,6 +45,7 @@ const GBRT_C_SOURCES: &[&str] = &[
     "src/differential.c",
     "src/interpreter.c",
     "src/ppu.c",
+    "src/sgb.c",
     "src/audio.c",
     "src/audio_stats.c",
 ];
@@ -752,7 +753,12 @@ fn stage_sdl2_runtime_lib(sdl2_dir: &Path, build_dir: &Path) {
     }
     #[cfg(target_os = "macos")]
     {
-        for name in ["libSDL2-2.0.0.dylib", "libSDL2.dylib"] {
+        for name in [
+            "libSDL2-2.0.0.dylib",
+            "libSDL2.dylib",
+            "libSDL3.0.dylib",
+            "libSDL3.dylib",
+        ] {
             let src = sdl2_dir.join("lib").join(name);
             if src.is_file() {
                 let _ = fs::copy(&src, build_dir.join(name));
@@ -1107,6 +1113,9 @@ pub fn launch_compiled(
             cmd.env("BLUEORB_CONTROLLERS_DIR", ctrl_dir);
         }
         if let Some(ref sdl2) = tools.sdl2 {
+            if let Some(dir) = exe.parent() {
+                stage_sdl2_runtime_lib(sdl2, dir);
+            }
             let sdl_lib = sdl2.join("lib");
             if sdl_lib.is_dir() {
                 #[cfg(target_os = "linux")]
@@ -1128,6 +1137,10 @@ pub fn launch_compiled(
                         format!("{}:{cur}", sdl_lib.display())
                     };
                     cmd.env("DYLD_LIBRARY_PATH", val);
+                    let sdl3 = sdl_lib.join("libSDL3.0.dylib");
+                    if sdl3.is_file() {
+                        cmd.env("SDL3_DYNAMIC_API", &sdl3);
+                    }
                 }
             }
         }
@@ -1282,7 +1295,7 @@ mod tests {
 
     #[test]
     fn platform_pack_and_runtime_sources_are_valid() {
-        assert_eq!(GBRT_C_SOURCES.len(), 12);
+        assert_eq!(GBRT_C_SOURCES.len(), 13);
         assert_eq!(GBRT_CXX_SOURCES.len(), 7);
         assert!(GBRT_CXX_SOURCES.contains(&"src/platform_sdl.cpp"));
         if matches!(

@@ -274,8 +274,11 @@ fn connect_discord_ipc() -> Option<IpcStream> {
             for idx in 0..10 {
                 let candidate = format!("{base}{sub}/discord-ipc-{idx}");
                 if let Ok(stream) = std::os::unix::net::UnixStream::connect(&candidate) {
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
-                    let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+                    // Discord's IPC server waits for its external image proxy (mp:external) to
+                    // fetch game boxart URLs before replying to SET_ACTIVITY — 800ms was too short
+                    // and caused in-game SET_ACTIVITY calls to time out and drop the connection.
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                     return Some(stream);
                 }
             }

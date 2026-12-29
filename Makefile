@@ -35,6 +35,12 @@ fast:
 		if [ -f tools/blueorb/gb_runtime/platform_sdl.cpp ]; then \
 			cp tools/blueorb/gb_runtime/platform_sdl.cpp build/recomp_sdk/gb-recompiled/runtime/src/platform_sdl.cpp; \
 		fi; \
+		if [ -f tools/blueorb/gb_runtime/sgb.h ]; then \
+			cp tools/blueorb/gb_runtime/sgb.h build/recomp_sdk/gb-recompiled/runtime/include/sgb.h; \
+			cp tools/blueorb/gb_runtime/sgb.c build/recomp_sdk/gb-recompiled/runtime/src/sgb.c; \
+			cp tools/blueorb/gb_runtime/gbrt.c build/recomp_sdk/gb-recompiled/runtime/src/gbrt.c; \
+			cp tools/blueorb/gb_runtime/ppu.c build/recomp_sdk/gb-recompiled/runtime/src/ppu.c; \
+		fi; \
 		cp build/recomp_sdk/gb-recompiled/build/bin/gbrecomp $(APP_DIST)/Contents/Resources/gbrecomp/gbrecomp; \
 		rm -rf $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \
 		cp -R build/recomp_sdk/gb-recompiled/runtime $(APP_DIST)/Contents/Resources/gbrecomp/runtime; \
@@ -47,6 +53,13 @@ fast:
 			install_name_tool -id "@rpath/libSDL2-2.0.0.dylib" $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
 			codesign --force --sign - $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
 			ln -sf libSDL2-2.0.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2.dylib; \
+			if [ -f /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib ]; then \
+				cp /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
+				chmod u+w $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
+				install_name_tool -id "@rpath/libSDL3.0.dylib" $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
+				codesign --force --sign - $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
+				ln -sf libSDL3.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.dylib; \
+			fi; \
 		fi; \
 	fi
 	xattr -cr $(APP_DIST)

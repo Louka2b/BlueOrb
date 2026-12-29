@@ -34,6 +34,7 @@
 #include "imgui.h"
 #include "backends/imgui_impl_sdl2.h"
 #include "backends/imgui_impl_sdlrenderer2.h"
+#include "sgb.h"
 
 namespace fs = std::filesystem;
 
@@ -44,6 +45,9 @@ namespace fs = std::filesystem;
 static SDL_Window* g_window = NULL;
 static SDL_Renderer* g_renderer = NULL;
 static SDL_Texture* g_texture = NULL;
+static SDL_Texture* g_sgb_border_texture = NULL;
+static uint32_t g_sgb_border_uploaded_gen = 0;
+static bool g_sgb_border_enabled = true;
 static int g_scale = 5;
 static int g_windowed_width = GB_SCREEN_WIDTH * 5;
 static int g_windowed_height = GB_SCREEN_HEIGHT * 5;
@@ -1884,6 +1888,10 @@ static void update_render_filter(void) {
     }
 
 #if SDL_VERSION_ATLEAST(2, 0, 12)
+    if (g_sgb_border_texture) {
+        SDL_DestroyTexture(g_sgb_border_texture);
+        g_sgb_border_texture = NULL;
+    }
     if (g_texture) {
         SDL_SetTextureScaleMode(g_texture,
                                 g_render_filter_mode == GB_RENDER_FILTER_LINEAR
@@ -2001,6 +2009,10 @@ static bool recreate_streaming_texture(void) {
         return true;
     }
 
+    if (g_sgb_border_texture) {
+        SDL_DestroyTexture(g_sgb_border_texture);
+        g_sgb_border_texture = NULL;
+    }
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
         g_texture = NULL;
@@ -2251,7 +2263,8 @@ static void ensure_lcd_off_framebuffer(void) {
 // Keep texture layout and host palette conversion in the same tested path.
 static void copy_display_frame(void* pixels, int pitch, const uint32_t* framebuffer,
                                int palette_idx, const GBContext* ctx) {
-    const bool recolor = palette_idx > 0 && palette_idx < IM_ARRAYSIZE(g_palettes) &&
+    const bool recolor = !gb_sgb_is_color_enabled() &&
+        palette_idx > 0 && palette_idx < IM_ARRAYSIZE(g_palettes) &&
         (!ctx || ctx->config.model != GB_MODEL_CGB);
     uint32_t source_palette[4];
     if (recolor) {
@@ -2383,7 +2396,53 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
     double compose_start_ms = sdl_now_ms();
     SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
     SDL_RenderClear(g_renderer);
-    SDL_RenderCopy(g_renderer, g_texture, NULL, &g_game_viewport);
+    if (g_sgb_border_enabled && gb_sgb_has_border()) {
+        if (!g_sgb_border_texture) {
+            g_sgb_border_texture = SDL_CreateTexture(
+                g_renderer,
+                SDL_PIXELFORMAT_ARGB8888,
+                SDL_TEXTUREACCESS_STREAMING,
+                GB_SGB_BORDER_WIDTH,
+                GB_SGB_BORDER_HEIGHT);
+            if (g_sgb_border_texture) {
+                SDL_SetTextureScaleMode(g_sgb_border_texture, SDL_ScaleModeNearest);
+            }
+            g_sgb_border_uploaded_gen = 0;
+        }
+        uint32_t cur_gen = gb_sgb_border_generation();
+        if (g_sgb_border_texture && cur_gen != g_sgb_border_uploaded_gen) {
+            SDL_UpdateTexture(
+                g_sgb_border_texture,
+                NULL,
+                gb_sgb_border_rgba(),
+                GB_SGB_BORDER_WIDTH * (int)sizeof(uint32_t));
+            g_sgb_border_uploaded_gen = cur_gen;
+        }
+        int out_w = 0, out_h = 0;
+        SDL_GetRendererOutputSize(g_renderer, &out_w, &out_h);
+        if (g_sgb_border_texture && out_w > 0 && out_h > 0) {
+            float sx = (float)out_w / (float)GB_SGB_BORDER_WIDTH;
+            float sy = (float)out_h / (float)GB_SGB_BORDER_HEIGHT;
+            float s = (sx < sy) ? sx : sy;
+            int bw = (int)((float)GB_SGB_BORDER_WIDTH * s + 0.5f);
+            int bh = (int)((float)GB_SGB_BORDER_HEIGHT * s + 0.5f);
+            int bx = (out_w - bw) / 2;
+            int by = (out_h - bh) / 2;
+            SDL_Rect border_rect = { bx, by, bw, bh };
+            SDL_Rect inner_rect = {
+                bx + (int)((float)GB_SGB_SCREEN_OFF_X * s + 0.5f),
+                by + (int)((float)GB_SGB_SCREEN_OFF_Y * s + 0.5f),
+                (int)((float)GB_SCREEN_WIDTH * s + 0.5f),
+                (int)((float)GB_SCREEN_HEIGHT * s + 0.5f)
+            };
+            SDL_RenderCopy(g_renderer, g_sgb_border_texture, NULL, &border_rect);
+            SDL_RenderCopy(g_renderer, g_texture, NULL, &inner_rect);
+        } else {
+            SDL_RenderCopy(g_renderer, g_texture, NULL, &g_game_viewport);
+        }
+    } else {
+        SDL_RenderCopy(g_renderer, g_texture, NULL, &g_game_viewport);
+    }
 
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
@@ -2695,15 +2754,37 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
             {
                 const bool cgb_colors = g_registered_ctx &&
                     g_registered_ctx->config.model == GB_MODEL_CGB;
-                ImGui::BeginDisabled(cgb_colors);
-                ImGui::Combo("DMG Palette", &g_palette_idx, g_palette_names, IM_ARRAYSIZE(g_palette_names));
-                ImGui::EndDisabled();
-                if (cgb_colors) {
-                    ImGui::TextColored(BO_TEXT_SEC, "Game Boy Color titles automatically use native hardware color palettes.");
+                if (gb_sgb_is_active() && !cgb_colors) {
+                    static const char* kSgbPaletteNames[] = {
+                        "Super Game Boy (Enhanced)",
+                        "Original (Green)",
+                        "Black & White (Pocket)",
+                        "Amber (Plasma)"
+                    };
+                    int mode_idx = gb_sgb_is_color_enabled() ? 0 : (g_palette_idx + 1);
+                    if (ImGui::Combo("Color Palette", &mode_idx, kSgbPaletteNames, IM_ARRAYSIZE(kSgbPaletteNames))) {
+                        if (mode_idx == 0) {
+                            gb_sgb_set_color_enabled(true);
+                        } else {
+                            gb_sgb_set_color_enabled(false);
+                            g_palette_idx = mode_idx - 1;
+                        }
+                    }
+                    ImGui::Checkbox("Super Game Boy Illustrated Border", &g_sgb_border_enabled);
+                    ImGui::TextColored(BO_TEXT_SEC, "Uses dynamic Super Game Boy palettes and borders directly from your ROM.");
+                } else {
+                    ImGui::BeginDisabled(cgb_colors);
+                    ImGui::Combo("DMG Palette", &g_palette_idx, g_palette_names, IM_ARRAYSIZE(g_palette_names));
+                    ImGui::EndDisabled();
+                    if (cgb_colors) {
+                        ImGui::TextColored(BO_TEXT_SEC, "Game Boy Color titles automatically use native hardware color palettes.");
+                    }
                 }
                 ImGui::Spacing();
                 if (ImGui::Button("Reset Display Defaults", ImVec2(190.0f, 30.0f))) {
                     reset_runtime_display_defaults();
+                    gb_sgb_set_color_enabled(true);
+                    g_sgb_border_enabled = true;
                 }
             }
             end_card();
@@ -3160,6 +3241,10 @@ void gb_platform_shutdown(void) {
         ImGui::DestroyContext();
     }
 
+    if (g_sgb_border_texture) {
+        SDL_DestroyTexture(g_sgb_border_texture);
+        g_sgb_border_texture = NULL;
+    }
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
         g_texture = NULL;
