@@ -488,12 +488,116 @@ fn download_verify_and_stage(
         return Err(err);
     }
 
+    // Automatically snapshot all 3DS, GB/GBC, GBA (.sav), and Pokémon Bank saves
+    // before applying the update so users can always recover if anything goes wrong.
+    if let Some(backup_path) = backup_all_saves_before_update() {
+        log::info!("updater: backed up saves before update to {}", backup_path.display());
+    }
+
     if let Err(err) = install_and_spawn_relauncher(&work_dir, &dl_path) {
         let _ = fs::remove_dir_all(&work_dir);
         return Err(err);
     }
 
     Ok(())
+}
+
+/// Backs up all local BlueOrb saves (3DS `savedata`, GB/GBC `gb_saves`, GBA `.sav` files,
+/// and `pokebank`) into `<data_dir>/user/save_backups/pre-update-<unix_ts>/`, keeping the
+/// 5 most recent snapshots.
+pub fn backup_all_saves_before_update() -> Option<PathBuf> {
+    let data_dir = crate::storage::active_data_dir()?;
+    backup_saves_in_dir(&data_dir).ok().flatten()
+}
+
+pub fn backup_saves_in_dir(data_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let user_dir = data_dir.join("user");
+    let sources: [(&str, bool); 4] = [
+        ("savedata", false),  // 3DS saves
+        ("gb_saves", true),   // GB/GBC (.sav / .state only, skip ROMs)
+        ("gba_saves", true),  // GBA (.sav only, skip staged .gba ROMs)
+        ("pokebank", false),  // Pokémon Bank storage
+    ];
+    let has_any = sources.iter().any(|(name, _)| user_dir.join(name).is_dir());
+    if !has_any {
+        return Ok(None);
+    }
+
+    let backups_root = user_dir.join("save_backups");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut dest = backups_root.join(format!("pre-update-{ts}"));
+    let mut suffix = 1u32;
+    while dest.exists() {
+        dest = backups_root.join(format!("pre-update-{ts}-{suffix}"));
+        suffix += 1;
+    }
+
+    let mut copied_files = 0usize;
+    for (name, sav_only) in sources {
+        let src = user_dir.join(name);
+        if src.is_dir() {
+            copied_files += copy_save_tree(&src, &dest.join(name), sav_only)?;
+        }
+    }
+
+    if copied_files == 0 {
+        let _ = fs::remove_dir_all(&dest);
+        return Ok(None);
+    }
+
+    // Keep only the 5 most recent pre-update-* backups
+    if let Ok(entries) = fs::read_dir(&backups_root) {
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_dir()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("pre-update-"))
+            })
+            .collect();
+        dirs.sort();
+        while dirs.len() > 5 {
+            let oldest = dirs.remove(0);
+            let _ = fs::remove_dir_all(oldest);
+        }
+    }
+
+    Ok(Some(dest))
+}
+
+fn copy_save_tree(src: &Path, dst: &Path, sav_only: bool) -> Result<usize, String> {
+    let mut count = 0usize;
+    let entries = fs::read_dir(src).map_err(|e| format!("read_dir {}: {e}", src.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            count += copy_save_tree(&path, &target, sav_only)?;
+        } else if path.is_file() {
+            if sav_only {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase());
+                if !matches!(ext.as_deref(), Some("sav" | "srm" | "rtc" | "bak")) {
+                    continue;
+                }
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create_dir_all {}: {e}", parent.display()))?;
+            }
+            fs::copy(&path, &target)
+                .map_err(|e| format!("copy {} -> {}: {e}", path.display(), target.display()))?;
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 #[cfg(target_os = "macos")]
@@ -924,6 +1028,45 @@ mod tests {
         cleanup_old_exe_files_in(&dir);
         assert!(!old.exists());
         assert!(exe.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pre_update_backup_copies_saves_skips_roms_and_prunes_old() {
+        let dir = std::env::temp_dir().join(format!("blueorb_save_bak_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let user = dir.join("user");
+        fs::create_dir_all(user.join("savedata/000400000011C500")).unwrap();
+        fs::create_dir_all(user.join("gba_saves/FFFF000300000005")).unwrap();
+        fs::create_dir_all(user.join("gb_saves/FFFF000100000001")).unwrap();
+        fs::write(user.join("savedata/000400000011C500/main"), b"3ds-save").unwrap();
+        fs::write(user.join("gba_saves/FFFF000300000005/gba_FFFF000300000005.sav"), b"gba-save").unwrap();
+        fs::write(user.join("gba_saves/FFFF000300000005/gba_FFFF000300000005.gba"), b"huge-rom").unwrap();
+        fs::write(user.join("gb_saves/FFFF000100000001/gb_FFFF000100000001.sav"), b"gb-save").unwrap();
+
+        let bak = backup_saves_in_dir(&dir).unwrap().expect("backup created");
+        assert_eq!(fs::read(bak.join("savedata/000400000011C500/main")).unwrap(), b"3ds-save");
+        assert_eq!(
+            fs::read(bak.join("gba_saves/FFFF000300000005/gba_FFFF000300000005.sav")).unwrap(),
+            b"gba-save"
+        );
+        // Staged .gba ROM must NOT be duplicated in backups
+        assert!(!bak.join("gba_saves/FFFF000300000005/gba_FFFF000300000005.gba").exists());
+        assert_eq!(
+            fs::read(bak.join("gb_saves/FFFF000100000001/gb_FFFF000100000001.sav")).unwrap(),
+            b"gb-save"
+        );
+
+        // Creating 6 more backups should prune down to 5 total
+        for _ in 0..6 {
+            backup_saves_in_dir(&dir).unwrap();
+        }
+        let count = fs::read_dir(user.join("save_backups"))
+            .unwrap()
+            .flatten()
+            .count();
+        assert_eq!(count, 5);
 
         let _ = fs::remove_dir_all(&dir);
     }

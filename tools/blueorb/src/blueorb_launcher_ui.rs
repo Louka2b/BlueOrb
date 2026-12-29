@@ -3299,6 +3299,7 @@ pub fn draw_multi_pokemon_launcher(
                                                 .color(if has_save { TEXT_PRIMARY } else { TEXT_MUTED }),
                                             );
                                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
                                                 let del_lbl = if fr { "Supprimer save…" } else { "Delete Save…" };
                                                 if has_save && controller_ui::danger_button(ui, 126.0, 26.0, del_lbl) {
                                                     let confirm = rfd::MessageDialog::new()
@@ -3341,6 +3342,16 @@ pub fn draw_multi_pokemon_launcher(
                                                             }
                                                         }
                                                     }
+                                                }
+                                                let open_lbl = if fr { "Ouvrir dossier Save" } else { "Open Save Files" };
+                                                if controller_ui::secondary_button(ui, 134.0, 26.0, open_lbl, true) {
+                                                    let _ = fs::create_dir_all(&save_dir);
+                                                    #[cfg(target_os = "macos")]
+                                                    let _ = std::process::Command::new("open").arg(&save_dir).spawn();
+                                                    #[cfg(target_os = "windows")]
+                                                    let _ = std::process::Command::new("explorer").arg(&save_dir).spawn();
+                                                    #[cfg(target_os = "linux")]
+                                                    let _ = std::process::Command::new("xdg-open").arg(&save_dir).spawn();
                                                 }
                                             });
                                         });
