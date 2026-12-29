@@ -207,6 +207,12 @@ jobs:
             New-Item -ItemType Directory -Force -Path "build/recomp_sdk" | Out-Null
             git clone --depth 1 https://github.com/JRickey/gba-recomp.git $gbaRepo
           }
+          if (Test-Path "tools/blueorb/gba_runtime/gba_core_rtc.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/gba_core_rtc.rs" "$gbaRepo/crates/gba-core/src/rtc.rs"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/recomp_core_build.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/recomp_core_build.rs" "$gbaRepo/crates/recomp-core/src/build.rs"
+          }
           if (Test-Path "tools/blueorb/gba_runtime/menu_lib.rs") {
             Copy-Item -Force "tools/blueorb/gba_runtime/menu_lib.rs" "$gbaRepo/crates/menu/src/lib.rs"
           }
@@ -230,6 +236,10 @@ jobs:
           }
           if (Test-Path "tools/blueorb/gba_runtime/play.rs") {
             Copy-Item -Force "tools/blueorb/gba_runtime/play.rs" "$gbaRepo/crates/recomp/src/play.rs"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/controllers") {
+            New-Item -ItemType Directory -Force -Path "$gbaRepo/crates/recomp/src/controllers" | Out-Null
+            Copy-Item -Force "tools/blueorb/gba_runtime/controllers/*" "$gbaRepo/crates/recomp/src/controllers/"
           }
           $env:CARGO_PROFILE_RELEASE_LTO = "thin"
           cargo build --release --manifest-path "$gbaRepo/Cargo.toml" -p recomp

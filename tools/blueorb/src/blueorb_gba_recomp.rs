@@ -454,6 +454,13 @@ pub fn launch_compiled(
     if let Some(ref exe_path) = launcher_exe {
         cmd.env("BLUEORB_LAUNCHER_EXE", exe_path);
     }
+    if let Ok(zig) = crate::gb_recomp::ensure_zig_binary(data_dir) {
+        let zig_cache = data_dir.join("zig_cache");
+        let _ = fs::create_dir_all(&zig_cache);
+        cmd.env("BLUEORB_ZIG_BIN", &zig)
+            .env("ZIG_GLOBAL_CACHE_DIR", &zig_cache)
+            .env("ZIG_LOCAL_CACHE_DIR", &zig_cache);
+    }
     if let Some(dir) = staged_rom.parent() {
         cmd.current_dir(dir);
     }
@@ -514,6 +521,13 @@ pub fn start_background_recompile(
                 .or_else(|| std::env::current_exe().ok());
             if let Some(ref exe_path) = launcher_exe {
                 cmd.env("BLUEORB_LAUNCHER_EXE", exe_path);
+            }
+            if let Ok(zig) = crate::gb_recomp::ensure_zig_binary(&save_data_dir) {
+                let zig_cache = save_data_dir.join("zig_cache");
+                let _ = fs::create_dir_all(&zig_cache);
+                cmd.env("BLUEORB_ZIG_BIN", &zig)
+                    .env("ZIG_GLOBAL_CACHE_DIR", &zig_cache)
+                    .env("ZIG_LOCAL_CACHE_DIR", &zig_cache);
             }
             if let Some(dir) = staged_rom.parent() {
                 cmd.current_dir(dir);

@@ -522,7 +522,7 @@ fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 /// Ensures BlueOrb's portable Zig compiler is installed (downloads it automatically if missing).
-fn ensure_zig_binary(data_dir: &Path) -> Result<PathBuf, String> {
+pub(crate) fn ensure_zig_binary(data_dir: &Path) -> Result<PathBuf, String> {
     let tools_dir = crate::zig::tools_dir(Some(data_dir))
         .ok_or_else(|| "Could not determine tools directory for portable Zig".to_owned())?;
     if let Some(compiler) = crate::zig::installed(&tools_dir) {

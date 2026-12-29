@@ -115,6 +115,100 @@ fn winit_key(name: &str) -> Option<KeyCode> {
     })
 }
 
+fn winit_key_name(code: KeyCode) -> Option<&'static str> {
+    use KeyCode::*;
+    Some(match code {
+        KeyA => "A",
+        KeyB => "B",
+        KeyC => "C",
+        KeyD => "D",
+        KeyE => "E",
+        KeyF => "F",
+        KeyG => "G",
+        KeyH => "H",
+        KeyI => "I",
+        KeyJ => "J",
+        KeyK => "K",
+        KeyL => "L",
+        KeyM => "M",
+        KeyN => "N",
+        KeyO => "O",
+        KeyP => "P",
+        KeyQ => "Q",
+        KeyR => "R",
+        KeyS => "S",
+        KeyT => "T",
+        KeyU => "U",
+        KeyV => "V",
+        KeyW => "W",
+        KeyX => "X",
+        KeyY => "Y",
+        KeyZ => "Z",
+        Digit0 => "0",
+        Digit1 => "1",
+        Digit2 => "2",
+        Digit3 => "3",
+        Digit4 => "4",
+        Digit5 => "5",
+        Digit6 => "6",
+        Digit7 => "7",
+        Digit8 => "8",
+        Digit9 => "9",
+        ArrowUp => "Up",
+        ArrowDown => "Down",
+        ArrowLeft => "Left",
+        ArrowRight => "Right",
+        Enter => "Enter",
+        Space => "Space",
+        Tab => "Tab",
+        Backspace => "Backspace",
+        ShiftLeft => "LeftShift",
+        ShiftRight => "RightShift",
+        _ => return None,
+    })
+}
+
+fn gilrs_button_name(b: gilrs::Button) -> Option<&'static str> {
+    use gilrs::Button as Gb;
+    Some(match b {
+        Gb::South => "South",
+        Gb::East => "East",
+        Gb::North => "North",
+        Gb::West => "West",
+        Gb::LeftTrigger => "LeftTrigger",
+        Gb::LeftTrigger2 => "LeftTrigger2",
+        Gb::RightTrigger => "RightTrigger",
+        Gb::RightTrigger2 => "RightTrigger2",
+        Gb::Select => "Select",
+        Gb::Start => "Start",
+        Gb::LeftThumb => "LeftThumb",
+        Gb::RightThumb => "RightThumb",
+        Gb::DPadUp => "DPadUp",
+        Gb::DPadDown => "DPadDown",
+        Gb::DPadLeft => "DPadLeft",
+        Gb::DPadRight => "DPadRight",
+        _ => return None,
+    })
+}
+
+fn build_key_pairs(icfg: &input_config::InputConfig) -> Vec<(KeyCode, u16)> {
+    let defaults = input_config::InputConfig::default();
+    input_config::Button::ALL
+        .iter()
+        .map(|b| {
+            let name = &icfg.keys[b.index()];
+            let key = winit_key(name).unwrap_or_else(|| {
+                eprintln!(
+                    "input.cfg: unknown key {name:?} for {} — using default",
+                    b.name()
+                );
+                winit_key(&defaults.keys[b.index()]).unwrap()
+            });
+            (key, b.bit())
+        })
+        .collect()
+}
+
 /// Crossing the pause boundary, clear the audio defect counters so the
 /// drained-ring underruns during pause don't false-fire the DEGRADED alarm
 /// next report window.
@@ -145,6 +239,7 @@ struct PlayApp {
     icfg: input_config::InputConfig,
     key_pairs: Vec<(KeyCode, u16)>,
     pad: Option<gilrs::Gilrs>,
+    connected_pad_name: Option<String>,
     /// Physical keys currently held, reconstructed from key press/release
     /// events — winit's event-driven equivalent of minifb's `is_key_down`.
     held: HashSet<KeyCode>,
@@ -176,6 +271,7 @@ struct PlayApp {
     menu: menu::Menu,
     ui: Option<crate::blueorb_ui::BlueOrbGbaUi>,
     paused: bool,
+    fast_forward: bool,
     return_to_launcher: bool,
     cursor_visible: bool,
     suppress: u16,
@@ -306,42 +402,62 @@ impl PlayApp {
             open: self.held.contains(&KeyCode::Escape) || self.held.contains(&KeyCode::F1),
         };
         if let Some(g) = self.pad.as_mut() {
-            while g.next_event().is_some() {}
-            let chosen = g
-                .gamepads()
-                .find(|(_, gp)| gp.name() == self.icfg.gamepad_name)
-                .or_else(|| g.gamepads().next());
-            if let Some((_, gp)) = chosen {
-                let dz = self.icfg.stick_deadzone;
+            let capturing = self.paused
+                && self
+                    .ui
+                    .as_ref()
+                    .is_some_and(|u| u.is_capturing_rebind());
+            while let Some(ev) = g.next_event() {
+                if capturing {
+                    if let gilrs::EventType::ButtonPressed(btn, _) = ev.event {
+                        if let Some(tok) = gilrs_button_name(btn) {
+                            if let Some(ui) = self.ui.as_mut() {
+                                if ui.try_capture_pad(tok, &mut self.icfg) {
+                                    if let Err(e) = self.icfg.save() {
+                                        eprintln!("menu: could not save input.cfg ({e})");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let dz = self.icfg.stick_deadzone;
+            let mut active_name: Option<String> = None;
+            let mut any_connected = false;
+            for (_, gp) in g.gamepads().filter(|(_, gp)| gp.is_connected()) {
+                any_connected = true;
+                if active_name.is_none() || gp.name() == self.icfg.gamepad_name {
+                    active_name = Some(gp.name().to_owned());
+                }
                 for b in input_config::Button::ALL {
                     if pad_pressed(&gp, &self.icfg.pads[b.index()], dz) {
                         keys &= !b.bit();
                     }
                 }
-                // A configured stick drives the GBA d-pad per dpad_source (the
-                // physical d-pad still works through the bindings above). Y is
-                // up-positive in gilrs.
+                // Always read the left analog stick alongside the D-pad (and
+                // right stick if configured), so controllers work out-of-the-box
+                // on Windows/macOS/Linux. Y is up-positive in gilrs.
                 let src = self.icfg.dpad_source;
-                if src.uses_left_stick() || src.uses_right_stick() {
-                    let (ax, ay) = if src.uses_right_stick() {
-                        (gilrs::Axis::RightStickX, gilrs::Axis::RightStickY)
-                    } else {
-                        (gilrs::Axis::LeftStickX, gilrs::Axis::LeftStickY)
-                    };
-                    let (x, y) = (gp.value(ax), gp.value(ay));
-                    if x > dz {
-                        keys &= !(1 << 4);
-                    } // Right
-                    if x < -dz {
-                        keys &= !(1 << 5);
-                    } // Left
-                    if y > dz {
-                        keys &= !(1 << 6);
-                    } // Up
-                    if y < -dz {
-                        keys &= !(1 << 7);
-                    } // Down
-                }
+                let (ax, ay) = if src.uses_right_stick() {
+                    (gilrs::Axis::RightStickX, gilrs::Axis::RightStickY)
+                } else {
+                    (gilrs::Axis::LeftStickX, gilrs::Axis::LeftStickY)
+                };
+                let (x, y) = (gp.value(ax), gp.value(ay));
+                if x > dz {
+                    keys &= !(1 << 4);
+                } // Right
+                if x < -dz {
+                    keys &= !(1 << 5);
+                } // Left
+                if y > dz {
+                    keys &= !(1 << 6);
+                } // Up
+                if y < -dz {
+                    keys &= !(1 << 7);
+                } // Down
+
                 // Menu nav from the pad: d-pad and sticks move the cursor;
                 // South confirms, East backs out. These steer the menu only
                 // while it is open, so reusing the gameplay face buttons here
@@ -353,12 +469,9 @@ impl PlayApp {
                 nav.right |= gp.is_pressed(Gb::DPadRight) || gp.value(Axis::LeftStickX) > dz;
                 nav.confirm |= gp.is_pressed(Gb::South);
                 nav.cancel |= gp.is_pressed(Gb::East);
-                // Opening from the pad uses the guide/Mode button — the one
-                // control no GBA button maps to. (Keyboard Escape always works
-                // too.) A chord like Start+Select is deliberately NOT a
-                // default: those are real in-game buttons.
                 nav.open |= gp.is_pressed(Gb::Mode);
             }
+            self.connected_pad_name = if any_connected { active_name } else { None };
         }
         (keys, nav)
     }
@@ -618,7 +731,7 @@ impl ApplicationHandler for PlayApp {
         event_loop.set_control_flow(ControlFlow::Poll);
         let attrs = Window::default_attributes()
             .with_title(self.title.clone())
-            .with_inner_size(LogicalSize::new(240.0 * 3.0, 160.0 * 3.0))
+            .with_inner_size(LogicalSize::new(240.0 * 4.0, 160.0 * 4.0))
             .with_resizable(true);
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
@@ -678,7 +791,36 @@ impl ApplicationHandler for PlayApp {
                 ..
             } => match state {
                 ElementState::Pressed => {
+                    if self.paused && !repeat {
+                        if let Some(ui) = self.ui.as_mut() {
+                            if ui.is_capturing_rebind() {
+                                if code == KeyCode::Escape {
+                                    ui.cancel_rebind();
+                                } else if let Some(tok) = winit_key_name(code) {
+                                    if ui.try_capture_key(tok, &mut self.icfg) {
+                                        self.key_pairs = build_key_pairs(&self.icfg);
+                                        if let Err(e) = self.icfg.save() {
+                                            eprintln!("menu: could not save input.cfg ({e})");
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                        }
+                    }
                     self.held.insert(code);
+                    // Tab toggles 3x Fast-Forward (matching BlueOrb 3DS & GB/GBC).
+                    if code == KeyCode::Tab && !repeat && !self.paused {
+                        self.fast_forward = !self.fast_forward;
+                        if let Some(w) = self.window.as_ref() {
+                            if self.fast_forward {
+                                w.set_title(&format!("{} [3x]", self.title));
+                            } else {
+                                w.set_title(&self.title);
+                            }
+                        }
+                        reset_audio_counters(&self.streams);
+                    }
                     // F11 toggles fullscreen (the OS's own fullscreen
                     // affordance — macOS green button, Linux/Windows compositor
                     // — also works under winit). Act on the initial press, not
@@ -731,10 +873,16 @@ impl ApplicationHandler for PlayApp {
         self.suppress &= !keys;
         keys |= self.suppress;
 
+        let capturing_rebind = self.paused
+            && self
+                .ui
+                .as_ref()
+                .is_some_and(|u| u.is_capturing_rebind());
+
         // The open control (Escape, or the pad's guide button) toggles the
         // pause overlay. With the menu disabled (a package pin), its rising
         // edge quits instead, preserving the historical Escape = quit.
-        let toggle_edge = nav.open && !self.nav_prev.open;
+        let toggle_edge = !capturing_rebind && nav.open && !self.nav_prev.open;
         if toggle_edge {
             if !self.menu_enabled {
                 event_loop.exit();
@@ -782,7 +930,7 @@ impl ApplicationHandler for PlayApp {
             self.nav_prev = nav;
             let mut quit = false;
             if self.ui.is_some() {
-                if !toggle_edge && events[5].0 {
+                if !capturing_rebind && !toggle_edge && events[5].0 {
                     self.paused = false;
                 }
             } else {
@@ -860,13 +1008,17 @@ impl ApplicationHandler for PlayApp {
                 let is_fs = window.fullscreen().is_some();
                 let mut ui_actions = Vec::new();
                 let av = &mut self.av;
+                let icfg = &mut self.icfg;
+                let pad_name = self.connected_pad_name.as_deref();
+                let live_mask = !keys & 0x3FF;
                 let _ = presenter.present_with_overlay(
                     &self.rgba,
                     phys,
                     &self.grid_params,
                     |dev, queue, enc, view| {
                         ui_actions = ui.render_overlay(
-                            &window, dev, queue, enc, view, phys, is_fs, av,
+                            &window, dev, queue, enc, view, phys, is_fs, av, icfg, pad_name,
+                            live_mask,
                         );
                     },
                 );
@@ -887,6 +1039,12 @@ impl ApplicationHandler for PlayApp {
                             ui_quit = true;
                         }
                         crate::blueorb_ui::UiAction::Quit => ui_quit = true,
+                        crate::blueorb_ui::UiAction::InputChanged => {
+                            self.key_pairs = build_key_pairs(&self.icfg);
+                            if let Err(e) = self.icfg.save() {
+                                eprintln!("menu: could not save input.cfg ({e})");
+                            }
+                        }
                         crate::blueorb_ui::UiAction::AvChanged(what) => {
                             if what == menu::Changed::Vsync {
                                 presenter.set_vsync(self.av.video_vsync);
@@ -938,26 +1096,62 @@ impl ApplicationHandler for PlayApp {
         // Audio-clock pacing: the device callback consumes at a fixed rate, so
         // run exactly as many frames as the ring needs — production follows
         // consumption, immune to display refresh rate (ProMotion) and window-
-        // server throttling. Without a device, wall-clock pace at the hardware
-        // frame rate (handled below).
+        // server throttling. In 3x Fast-Forward (Tab), run 3 emulated frames
+        // per audio/visual tick and trim excess ring samples so audio stays live.
         let mut ran = 0u32;
-        while ran < 4 {
-            if self.stream.is_some() {
-                // Both rings are live (the menu can crossfade between them), so
-                // pace on the emptier one — neither faithful nor enhanced may
-                // be allowed to starve.
+        if self.fast_forward {
+            let should_step = if self.stream.is_some() {
                 let fill = {
                     let st = self.streams.lock().unwrap();
                     (st.mixed.len() / 2).min(st.psg.len() / 2)
                 };
-                if fill >= RING_TARGET {
+                fill < RING_TARGET
+            } else {
+                true
+            };
+            if should_step {
+                for _ in 0..3 {
+                    self.run_one_frame();
+                    ran += 1;
+                }
+                // Trim audio rings back to RING_TARGET so sound keeps pace
+                // cleanly without building multi-second latency.
+                let mut st = self.streams.lock().unwrap();
+                let max_samples = RING_TARGET * 2;
+                while st.mixed.len() > max_samples {
+                    st.mixed.pop_front();
+                }
+                while st.psg.len() > max_samples {
+                    st.psg.pop_front();
+                }
+                while st.hle.len() > max_samples {
+                    st.hle.pop_front();
+                }
+                for f in 0..2 {
+                    while st.fifo[f].len() > 2048 {
+                        st.fifo[f].pop_front();
+                    }
+                }
+            }
+        } else {
+            while ran < 4 {
+                if self.stream.is_some() {
+                    // Both rings are live (the menu can crossfade between them), so
+                    // pace on the emptier one — neither faithful nor enhanced may
+                    // be allowed to starve.
+                    let fill = {
+                        let st = self.streams.lock().unwrap();
+                        (st.mixed.len() / 2).min(st.psg.len() / 2)
+                    };
+                    if fill >= RING_TARGET {
+                        break;
+                    }
+                } else if ran >= 1 {
                     break;
                 }
-            } else if ran >= 1 {
-                break;
+                ran += 1;
+                self.run_one_frame();
             }
-            ran += 1;
-            self.run_one_frame();
         }
 
         // Once both rings first reach target, the buffer has primed: discard
@@ -1214,11 +1408,17 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
         }
     };
 
-    let title = Path::new(&rom_path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("recomp")
-        .to_string();
+    let title = std::env::var("BLUEORB_GAME_TITLE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|t| format!("{t} — BlueOrb"))
+        .unwrap_or_else(|| {
+            Path::new(&rom_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("recomp")
+                .to_string()
+        });
 
     // Audio. Both paths run at once so the in-game menu can crossfade between
     // faithful and enhanced live (the callback slews between them, the producer
@@ -1239,28 +1439,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
     let stream = start_audio(streams.clone());
 
     // Bindings come from the launcher-managed config (defaults match the
-    // historical hardcoded map). Keyboard always works; a configured gamepad is
-    // OR-ed in on top.
+    // historical hardcoded map). Keyboard AND connected gamepads ALWAYS work
+    // simultaneously out of the box (no manual switch required).
     let icfg = input_config::InputConfig::load();
-    let defaults = input_config::InputConfig::default();
-    let key_pairs: Vec<(KeyCode, u16)> = input_config::Button::ALL
-        .iter()
-        .map(|b| {
-            let name = &icfg.keys[b.index()];
-            let key = winit_key(name).unwrap_or_else(|| {
-                eprintln!(
-                    "input.cfg: unknown key {name:?} for {} — using default",
-                    b.name()
-                );
-                winit_key(&defaults.keys[b.index()]).unwrap()
-            });
-            (key, b.bit())
-        })
-        .collect();
-    let pad = match icfg.device {
-        input_config::Device::Gamepad => build_gilrs(),
-        input_config::Device::Keyboard => None,
-    };
+    let key_pairs = build_key_pairs(&icfg);
+    let pad = build_gilrs();
 
     // Screen simulation (see crates/screen): temporal response on the emulated-
     // frame stream, color LUT to the display's colorspace, and a GPU grid pass.
@@ -1328,6 +1511,7 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
         icfg,
         key_pairs,
         pad,
+        connected_pad_name: None,
         held: HashSet::new(),
         av,
         screen_kind,
@@ -1348,6 +1532,7 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
         menu: menu::Menu::new(true, false),
         ui: None,
         paused: false,
+        fast_forward: false,
         return_to_launcher: false,
         // Starts visible (windowed); the loop reconciles against fullscreen.
         cursor_visible: true,

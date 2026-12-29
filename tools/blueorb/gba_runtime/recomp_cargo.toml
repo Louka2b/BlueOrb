@@ -15,6 +15,7 @@ wgpu = "27"
 egui = "0.33"
 egui-winit = { version = "0.33", default-features = false, features = ["links"] }
 egui-wgpu = "0.33"
+png = "0.17"
 softbuffer = "0.4"
 libloading = "0.8"
 cpal = "0.16"
