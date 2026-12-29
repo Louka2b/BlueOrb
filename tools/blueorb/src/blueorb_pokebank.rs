@@ -40,6 +40,17 @@ pub const TITLE_GB_YELLOW: u64 = 0xFFFF_0001_0000_0004;
 pub const TITLE_GBC_GOLD: u64 = 0xFFFF_0002_0000_0001;
 pub const TITLE_GBC_SILVER: u64 = 0xFFFF_0002_0000_0002;
 pub const TITLE_GBC_CRYSTAL: u64 = 0xFFFF_0002_0000_0003;
+pub const TITLE_GBA_RUBY: u64 = 0xFFFF_0003_0000_0001;
+pub const TITLE_GBA_SAPPHIRE: u64 = 0xFFFF_0003_0000_0002;
+pub const TITLE_GBA_FIRERED: u64 = 0xFFFF_0003_0000_0003;
+pub const TITLE_GBA_LEAFGREEN: u64 = 0xFFFF_0003_0000_0004;
+pub const TITLE_GBA_EMERALD: u64 = 0xFFFF_0003_0000_0005;
+pub const GEN3_BOX_COUNT: usize = 14;
+const GEN3_SAV_SIZE: usize = 0x20000;
+const GEN3_SECTION_SIZE: usize = 0x1000;
+const GEN3_SLOT_SECTIONS: usize = 14;
+const GEN3_SIGNATURE: u32 = 0x0801_2025;
+const GEN3_PK3_BOX_SIZE: usize = 80;
 pub const GEN1_BOX_COUNT: usize = 12;
 pub const GEN1_SLOTS_PER_BOX: usize = 20;
 const GEN1_BOX_STRUCT_SIZE: usize = 0x462;
@@ -85,7 +96,7 @@ const BLOCK_POS: [[usize; 4]; 24] = [
     [1, 2, 3, 0], [1, 3, 2, 0], [2, 1, 3, 0], [3, 1, 2, 0], [2, 3, 1, 0], [3, 2, 1, 0],
 ];
 
-const SUPPORTED_BANK_TITLES: [u64; 15] = [
+const SUPPORTED_BANK_TITLES: [u64; 20] = [
     TITLE_AS,
     TITLE_OR,
     TITLE_X,
@@ -94,6 +105,11 @@ const SUPPORTED_BANK_TITLES: [u64; 15] = [
     TITLE_MOON,
     TITLE_USUN,
     TITLE_UMOON,
+    TITLE_GBA_RUBY,
+    TITLE_GBA_SAPPHIRE,
+    TITLE_GBA_FIRERED,
+    TITLE_GBA_LEAFGREEN,
+    TITLE_GBA_EMERALD,
     TITLE_GB_RED,
     TITLE_GB_GREEN,
     TITLE_GB_BLUE,
@@ -111,6 +127,18 @@ fn is_gen1_title(title_id: u64) -> bool {
 #[inline]
 fn is_gen2_title(title_id: u64) -> bool {
     matches!(title_id, TITLE_GBC_GOLD | TITLE_GBC_SILVER | TITLE_GBC_CRYSTAL)
+}
+
+#[inline]
+fn is_gen3_title(title_id: u64) -> bool {
+    matches!(
+        title_id,
+        TITLE_GBA_RUBY
+            | TITLE_GBA_SAPPHIRE
+            | TITLE_GBA_FIRERED
+            | TITLE_GBA_LEAFGREEN
+            | TITLE_GBA_EMERALD
+    )
 }
 
 #[inline]
@@ -146,6 +174,8 @@ fn box_count_for_title(title_id: u64) -> usize {
         GEN1_BOX_COUNT
     } else if is_gen2_title(title_id) {
         GEN2_BOX_COUNT
+    } else if is_gen3_title(title_id) {
+        GEN3_BOX_COUNT
     } else if is_gen7_title(title_id) {
         GEN7_BOX_COUNT
     } else {
@@ -828,6 +858,14 @@ pub fn check_transfer_conflicts(dec: &[u8; PK6_STORED_SIZE], target_title_id: u6
     // Gen 2 (Gold/Silver/Crystal) only supports #001..#251
     if is_gen2_title(target_title_id) {
         if species > 251 {
+            conflicts.push(TransferConflict::IncompatibleSpecies { species });
+        }
+        return conflicts;
+    }
+
+    // Gen 3 (Ruby/Sapphire/FireRed/LeafGreen/Emerald) only supports #001..#386
+    if is_gen3_title(target_title_id) {
+        if species > 386 {
             conflicts.push(TransferConflict::IncompatibleSpecies { species });
         }
         return conflicts;
@@ -1602,7 +1640,487 @@ pub fn write_gen2_pc_boxes(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Gen 3 (GBA: Ruby, Sapphire, FireRed, LeafGreen, Emerald) 128 KB .sav & PK3 Engine
+// ---------------------------------------------------------------------------
+
+/// Maps Gen 3 internal Hoenn species indices (277..=411) to National Dex IDs (252..=386).
+const GEN3_HOENN_TO_NAT: [u16; 135] = [
+    252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269,
+    270, 271, 272, 273, 274, 275, 290, 291, 292, 276, 277, 285, 286, 327, 278, 279, 283, 284,
+    320, 321, 300, 301, 352, 343, 344, 299, 324, 302, 339, 340, 370, 341, 342, 349, 350, 318,
+    319, 328, 329, 330, 296, 297, 309, 310, 322, 323, 363, 364, 365, 331, 332, 361, 362, 337,
+    338, 298, 325, 326, 311, 312, 303, 307, 308, 333, 334, 360, 355, 356, 315, 287, 288, 289,
+    316, 317, 357, 293, 294, 295, 366, 367, 368, 359, 353, 354, 336, 335, 369, 304, 305, 306,
+    351, 313, 314, 345, 346, 347, 348, 280, 281, 282, 371, 372, 373, 374, 375, 376, 377, 378,
+    379, 382, 383, 384, 380, 381, 385, 386, 358,
+];
+
+fn gen3_internal_to_national(internal: u16) -> u16 {
+    if (1..=251).contains(&internal) {
+        internal
+    } else if (277..=411).contains(&internal) {
+        GEN3_HOENN_TO_NAT[(internal - 277) as usize]
+    } else {
+        0
+    }
+}
+
+fn national_to_gen3_internal(nat: u16) -> u16 {
+    if (1..=251).contains(&nat) {
+        nat
+    } else if (252..=386).contains(&nat) {
+        GEN3_HOENN_TO_NAT
+            .iter()
+            .position(|&n| n == nat)
+            .map(|idx| (277 + idx) as u16)
+            .unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+fn gen3_decode_str(bytes: &[u8]) -> String {
+    let mut s = String::new();
+    for &b in bytes {
+        if b == 0xFF {
+            break;
+        }
+        let ch = match b {
+            0x00 => ' ',
+            0xA1..=0xAA => (b'0' + (b - 0xA1)) as char,
+            0xBB..=0xD4 => (b'A' + (b - 0xBB)) as char,
+            0xD5..=0xEE => (b'a' + (b - 0xD5)) as char,
+            0xAB => '!',
+            0xAC => '?',
+            0xAD => '.',
+            0xAE => '-',
+            0xB8 => ',',
+            0xB4 => '\'',
+            _ => ' ',
+        };
+        s.push(ch);
+    }
+    s.trim().to_owned()
+}
+
+fn gen3_encode_str(s: &str, out: &mut [u8]) {
+    out.fill(0xFF);
+    for (i, ch) in s.chars().take(out.len()).enumerate() {
+        out[i] = match ch {
+            ' ' => 0x00,
+            '0'..='9' => 0xA1 + (ch as u8 - b'0'),
+            'A'..='Z' => 0xBB + (ch as u8 - b'A'),
+            'a'..='z' => 0xD5 + (ch as u8 - b'a'),
+            '!' => 0xAB,
+            '?' => 0xAC,
+            '.' => 0xAD,
+            '-' => 0xAE,
+            ',' => 0xB8,
+            '\'' => 0xB4,
+            _ => 0x00,
+        };
+    }
+}
+
+fn gen3_section_data_len(section_id: u16) -> usize {
+    match section_id {
+        0 => 3884,
+        1..=12 => 3968,
+        13 => 2000,
+        _ => 3968,
+    }
+}
+
+fn gen3_section_checksum(sec: &[u8], data_len: usize) -> u16 {
+    let mut sum: u32 = 0;
+    let mut off = 0;
+    while off + 4 <= data_len {
+        let w = u32::from_le_bytes([sec[off], sec[off + 1], sec[off + 2], sec[off + 3]]);
+        sum = sum.wrapping_add(w);
+        off += 4;
+    }
+    ((sum & 0xFFFF).wrapping_add(sum >> 16)) as u16
+}
+
+/// Finds the active Gen 3 save slot (`0` for `0x00000`, `1` for `0x0E000`) and maps
+/// section IDs `0..=13` to their physical byte offsets inside `bytes`.
+fn locate_gen3_active_sections(bytes: &[u8]) -> Result<[usize; GEN3_SLOT_SECTIONS], String> {
+    const GEN3_MIN_SAV_SIZE: usize = GEN3_SAV_SIZE - 0x4000;
+    if bytes.len() < GEN3_MIN_SAV_SIZE {
+        return Err("GBA save file is smaller than 112 KB (expected 128 KB Flash .sav).".to_owned());
+    }
+    let mut best_slot: Option<(u32, [usize; GEN3_SLOT_SECTIONS])> = None;
+    for slot in 0..2 {
+        let base = slot * GEN3_SLOT_SECTIONS * GEN3_SECTION_SIZE;
+        let mut map = [usize::MAX; GEN3_SLOT_SECTIONS];
+        let mut valid_pc_secs = 0usize;
+        let mut max_idx = 0u32;
+        for s in 0..GEN3_SLOT_SECTIONS {
+            let off = base + s * GEN3_SECTION_SIZE;
+            let sig = read_u32(bytes, off + 0xFF8);
+            if sig != GEN3_SIGNATURE {
+                continue;
+            }
+            let sec_id = read_u16(bytes, off + 0xFF4) as usize;
+            let save_idx = read_u32(bytes, off + 0xFFC);
+            if sec_id < GEN3_SLOT_SECTIONS {
+                map[sec_id] = off;
+                if (5..=13).contains(&sec_id) {
+                    valid_pc_secs += 1;
+                }
+                if save_idx >= max_idx {
+                    max_idx = save_idx;
+                }
+            }
+        }
+        if valid_pc_secs == 9 {
+            let take = match best_slot {
+                None => true,
+                Some((prev_idx, _)) => max_idx >= prev_idx,
+            };
+            if take {
+                best_slot = Some((max_idx, map));
+            }
+        }
+    }
+    best_slot
+        .map(|(_, m)| m)
+        .ok_or_else(|| "No valid Gen 3 PC Box sections found in GBA .sav file.".to_owned())
+}
+
+fn gen3_estimate_level(exp: u32) -> u8 {
+    let mut lvl = 1u8;
+    for l in 2..=100u32 {
+        if l * l * l <= exp {
+            lvl = l as u8;
+        } else {
+            break;
+        }
+    }
+    lvl
+}
+
+fn gen3_read_utf16(buf: &[u8], off: usize, max_chars: usize) -> String {
+    let mut u16s = Vec::with_capacity(max_chars);
+    for i in 0..max_chars {
+        let ch = read_u16(buf, off + i * 2);
+        if ch == 0 {
+            break;
+        }
+        u16s.push(ch);
+    }
+    String::from_utf16_lossy(&u16s).trim().to_owned()
+}
+
+fn gen3_write_utf16(buf: &mut [u8], off: usize, max_chars: usize, s: &str) {
+    for i in 0..max_chars {
+        write_u16(buf, off + i * 2, 0);
+    }
+    for (i, ch) in s.encode_utf16().take(max_chars.saturating_sub(1)).enumerate() {
+        write_u16(buf, off + i * 2, ch);
+    }
+}
+
+fn pk3_to_pk6(raw: &[u8; GEN3_PK3_BOX_SIZE]) -> Option<[u8; PK6_STORED_SIZE]> {
+    let pid = read_u32(raw, 0x00);
+    let otid = read_u32(raw, 0x04);
+    let flags = raw[0x13];
+    if (pid == 0 && otid == 0) || (flags & 0x02) == 0 {
+        return None;
+    }
+
+    let key = pid ^ otid;
+    let mut dec48 = [0u8; 48];
+    for i in 0..12 {
+        let w = read_u32(raw, 0x20 + i * 4) ^ key;
+        dec48[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+
+    // Verify 16-bit PK3 checksum
+    let stored_csum = read_u16(raw, 0x1C);
+    let mut calc_csum = 0u16;
+    for i in 0..24 {
+        calc_csum = calc_csum.wrapping_add(u16::from_le_bytes([dec48[i * 2], dec48[i * 2 + 1]]));
+    }
+    if calc_csum != stored_csum {
+        return None;
+    }
+
+    let order = BLOCK_POS[(pid % 24) as usize];
+    let mut sub = [[0u8; 12]; 4];
+    for (phys_pos, &sub_kind) in order.iter().enumerate() {
+        sub[sub_kind].copy_from_slice(&dec48[phys_pos * 12..(phys_pos + 1) * 12]);
+    }
+
+    let g = &sub[0];
+    let a = &sub[1];
+    let e = &sub[2];
+    let m = &sub[3];
+
+    let internal_species = read_u16(g, 0);
+    let species = gen3_internal_to_national(internal_species);
+    if species == 0 || species > 386 {
+        return None;
+    }
+    let exp = read_u32(g, 4);
+    let friendship = g[9];
+
+    let mut pk6 = [0u8; PK6_STORED_SIZE];
+    pk6[0x00..0x04].copy_from_slice(&pid.to_le_bytes());
+    write_u16(&mut pk6, 0x08, species);
+    write_u16(&mut pk6, 0x0C, (otid & 0xFFFF) as u16);
+    write_u16(&mut pk6, 0x0E, ((otid >> 16) & 0xFFFF) as u16);
+    pk6[0x10..0x14].copy_from_slice(&exp.to_le_bytes());
+    pk6[0x18..0x1C].copy_from_slice(&pid.to_le_bytes());
+    pk6[0x1C] = (pid % 25) as u8;
+    pk6[0x1E] = e[0]; // EV HP
+    pk6[0x1F] = e[1]; // EV Atk
+    pk6[0x20] = e[2]; // EV Def
+    pk6[0x21] = e[3]; // EV Spe
+    pk6[0x22] = e[4]; // EV SpA
+    pk6[0x23] = e[5]; // EV SpD
+    pk6[0xCA] = friendship;
+    pk6[0xDC] = 4; // Poké Ball
+    pk6[0xDD] = gen3_estimate_level(exp);
+    pk6[0xDF] = 3; // Origin game (Ruby/Hoenn)
+    pk6[0xE3] = raw[0x12].clamp(1, 7);
+
+    // Moves & PP
+    for i in 0..4 {
+        let mv = read_u16(a, i * 2);
+        write_u16(&mut pk6, 0x5A + i * 2, mv);
+        pk6[0x62 + i] = a[8 + i];
+    }
+
+    // IVs (same 30-bit packing: HP/Atk/Def/Spe/SpA/SpD + egg bit 30!)
+    let iv32 = read_u32(m, 4);
+    pk6[0x74..0x78].copy_from_slice(&(iv32 & 0x7FFF_FFFF).to_le_bytes());
+
+    // Nickname & OT
+    let nick = gen3_decode_str(&raw[0x08..0x12]);
+    let nick_final = if nick.is_empty() {
+        format!("POKEMON #{species:03}")
+    } else {
+        nick
+    };
+    gen3_write_utf16(&mut pk6, 0x40, 12, &nick_final);
+    let ot = gen3_decode_str(&raw[0x14..0x1B]);
+    gen3_write_utf16(&mut pk6, 0xB0, 12, if ot.is_empty() { "TRAINER" } else { &ot });
+
+    let csum = pk6_checksum(&pk6);
+    write_u16(&mut pk6, 0x06, csum);
+    Some(pk6)
+}
+
+fn pk6_to_pk3(pk6: &[u8; PK6_STORED_SIZE]) -> Result<[u8; GEN3_PK3_BOX_SIZE], String> {
+    let nat_species = read_u16(pk6, 0x08);
+    let internal_species = national_to_gen3_internal(nat_species);
+    if internal_species == 0 {
+        return Err(format!(
+            "Species #{nat_species} is not supported in Gen 3 GBA games (only #001–#386)."
+        ));
+    }
+
+    let mut pid = read_u32(pk6, 0x18);
+    if pid == 0 {
+        pid = read_u32(pk6, 0x00);
+    }
+    if pid == 0 {
+        pid = 0x1234_5678 ^ ((nat_species as u32) << 8);
+    }
+    let tid = read_u16(pk6, 0x0C) as u32;
+    let sid = read_u16(pk6, 0x0E) as u32;
+    let otid = tid | (sid << 16);
+
+    let mut raw = [0u8; GEN3_PK3_BOX_SIZE];
+    raw[0x00..0x04].copy_from_slice(&pid.to_le_bytes());
+    raw[0x04..0x08].copy_from_slice(&otid.to_le_bytes());
+
+    let nick = gen3_read_utf16(pk6, 0x40, 12);
+    let nick_clean = if nick.is_empty() {
+        format!("PKMN{nat_species:03}")
+    } else {
+        nick
+    };
+    gen3_encode_str(&nick_clean, &mut raw[0x08..0x12]);
+
+    let lang = pk6[0xE3];
+    raw[0x12] = if (1..=7).contains(&lang) { lang } else { 2 }; // EN default
+    raw[0x13] = 0x02; // has_species flag
+
+    let ot = gen3_read_utf16(pk6, 0xB0, 12);
+    gen3_encode_str(if ot.is_empty() { "BLUEORB" } else { &ot }, &mut raw[0x14..0x1B]);
+
+    let mut sub = [[0u8; 12]; 4];
+    // Growth (0)
+    sub[0][0..2].copy_from_slice(&internal_species.to_le_bytes());
+    sub[0][2..4].copy_from_slice(&0u16.to_le_bytes()); // Clear held item to avoid cross-gen item ID mismatch
+    let exp = read_u32(pk6, 0x10).max((pk6[0xDD].max(1) as u32).pow(3));
+    sub[0][4..8].copy_from_slice(&exp.to_le_bytes());
+    sub[0][9] = pk6[0xCA]; // Friendship
+
+    // Attacks (1) — filter to Gen 3 moves (<= 354)
+    let mut move_count = 0usize;
+    for i in 0..4 {
+        let mv = read_u16(pk6, 0x5A + i * 2);
+        if mv > 0 && mv <= 354 {
+            sub[1][move_count * 2..move_count * 2 + 2].copy_from_slice(&mv.to_le_bytes());
+            sub[1][8 + move_count] = pk6[0x62 + i].max(5);
+            move_count += 1;
+        }
+    }
+    if move_count == 0 {
+        // Fallback to Tackle (33) so the Pokémon is always legal in battle
+        sub[1][0..2].copy_from_slice(&33u16.to_le_bytes());
+        sub[1][8] = 35;
+    }
+
+    // EVs (2)
+    sub[2][0] = pk6[0x1E];
+    sub[2][1] = pk6[0x1F];
+    sub[2][2] = pk6[0x20];
+    sub[2][3] = pk6[0x21];
+    sub[2][4] = pk6[0x22];
+    sub[2][5] = pk6[0x23];
+
+    // Misc (3)
+    let met_lvl = (pk6[0xDD].clamp(1, 100) as u16) & 0x7F;
+    let origins: u16 = met_lvl | (3 << 7) | (4 << 11); // Ruby origin + Poké Ball
+    sub[3][2..4].copy_from_slice(&origins.to_le_bytes());
+    let iv32 = read_u32(pk6, 0x74) & 0x3FFF_FFFF;
+    sub[3][4..8].copy_from_slice(&iv32.to_le_bytes());
+
+    // Shuffle into 48 bytes according to PID % 24
+    let order = BLOCK_POS[(pid % 24) as usize];
+    let mut dec48 = [0u8; 48];
+    for (phys_pos, &sub_kind) in order.iter().enumerate() {
+        dec48[phys_pos * 12..(phys_pos + 1) * 12].copy_from_slice(&sub[sub_kind]);
+    }
+
+    // Compute 16-bit PK3 checksum over decrypted 48 bytes
+    let mut csum = 0u16;
+    for i in 0..24 {
+        csum = csum.wrapping_add(u16::from_le_bytes([dec48[i * 2], dec48[i * 2 + 1]]));
+    }
+    write_u16(&mut raw, 0x1C, csum);
+
+    // Encrypt with PID ^ OTID
+    let key = pid ^ otid;
+    for i in 0..12 {
+        let w = u32::from_le_bytes([
+            dec48[i * 4],
+            dec48[i * 4 + 1],
+            dec48[i * 4 + 2],
+            dec48[i * 4 + 3],
+        ]) ^ key;
+        raw[0x20 + i * 4..0x20 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    Ok(raw)
+}
+
+pub fn read_gen3_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
+    let bytes = fs::read(save_path).map_err(|e| format!("Failed reading GBA save: {e}"))?;
+    let secs = locate_gen3_active_sections(&bytes)?;
+
+    // Assemble PC buffer from sections 5..=13 (8 * 3968 + 2000 = 33,744 bytes)
+    let mut pc_buf = Vec::with_capacity(8 * 3968 + 2000);
+    for sec_id in 5..=13 {
+        let off = secs[sec_id];
+        let len = gen3_section_data_len(sec_id as u16);
+        pc_buf.extend_from_slice(&bytes[off..off + len]);
+    }
+
+    let total_slots = GEN3_BOX_COUNT * SLOTS_PER_BOX;
+    let mut slots = vec![None; total_slots];
+    for idx in 0..total_slots {
+        let start = 4 + idx * GEN3_PK3_BOX_SIZE;
+        if start + GEN3_PK3_BOX_SIZE > pc_buf.len() {
+            break;
+        }
+        let mut raw = [0u8; GEN3_PK3_BOX_SIZE];
+        raw.copy_from_slice(&pc_buf[start..start + GEN3_PK3_BOX_SIZE]);
+        slots[idx] = pk3_to_pk6(&raw);
+    }
+    Ok(slots)
+}
+
+pub fn write_gen3_pc_boxes(
+    save_path: &Path,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) -> Result<(), String> {
+    let mut bytes = fs::read(save_path).map_err(|e| format!("Failed reading GBA save: {e}"))?;
+    let secs = locate_gen3_active_sections(&bytes)?;
+    let total_slots = GEN3_BOX_COUNT * SLOTS_PER_BOX;
+    if slots.len() != total_slots {
+        return Err("Invalid Gen 3 PC slot count.".to_owned());
+    }
+
+    // Read existing PC buffer to preserve current_box, box names, and box wallpapers
+    let mut pc_buf = Vec::with_capacity(8 * 3968 + 2000);
+    for sec_id in 5..=13 {
+        let off = secs[sec_id];
+        let len = gen3_section_data_len(sec_id as u16);
+        pc_buf.extend_from_slice(&bytes[off..off + len]);
+    }
+
+    for (idx, slot) in slots.iter().enumerate() {
+        let start = 4 + idx * GEN3_PK3_BOX_SIZE;
+        match slot {
+            Some(pk6) => {
+                let raw = pk6_to_pk3(pk6)?;
+                pc_buf[start..start + GEN3_PK3_BOX_SIZE].copy_from_slice(&raw);
+            }
+            None => {
+                pc_buf[start..start + GEN3_PK3_BOX_SIZE].fill(0);
+            }
+        }
+    }
+
+    // Write back into sections 5..=13 and update each section's checksum
+    let mut cursor = 0usize;
+    for sec_id in 5..=13 {
+        let off = secs[sec_id];
+        let len = gen3_section_data_len(sec_id as u16);
+        bytes[off..off + len].copy_from_slice(&pc_buf[cursor..cursor + len]);
+        let csum = gen3_section_checksum(&bytes[off..off + GEN3_SECTION_SIZE], len);
+        write_u16(&mut bytes, off + 0xFF6, csum);
+        cursor += len;
+    }
+
+    let backup = save_path.with_extension("bank.bak");
+    if !backup.exists() {
+        let _ = fs::copy(save_path, &backup);
+    }
+    let tmp = save_path.with_extension("sav.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Failed writing GBA temp save: {e}"))?;
+    if fs::rename(&tmp, save_path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(save_path, &bytes).map_err(|e| format!("Failed replacing GBA save: {e}"))?;
+    }
+    Ok(())
+}
+
 pub fn save_path_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
+    if is_gen3_title(title_id) {
+        let dir = data_dir
+            .join("user")
+            .join("gba_saves")
+            .join(format!("{title_id:016X}"));
+        let preferred = dir.join(format!("gba_{title_id:016X}.sav"));
+        if preferred.is_file() {
+            return preferred;
+        }
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+                    return p;
+                }
+            }
+        }
+        return preferred;
+    }
     if is_gb_title(title_id) {
         let dir = data_dir
             .join("user")
@@ -1630,7 +2148,11 @@ pub fn save_path_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
 
 pub fn read_game_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
     if save_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
-        let bytes = fs::read(save_path).map_err(|e| format!("Failed reading GB/GBC save: {e}"))?;
+        let bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
+        let s = save_path.to_string_lossy().to_ascii_uppercase();
+        if s.contains("FFFF00030000000") || bytes.len() >= 0x1C000 {
+            return read_gen3_pc_boxes(save_path);
+        }
         return match detect_gb_save_kind(save_path, &bytes) {
             GbSaveKind::Gen1 => read_gen1_pc_boxes(save_path),
             GbSaveKind::Gen2GoldSilver => read_gen2_pc_boxes(save_path, false),
@@ -1655,7 +2177,11 @@ pub fn write_game_pc_boxes(
     slots: &[Option<[u8; PK6_STORED_SIZE]>],
 ) -> Result<(), String> {
     if save_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
-        let bytes = fs::read(save_path).map_err(|e| format!("Failed reading GB/GBC save: {e}"))?;
+        let bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
+        let s = save_path.to_string_lossy().to_ascii_uppercase();
+        if s.contains("FFFF00030000000") || bytes.len() >= 0x1C000 {
+            return write_gen3_pc_boxes(save_path, slots);
+        }
         return match detect_gb_save_kind(save_path, &bytes) {
             GbSaveKind::Gen1 => write_gen1_pc_boxes(save_path, slots),
             GbSaveKind::Gen2GoldSilver => write_gen2_pc_boxes(save_path, false, slots),
@@ -2215,6 +2741,8 @@ struct BankUiState {
     open: bool,
     loaded_dir: Option<PathBuf>,
     selected_game: u64,
+    game_filter_gen: u8, // 0 = All, 1 = Gen 1, 2 = Gen 2, 3 = Gen 3 GBA, 6 = Gen 6 3DS, 7 = Gen 7 3DS
+    only_with_save: bool,
     game_box: usize,
     bank_box: usize,
     game_slots: Option<Vec<Option<[u8; PK6_STORED_SIZE]>>>,
@@ -2233,6 +2761,8 @@ impl Default for BankUiState {
             open: false,
             loaded_dir: None,
             selected_game: TITLE_OR,
+            game_filter_gen: 0,
+            only_with_save: false,
             game_box: 0,
             bank_box: 0,
             game_slots: None,
@@ -2325,7 +2855,7 @@ fn reload_selected_game(st: &mut BankUiState, data_dir: &Path) {
     let sp = save_path_for_title(data_dir, st.selected_game);
     if !sp.is_file() {
         st.game_slots = None;
-        st.game_err = Some("No save file found for this game yet (launch & save in-game first).".to_owned());
+        st.game_err = Some("__NO_SAVE__".to_owned());
         return;
     }
     match read_game_pc_boxes(&sp) {
@@ -2454,35 +2984,249 @@ pub fn draw_pokebank_modal(
                     });
                     ui.add_space(10.0);
 
-                    // Game selector bar (AS, OR, X, Y, Sun, Moon)
+                    // Sleek Categorized Visual Game Selector (Generation filter bar + horizontal game cards)
                     let mut switch_game: Option<u64> = None;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.label(RichText::new(if fr { "Jeu :" } else { "Game:" }).size(12.0).color(TEXT_SECONDARY));
-                        for tid in SUPPORTED_BANK_TITLES {
-                            let spec = spec_for_title(tid);
-                            let has_save = save_path_for_title(data_dir, tid).is_file();
-                            let selected = st.selected_game == tid;
-                            let lbl = if has_save {
-                                spec.short_name.to_owned()
-                            } else {
-                                format!("{} (no save)", spec.short_name)
-                            };
-                            let fill = if selected { spec.accent } else { BG_WELL };
-                            let btn = egui::Button::new(
-                                RichText::new(lbl)
-                                    .size(11.2)
-                                    .color(if selected { Color32::WHITE } else if has_save { TEXT_PRIMARY } else { TEXT_MUTED }),
-                            )
-                            .fill(fill)
-                            .stroke(Stroke::new(1.0, if selected { Color32::from_rgba_unmultiplied(255, 255, 255, 90) } else { BORDER_SUBTLE }))
-                            .corner_radius(CornerRadius::same(8));
-                            if ui.add(btn.min_size(Vec2::new(0.0, 26.0))).clicked() && !selected {
-                                switch_game = Some(tid);
+                    let save_count = SUPPORTED_BANK_TITLES
+                        .iter()
+                        .filter(|&&t| save_path_for_title(data_dir, t).is_file())
+                        .count();
+
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(12, 16, 26, 178))
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24)))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 8 })
+                        .show(ui, |ui| {
+                            ui.set_min_width((cw - 22.0).max(200.0));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                let filters: [(u8, &str); 6] = [
+                                    (0, if fr { "Tous" } else { "All" }),
+                                    (1, "Gen 1 · GB"),
+                                    (2, "Gen 2 · GBC"),
+                                    (3, "Gen 3 · GBA"),
+                                    (6, "Gen 6 · 3DS"),
+                                    (7, "Gen 7 · 3DS"),
+                                ];
+                                for (code, label) in filters {
+                                    let active = st.game_filter_gen == code;
+                                    let is_gba_tab = code == 3;
+                                    let fill = if active {
+                                        if is_gba_tab {
+                                            Color32::from_rgb(218, 128, 22)
+                                        } else {
+                                            Color32::from_rgb(30, 126, 242)
+                                        }
+                                    } else {
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+                                    };
+                                    let txt_col = if active {
+                                        Color32::WHITE
+                                    } else if is_gba_tab {
+                                        Color32::from_rgb(255, 206, 124)
+                                    } else {
+                                        TEXT_SECONDARY
+                                    };
+                                    let btn = egui::Button::new(RichText::new(label).size(10.8).strong().color(txt_col))
+                                        .fill(fill)
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if active {
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 110)
+                                            } else {
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+                                            },
+                                        ))
+                                        .corner_radius(CornerRadius::same(7));
+                                    if ui.add(btn.min_size(Vec2::new(0.0, 22.0))).clicked() {
+                                        st.game_filter_gen = code;
+                                    }
+                                }
+
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let lbl = if fr {
+                                        format!("Avec save ({save_count})")
+                                    } else {
+                                        format!("With save ({save_count})")
+                                    };
+                                    let toggle_fill = if st.only_with_save {
+                                        Color32::from_rgba_unmultiplied(48, 209, 88, 48)
+                                    } else {
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+                                    };
+                                    let toggle_stroke = if st.only_with_save {
+                                        Color32::from_rgb(72, 224, 130)
+                                    } else {
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+                                    };
+                                    let tbtn = egui::Button::new(
+                                        RichText::new(lbl)
+                                            .size(10.5)
+                                            .color(if st.only_with_save {
+                                                Color32::from_rgb(168, 248, 198)
+                                            } else {
+                                                TEXT_SECONDARY
+                                            }),
+                                    )
+                                    .fill(toggle_fill)
+                                    .stroke(Stroke::new(1.0, toggle_stroke))
+                                    .corner_radius(CornerRadius::same(7));
+                                    if ui.add(tbtn.min_size(Vec2::new(0.0, 22.0))).clicked() {
+                                        st.only_with_save = !st.only_with_save;
+                                    }
+                                });
+                            });
+
+                            ui.add_space(7.0);
+
+                            // Collect visible titles (when viewing "All", sort games with saves first!)
+                            let mut visible: Vec<(u64, bool)> = SUPPORTED_BANK_TITLES
+                                .iter()
+                                .copied()
+                                .filter(|&tid| match st.game_filter_gen {
+                                    1 => is_gen1_title(tid),
+                                    2 => is_gen2_title(tid),
+                                    3 => is_gen3_title(tid),
+                                    6 => !is_gb_title(tid) && !is_gen3_title(tid) && !is_gen7_title(tid),
+                                    7 => is_gen7_title(tid),
+                                    _ => true,
+                                })
+                                .map(|tid| (tid, save_path_for_title(data_dir, tid).is_file()))
+                                .filter(|&(_, has_sav)| !st.only_with_save || has_sav)
+                                .collect();
+                            if st.game_filter_gen == 0 {
+                                visible.sort_by_key(|&(tid, has_sav)| (if has_sav { 0u8 } else { 1u8 }, crate::launcher_ui::release_order(tid)));
                             }
-                        }
-                    });
+
+                            if visible.is_empty() {
+                                ui.label(
+                                    RichText::new(if fr {
+                                        "Aucune sauvegarde détectée pour ce filtre."
+                                    } else {
+                                        "No save files detected for this filter."
+                                    })
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                                );
+                            } else {
+                                egui::ScrollArea::horizontal()
+                                    .id_salt("pokebank_game_cards_strip")
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 7.0;
+                                            for (tid, has_save) in visible {
+                                                let spec = spec_for_title(tid);
+                                                let selected = st.selected_game == tid;
+                                                let is_beta = is_gen3_title(tid);
+                                                let card_size = Vec2::new(146.0, 44.0);
+                                                let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
+                                                let hovered = resp.hovered();
+
+                                                let bg = if selected {
+                                                    Color32::from_rgba_unmultiplied(
+                                                        spec.accent.r(),
+                                                        spec.accent.g(),
+                                                        spec.accent.b(),
+                                                        54,
+                                                    )
+                                                } else if hovered {
+                                                    Color32::from_rgba_unmultiplied(36, 44, 62, 224)
+                                                } else if has_save {
+                                                    Color32::from_rgba_unmultiplied(22, 27, 40, 218)
+                                                } else {
+                                                    Color32::from_rgba_unmultiplied(16, 19, 28, 170)
+                                                };
+                                                let border = if selected {
+                                                    Stroke::new(1.8, spec.accent)
+                                                } else if hovered {
+                                                    Stroke::new(1.1, Color32::from_rgba_unmultiplied(255, 255, 255, 92))
+                                                } else {
+                                                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))
+                                                };
+
+                                                ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
+                                                ui.painter().rect_stroke(rect, CornerRadius::same(10), border, StrokeKind::Inside);
+
+                                                // Mini game emblem badge on the left
+                                                let badge_rect = Rect::from_min_size(
+                                                    Pos2::new(rect.left() + 7.0, rect.center().y - 14.0),
+                                                    Vec2::splat(28.0),
+                                                );
+                                                ui.painter().rect_filled(badge_rect, CornerRadius::same(7), spec.grad_top);
+                                                ui.painter().rect_stroke(
+                                                    badge_rect,
+                                                    CornerRadius::same(7),
+                                                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+                                                    StrokeKind::Inside,
+                                                );
+                                                ui.painter().text(
+                                                    badge_rect.center(),
+                                                    Align2::CENTER_CENTER,
+                                                    spec.emblem_letter,
+                                                    FontId::monospace(10.5),
+                                                    Color32::WHITE,
+                                                );
+
+                                                // Title + optional BETA pill
+                                                let tx = badge_rect.right() + 7.0;
+                                                let title_col = if selected || has_save { Color32::WHITE } else { TEXT_SECONDARY };
+                                                ui.painter().text(
+                                                    Pos2::new(tx, rect.top() + 14.0),
+                                                    Align2::LEFT_CENTER,
+                                                    controller_ui::truncate_label(spec.short_name, if is_beta { 11 } else { 15 }),
+                                                    FontId::proportional(11.4),
+                                                    title_col,
+                                                );
+                                                if is_beta {
+                                                    let bpill = Rect::from_min_size(
+                                                        Pos2::new(rect.right() - 34.0, rect.top() + 6.0),
+                                                        Vec2::new(28.0, 12.0),
+                                                    );
+                                                    ui.painter().rect_filled(bpill, CornerRadius::same(4), Color32::from_rgb(235, 138, 18));
+                                                    ui.painter().text(
+                                                        bpill.center(),
+                                                        Align2::CENTER_CENTER,
+                                                        "BETA",
+                                                        FontId::monospace(7.5),
+                                                        Color32::from_rgb(18, 12, 6),
+                                                    );
+                                                }
+
+                                                // Status dot + platform label
+                                                let (dot_col, status_txt) = if has_save {
+                                                    (
+                                                        Color32::from_rgb(52, 218, 108),
+                                                        if fr { "Save prête" } else { "Save ready" },
+                                                    )
+                                                } else {
+                                                    (
+                                                        Color32::from_rgb(104, 114, 136),
+                                                        if fr { "Aucune save" } else { "No save" },
+                                                    )
+                                                };
+                                                let sy = rect.bottom() - 12.5;
+                                                ui.painter().circle_filled(Pos2::new(tx + 3.0, sy), 2.8, dot_col);
+                                                ui.painter().text(
+                                                    Pos2::new(tx + 9.0, sy),
+                                                    Align2::LEFT_CENTER,
+                                                    status_txt,
+                                                    FontId::proportional(9.5),
+                                                    if has_save {
+                                                        Color32::from_rgb(168, 242, 194)
+                                                    } else {
+                                                        TEXT_MUTED
+                                                    },
+                                                );
+
+                                                if resp.clicked() && !selected {
+                                                    switch_game = Some(tid);
+                                                }
+                                            }
+                                        });
+                                    });
+                            }
+                        });
                     if let Some(tid) = switch_game {
                         if st.pending_conflict.is_none() {
                             st.selected_game = tid;
@@ -2548,10 +3292,14 @@ pub fn draw_pokebank_modal(
                                         st.selected_game_slot = None;
                                     }
                                     ui.label(
-                                        RichText::new(format!("Box {}/{}", st.game_box + 1, max_boxes))
-                                            .size(11.5)
-                                            .monospace()
-                                            .color(TEXT_PRIMARY),
+                                        RichText::new(if fr {
+                                            format!("Boîte {}/{}", st.game_box + 1, max_boxes)
+                                        } else {
+                                            format!("Box {}/{}", st.game_box + 1, max_boxes)
+                                        })
+                                        .size(11.5)
+                                        .monospace()
+                                        .color(TEXT_PRIMARY),
                                     );
                                     if controller_ui::secondary_button(ui, 28.0, 24.0, "<", st.game_box > 0) {
                                         st.game_box -= 1;
@@ -2562,9 +3310,18 @@ pub fn draw_pokebank_modal(
                             ui.add_space(8.0);
 
                             if let Some(ref err) = st.game_err {
+                                let display_err = if err == "__NO_SAVE__" {
+                                    if fr {
+                                        "Aucune sauvegarde trouvée pour ce jeu (lance le jeu et sauvegarde une première fois, ou fais un clic droit sur le jeu pour importer un .sav)."
+                                    } else {
+                                        "No save file found for this game yet (launch & save in-game first, or right-click the game card to import a .sav)."
+                                    }
+                                } else {
+                                    err.as_str()
+                                };
                                 ui.add_space(40.0);
                                 ui.vertical_centered(|ui| {
-                                    ui.label(RichText::new(err).size(12.0).color(TEXT_SECONDARY));
+                                    ui.label(RichText::new(display_err).size(12.0).color(TEXT_SECONDARY));
                                 });
                                 ui.add_space(40.0);
                             } else if let Some(ref slots) = st.game_slots {
@@ -2608,10 +3365,14 @@ pub fn draw_pokebank_modal(
                                         st.selected_bank_slot = None;
                                     }
                                     ui.label(
-                                        RichText::new(format!("Bank {}/{}", st.bank_box + 1, BANK_BOX_COUNT))
-                                            .size(11.5)
-                                            .monospace()
-                                            .color(TEXT_PRIMARY),
+                                        RichText::new(if fr {
+                                            format!("Banque {}/{}", st.bank_box + 1, BANK_BOX_COUNT)
+                                        } else {
+                                            format!("Bank {}/{}", st.bank_box + 1, BANK_BOX_COUNT)
+                                        })
+                                        .size(11.5)
+                                        .monospace()
+                                        .color(TEXT_PRIMARY),
                                     );
                                     if controller_ui::secondary_button(ui, 28.0, 24.0, "<", st.bank_box > 0) {
                                         st.bank_box -= 1;
@@ -2686,10 +3447,14 @@ pub fn draw_pokebank_modal(
                                         .inner_margin(egui::Margin::symmetric(6, 1))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new(format!("Lv. {}", sum.level))
-                                                    .size(11.0)
-                                                    .strong()
-                                                    .color(Color32::WHITE),
+                                                RichText::new(if fr {
+                                                    format!("Niv. {}", sum.level)
+                                                } else {
+                                                    format!("Lv. {}", sum.level)
+                                                })
+                                                .size(11.0)
+                                                .strong()
+                                                .color(Color32::WHITE),
                                             );
                                         });
                                     ui.label(
@@ -2720,7 +3485,13 @@ pub fn draw_pokebank_modal(
                                             if can_withdraw && controller_ui::primary_button(ui, 178.0, 30.0, &lbl) {
                                                 do_withdraw = true;
                                             } else if !can_withdraw {
-                                                let _ = controller_ui::secondary_button(ui, 150.0, 30.0, "No Target Save", false);
+                                                let _ = controller_ui::secondary_button(
+                                                    ui,
+                                                    150.0,
+                                                    30.0,
+                                                    if fr { "Aucune save cible" } else { "No Target Save" },
+                                                    false,
+                                                );
                                             }
                                         }
                                         ui.add_space(8.0);
@@ -3663,6 +4434,71 @@ mod tests {
         assert!(check_transfer_conflicts(&rowlet, TITLE_GB_RED)
             .iter()
             .any(TransferConflict::is_blocking));
+
+        let _ = fs::remove_file(&tmp_path);
+        let _ = fs::remove_file(tmp_path.with_extension("bank.bak"));
+    }
+
+    #[test]
+    fn gen3_hoenn_species_mapping_is_bijection() {
+        let mut seen = HashSet::new();
+        for internal in 277..=411u16 {
+            let nat = gen3_internal_to_national(internal);
+            assert!((252..=386).contains(&nat), "invalid nat {nat} for {internal}");
+            assert!(seen.insert(nat), "duplicate national dex {nat}");
+            assert_eq!(national_to_gen3_internal(nat), internal);
+        }
+        assert_eq!(seen.len(), 135);
+        assert_eq!(gen3_internal_to_national(277), 252); // Treecko
+        assert_eq!(gen3_internal_to_national(406), 384); // Rayquaza
+        assert_eq!(gen3_internal_to_national(411), 358); // Chimecho
+    }
+
+    #[test]
+    fn gen3_sav_pc_box_roundtrip_and_species_blocker() {
+        let tmp_path = std::env::temp_dir().join("blueorb_test_gen3_bank.sav");
+        let mut save = vec![0u8; GEN3_SAV_SIZE];
+        // Initialize Slot 0 sections 0..=13 with valid Gen 3 footer + signature + checksum
+        for sec_id in 0..GEN3_SLOT_SECTIONS {
+            let off = sec_id * GEN3_SECTION_SIZE;
+            write_u16(&mut save, off + 0xFF4, sec_id as u16);
+            save[off + 0xFF8..off + 0xFFC].copy_from_slice(&GEN3_SIGNATURE.to_le_bytes());
+            save[off + 0xFFC..off + 0x1000].copy_from_slice(&42u32.to_le_bytes());
+            let len = gen3_section_data_len(sec_id as u16);
+            let csum = gen3_section_checksum(&save[off..off + GEN3_SECTION_SIZE], len);
+            write_u16(&mut save, off + 0xFF6, csum);
+        }
+        fs::write(&tmp_path, &save).unwrap();
+
+        // Build a Rayquaza (#384) PK6 and write into Box 1 Slot 1 of Gen 3 .sav
+        let mut ray = [0u8; PK6_STORED_SIZE];
+        ray[0x18..0x1C].copy_from_slice(&0xCAFE_BABEu32.to_le_bytes());
+        write_u16(&mut ray, 0x08, 384); // Rayquaza
+        write_u16(&mut ray, 0x5A, 200); // Outrage
+        ray[0xDD] = 70;
+        gen3_write_utf16(&mut ray, 0x40, 12, "SKYHIGH");
+        let csum = pk6_checksum(&ray);
+        write_u16(&mut ray, 0x06, csum);
+
+        let mut slots = vec![None; GEN3_BOX_COUNT * SLOTS_PER_BOX];
+        slots[0] = Some(ray);
+        write_gen3_pc_boxes(&tmp_path, &slots).unwrap();
+
+        let reloaded = read_gen3_pc_boxes(&tmp_path).unwrap();
+        let got = reloaded[0].expect("Rayquaza must reload from Gen 3 box 1 slot 1");
+        assert_eq!(read_u16(&got, 0x08), 384);
+        assert_eq!(read_u16(&got, 0x5A), 200);
+        assert_eq!(gen3_read_utf16(&got, 0x40, 12), "SKYHIGH");
+
+        // Gen 4+ species (#445 Garchomp) must be blocked when transferring into Gen 3
+        let mut garchomp = [0u8; PK6_STORED_SIZE];
+        write_u16(&mut garchomp, 0x08, 445);
+        let gcsum = pk6_checksum(&garchomp);
+        write_u16(&mut garchomp, 0x06, gcsum);
+        assert!(check_transfer_conflicts(&garchomp, TITLE_GBA_EMERALD)
+            .iter()
+            .any(TransferConflict::is_blocking));
+        assert!(check_transfer_conflicts(&ray, TITLE_GBA_EMERALD).is_empty());
 
         let _ = fs::remove_file(&tmp_path);
         let _ = fs::remove_file(tmp_path.with_extension("bank.bak"));

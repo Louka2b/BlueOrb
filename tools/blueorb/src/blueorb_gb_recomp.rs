@@ -61,6 +61,7 @@ const GBRT_CXX_SOURCES: &[&str] = &[
     "vendor/imgui/backends/imgui_impl_sdlrenderer2.cpp",
 ];
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum GbBuildStage {
     Downloading(String),
@@ -72,6 +73,7 @@ pub enum GbBuildStage {
     Failed(String),
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct GbBuildJob {
     pub title_id: u64,
@@ -1045,21 +1047,60 @@ fn compile_with_cmake_fallback(out_dir: &Path, build_dir: &Path) -> Result<(), S
     Ok(())
 }
 
+fn file_mtime_nanos(meta: &fs::Metadata) -> u128 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
 pub fn is_compiled_at(title_id: u64, rom_path: &Path, base_dir: &Path) -> bool {
+    use std::collections::HashMap;
+    static CACHE: OnceLock<Mutex<HashMap<(u64, PathBuf, PathBuf), (u64, u128, u128, bool)>>> =
+        OnceLock::new();
+
     let exe = executable_path(title_id, base_dir);
     let hash_path = recomp_dir(title_id, base_dir).join("recomp.sha256");
-    if !exe.is_file() || !hash_path.is_file() {
+    let (Ok(exe_meta), Ok(hash_meta), Ok(rom_meta)) = (
+        fs::metadata(&exe),
+        fs::metadata(&hash_path),
+        fs::metadata(rom_path),
+    ) else {
+        return false;
+    };
+    if !exe_meta.is_file() || !hash_meta.is_file() || !rom_meta.is_file() {
         return false;
     }
-    let Ok(rom) = fs::read(rom_path) else {
-        return false;
-    };
-    let Ok(stored) = fs::read_to_string(&hash_path) else {
-        return false;
-    };
-    // Matches ROM bytes + GB_RECOMP_ABI_VERSION: stays cached across unrelated BlueOrb updates,
-    // and automatically recompiles when GB_RECOMP_ABI_VERSION is bumped for GB/GBC runtime changes.
-    stored.trim() == rom_sha256_hex(&rom)
+
+    let sig = (
+        rom_meta.len(),
+        file_mtime_nanos(&rom_meta),
+        file_mtime_nanos(&hash_meta),
+    );
+    let key = (title_id, rom_path.to_path_buf(), base_dir.to_path_buf());
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(&(len, rmt, hmt, ok)) = map.get(&key) {
+            if (len, rmt, hmt) == sig {
+                return ok;
+            }
+        }
+    }
+
+    let ok = (|| {
+        let rom = fs::read(rom_path).ok()?;
+        let stored = fs::read_to_string(&hash_path).ok()?;
+        // Matches ROM bytes + GB_RECOMP_ABI_VERSION: stays cached across unrelated BlueOrb updates,
+        // and automatically recompiles when GB_RECOMP_ABI_VERSION is bumped for GB/GBC runtime changes.
+        Some(stored.trim() == rom_sha256_hex(&rom))
+    })()
+    .unwrap_or(false);
+
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, (sig.0, sig.1, sig.2, ok));
+    }
+    ok
 }
 
 /// Launches an already-compiled `gb-recompiled` native executable in its own SDL2 window.

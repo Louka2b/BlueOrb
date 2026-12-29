@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070C17"/>
+      <stop offset="100%" stop-color="#0D1629"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#141E33" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#0B1120" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="radarFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#30D158" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="flowLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#30D158" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="400" rx="22" fill="url(#bg)"/>
+  <rect x="1" y="1" width="1278" height="398" rx="21" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.2"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- LEFT PANEL: Offline Cross-Gen Pokémon Bank -->
+    <g transform="translate(32, 32)">
+      <rect width="612" height="336" rx="18" fill="url(#panel)" stroke="#30D158" stroke-opacity="0.38" stroke-width="1.3"/>
+      <text x="26" y="42" fill="#FFFFFF" font-size="21" font-weight="800">Offline Cross-Gen Pokémon Bank</text>
+      <text x="26" y="64" fill="#8EA8C9" font-size="13">Move PC Box Pokémon across all 20 titles · Party/Team is never touched</text>
+
+      <!-- Generation Nodes (Left Column) -->
+      <g transform="translate(26, 90)">
+        <rect x="0" y="0" width="176" height="34" rx="9" fill="#1C273F" stroke="#EF4444" stroke-opacity="0.65"/>
+        <circle cx="16" cy="17" r="4" fill="#EF4444"/>
+        <text x="30" y="21.5" fill="#F1F5F9" font-size="12.5" font-weight="700">Gen 1 · GB (12 Boxes)</text>
+
+        <rect x="0" y="42" width="176" height="34" rx="9" fill="#1C273F" stroke="#EAB308" stroke-opacity="0.65"/>
+        <circle cx="16" cy="59" r="4" fill="#EAB308"/>
+        <text x="30" y="63.5" fill="#F1F5F9" font-size="12.5" font-weight="700">Gen 2 · GBC (14 Boxes)</text>
+
+        <rect x="0" y="84" width="176" height="34" rx="9" fill="#241C10" stroke="#FF9F0A" stroke-opacity="0.8"/>
+        <circle cx="16" cy="101" r="4" fill="#FF9F0A"/>
+        <text x="30" y="105.5" fill="#FFE4B5" font-size="12.5" font-weight="700">Gen 3 · GBA</text>
+        <rect x="122" y="92" width="44" height="17" rx="5" fill="#EB8A12"/>
+        <text x="144" y="104" text-anchor="middle" fill="#120C06" font-size="9.5" font-weight="800">BETA</text>
+
+        <rect x="0" y="126" width="176" height="34" rx="9" fill="#1C273F" stroke="#3B82F6" stroke-opacity="0.7"/>
+        <circle cx="16" cy="143" r="4" fill="#3B82F6"/>
+        <text x="30" y="147.5" fill="#F1F5F9" font-size="12.5" font-weight="700">Gen 6 · 3DS (31 Boxes)</text>
+
+        <rect x="0" y="168" width="176" height="34" rx="9" fill="#1C273F" stroke="#A855F7" stroke-opacity="0.7"/>
+        <circle cx="16" cy="185" r="4" fill="#A855F7"/>
+        <text x="30" y="189.5" fill="#F1F5F9" font-size="12.5" font-weight="700">Gen 7 · 3DS (32 Boxes)</text>
+      </g>
+
+      <!-- Glowing Connection Curves -->
+      <g stroke="url(#flowLine)" stroke-width="2" fill="none" opacity="0.82">
+        <path d="M202 107 C270 107, 275 190, 344 190"/>
+        <path d="M202 149 C270 149, 275 190, 344 190"/>
+        <path d="M202 191 C270 191, 275 190, 344 190"/>
+        <path d="M202 233 C270 233, 275 190, 344 190"/>
+        <path d="M202 275 C270 275, 275 190, 344 190"/>
+      </g>
+
+      <!-- Central Local Vault Card -->
+      <g transform="translate(344, 114)">
+        <rect width="240" height="154" rx="16" fill="#0C1B2A" stroke="#30D158" stroke-opacity="0.65" stroke-width="1.5"/>
+        <text x="120" y="38" text-anchor="middle" fill="#68F095" font-size="12" font-weight="800" letter-spacing="1.4">BLUEORB VAULT</text>
+        <text x="120" y="74" text-anchor="middle" fill="#FFFFFF" font-size="30" font-weight="800">100 Boxes</text>
+        <text x="120" y="98" text-anchor="middle" fill="#9BB5D4" font-size="12.5">3,000 Local Offline Slots</text>
+        <rect x="24" y="114" width="192" height="24" rx="8" fill="#30D158" fill-opacity="0.16" stroke="#30D158" stroke-opacity="0.45"/>
+        <text x="120" y="130" text-anchor="middle" fill="#A6F6BE" font-size="11" font-weight="700">Auto .bank.bak + CRC Verified</text>
+      </g>
+
+      <text x="26" y="318" fill="#7D94B5" font-size="11.5">PK1 / PK2 / PK3 / PK6 / PK7 conversion · Automatic backward-transfer conflict resolver</text>
+    </g>
+
+    <!-- RIGHT PANEL: 3DS-Style Hexagonal Stat Radar -->
+    <g transform="translate(668, 32)">
+      <rect width="580" height="336" rx="18" fill="url(#panel)" stroke="#38BDF8" stroke-opacity="0.42" stroke-width="1.3"/>
+      <text x="26" y="42" fill="#FFFFFF" font-size="21" font-weight="800">3DS-Style Hexagonal Stat Radar</text>
+      <text x="26" y="64" fill="#8EA8C9" font-size="13">Inspect computed stats, IVs, EVs, nature &amp; moves inside Pokémon Bank</text>
+
+      <!-- Hexagonal Radar Graphic centered at (200, 196), radius 88 -->
+      <g transform="translate(195, 196)">
+        <!-- Outer Hexagon (r=88) -->
+        <polygon points="0,-88 76.2,-44 76.2,44 0,88 -76.2,44 -76.2,-44" fill="#0B1324" stroke="#5AC8FA" stroke-opacity="0.35" stroke-width="1.4"/>
+        <!-- Mid Hexagon (r=58) -->
+        <polygon points="0,-58 50.2,-29 50.2,29 0,58 -50.2,29 -50.2,-29" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
+        <!-- Inner Hexagon (r=29) -->
+        <polygon points="0,-29 25.1,-14.5 25.1,14.5 0,29 -25.1,14.5 -25.1,-14.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1"/>
+        <!-- Spokes -->
+        <g stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1">
+          <line x1="0" y1="-88" x2="0" y2="88"/>
+          <line x1="-76.2" y1="-44" x2="76.2" y2="44"/>
+          <line x1="-76.2" y1="44" x2="76.2" y2="-44"/>
+        </g>
+        <!-- Sample Data Polygon (HP 78%, ATK 94%, DEF 66%, SPE 82%, SPD 70%, SPA 92%) -->
+        <polygon points="0,-68 71,-41 50,29 0,72 -53,31 -70,-40" fill="url(#radarFill)" stroke="#5AC8FA" stroke-width="2.2"/>
+        <circle cx="0" cy="-68" r="4" fill="#7DD3FC"/>
+        <circle cx="71" cy="-41" r="4" fill="#7DD3FC"/>
+        <circle cx="50" cy="29" r="4" fill="#68F095"/>
+        <circle cx="0" cy="72" r="4" fill="#68F095"/>
+        <circle cx="-53" cy="31" r="4" fill="#7DD3FC"/>
+        <circle cx="-70" cy="-40" r="4" fill="#7DD3FC"/>
+
+        <!-- Axis Labels -->
+        <text x="0" y="-98" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="700">HP</text>
+        <text x="92" y="-42" text-anchor="start" fill="#FFFFFF" font-size="12" font-weight="700">ATK</text>
+        <text x="92" y="48" text-anchor="start" fill="#FFFFFF" font-size="12" font-weight="700">DEF</text>
+        <text x="0" y="106" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="700">SPE</text>
+        <text x="-92" y="48" text-anchor="end" fill="#FFFFFF" font-size="12" font-weight="700">SPD</text>
+        <text x="-92" y="-42" text-anchor="end" fill="#FFFFFF" font-size="12" font-weight="700">SPA</text>
+      </g>
+
+      <!-- Right-side Mini Breakdown Card -->
+      <g transform="translate(342, 102)">
+        <rect width="212" height="194" rx="14" fill="#0D1628" stroke="#FFFFFF" stroke-opacity="0.12"/>
+        <text x="16" y="30" fill="#7DD3FC" font-size="12" font-weight="800" letter-spacing="0.8">INSPECTOR</text>
+
+        <text x="16" y="58" fill="#E2E8F0" font-size="13" font-weight="700">IVs &amp; EVs Breakdown</text>
+        <rect x="16" y="68" width="180" height="7" rx="3.5" fill="#1E293B"/>
+        <rect x="16" y="68" width="154" height="7" rx="3.5" fill="#38BDF8"/>
+
+        <text x="16" y="100" fill="#E2E8F0" font-size="13" font-weight="700">Nature Modifiers</text>
+        <text x="16" y="120" fill="#7AF09A" font-size="12">+10% Boost</text>
+        <text x="108" y="120" fill="#FCA5A5" font-size="12">-10% Hindrance</text>
+
+        <line x1="16" y1="136" x2="196" y2="136" stroke="#FFFFFF" stroke-opacity="0.1"/>
+        <text x="16" y="158" fill="#E2E8F0" font-size="13" font-weight="700">Moveset &amp; Legality</text>
+        <text x="16" y="178" fill="#94A3B8" font-size="11.5">Auto-fix Gen 7 → Gen 6 &amp; Gen 3</text>
+      </g>
+    </g>
+  </g>
+</svg>

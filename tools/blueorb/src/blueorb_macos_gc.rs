@@ -7,9 +7,6 @@
 
 #![allow(dead_code)]
 
-#[cfg(target_os = "macos")]
-use gilrs::Button;
-
 use crate::pro_controller::Report;
 
 #[derive(Debug, Clone)]

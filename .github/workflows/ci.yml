@@ -199,6 +199,66 @@ jobs:
             ln -sf "libSDL2-2.0.so.0" "$packDir/sdl2/lib/libSDL2.so"
           }
 
+      - name: Build & Stage GBA Recompiler Pack (JRickey/gba-recomp)
+        shell: pwsh
+        run: |
+          $gbaRepo = "build/recomp_sdk/gba-recomp"
+          if (-not (Test-Path "$gbaRepo/.git")) {
+            New-Item -ItemType Directory -Force -Path "build/recomp_sdk" | Out-Null
+            git clone --depth 1 https://github.com/JRickey/gba-recomp.git $gbaRepo
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/menu_lib.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/menu_lib.rs" "$gbaRepo/crates/menu/src/lib.rs"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/input_config_lib.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/input_config_lib.rs" "$gbaRepo/crates/input-config/src/lib.rs"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/screen_cargo.toml") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/screen_cargo.toml" "$gbaRepo/crates/screen/Cargo.toml"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/screen_present.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/screen_present.rs" "$gbaRepo/crates/screen/src/present.rs"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/recomp_cargo.toml") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/recomp_cargo.toml" "$gbaRepo/crates/recomp/Cargo.toml"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/recomp_main.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/recomp_main.rs" "$gbaRepo/crates/recomp/src/main.rs"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/blueorb_ui.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/blueorb_ui.rs" "$gbaRepo/crates/recomp/src/blueorb_ui.rs"
+          }
+          if (Test-Path "tools/blueorb/gba_runtime/play.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/play.rs" "$gbaRepo/crates/recomp/src/play.rs"
+          }
+          $env:CARGO_PROFILE_RELEASE_LTO = "thin"
+          cargo build --release --manifest-path "$gbaRepo/Cargo.toml" -p recomp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $packDir = "gbarecomp-pack"
+          if (Test-Path $packDir) { Remove-Item -Recurse -Force $packDir }
+          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+          if (Test-Path "$gbaRepo/gamedb.sqlite") {
+            Copy-Item -Force "$gbaRepo/gamedb.sqlite" "$packDir/gamedb.sqlite"
+          }
+
+          if ($IsWindows) {
+            $gbaExe = "$gbaRepo/target/release/recomp.exe"
+            if (-not (Test-Path $gbaExe)) { throw "gba-recomp recomp.exe not found after build!" }
+            Copy-Item -Force $gbaExe "$packDir/recomp.exe"
+
+            # Embed the full gbarecomp pack inside BlueOrb-Windows-x64.exe (zero runtime download)
+            $embedZip = (Resolve-Path ".").Path + "\gbarecomp-embed-win.zip"
+            if (Test-Path $embedZip) { Remove-Item -Force $embedZip }
+            Compress-Archive -Path "$packDir\*" -DestinationPath $embedZip -Force
+            "BLUEORB_EMBED_GBARECOMP_ZIP=$embedZip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            $gbaBin = "$gbaRepo/target/release/recomp"
+            if (-not (Test-Path $gbaBin)) { throw "gba-recomp recomp binary not found after build!" }
+            Copy-Item -Force $gbaBin "$packDir/recomp"
+            chmod +x "$packDir/recomp"
+          }
+
       - name: Build 100% Legal Zero-ROM Standalone BlueOrb GUI App
         shell: pwsh
         env:
@@ -217,6 +277,7 @@ jobs:
         run: |
           mkdir -p release-assets dmg-stage zip-stage
           cp -R gbrecomp-pack "dist/BlueOrb.app/Contents/Resources/gbrecomp"
+          cp -R gbarecomp-pack "dist/BlueOrb.app/Contents/Resources/gbarecomp"
           xattr -cr "dist/BlueOrb.app"
           codesign --force --deep --sign - "dist/BlueOrb.app"
           codesign --verify --deep --strict "dist/BlueOrb.app"
@@ -243,6 +304,7 @@ jobs:
           set -euo pipefail
           mkdir -p release-assets BlueOrb.AppDir/usr/bin BlueOrb.AppDir/usr/lib BlueOrb.AppDir/usr/share
           cp -a gbrecomp-pack BlueOrb.AppDir/usr/share/gbrecomp
+          cp -a gbarecomp-pack BlueOrb.AppDir/usr/share/gbarecomp
           (cd gbrecomp-pack && zip -r -q ../release-assets/BlueOrb-gbrecomp-linux-x64.zip .)
           cp dist/BlueOrb/BlueOrb BlueOrb.AppDir/usr/bin/BlueOrb
           chmod +x BlueOrb.AppDir/usr/bin/BlueOrb
@@ -320,6 +382,7 @@ jobs:
           Copy-Item -Path ".\dist\BlueOrb\BlueOrb.exe" -Destination "win-zip-stage\BlueOrb.exe" -Force
           Copy-Item -Path ".\recomplauncher.json" -Destination "win-zip-stage\recomplauncher.json" -Force
           Copy-Item -Recurse -Force "gbrecomp-pack" "win-zip-stage\gbrecomp"
+          Copy-Item -Recurse -Force "gbarecomp-pack" "win-zip-stage\gbarecomp"
           Compress-Archive -Path "win-zip-stage\*" -DestinationPath "release-assets\BlueOrb-Windows-x64.zip" -Force
           Compress-Archive -Path "gbrecomp-pack\*" -DestinationPath "release-assets\BlueOrb-gbrecomp-windows-x64.zip" -Force
           Get-Item "release-assets\BlueOrb-*" | Format-List Name, Length

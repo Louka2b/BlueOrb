@@ -166,6 +166,36 @@
       "label": "Pokémon Crystal ROM (.gbc)",
       "help": "Your legally dumped Pokémon Crystal (.gbc) ROM.",
       "formats": [{ "type": "file", "extensions": ["gbc", "gb"] }]
+    },
+    {
+      "id": "rom_ruby",
+      "label": "Pokémon Ruby ROM (.gba · Beta)",
+      "help": "Your legally dumped Pokémon Ruby (.gba) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gba"] }]
+    },
+    {
+      "id": "rom_sapphire",
+      "label": "Pokémon Sapphire ROM (.gba · Beta)",
+      "help": "Your legally dumped Pokémon Sapphire (.gba) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gba"] }]
+    },
+    {
+      "id": "rom_firered",
+      "label": "Pokémon FireRed ROM (.gba · Beta)",
+      "help": "Your legally dumped Pokémon FireRed (.gba) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gba"] }]
+    },
+    {
+      "id": "rom_leafgreen",
+      "label": "Pokémon LeafGreen ROM (.gba · Beta)",
+      "help": "Your legally dumped Pokémon LeafGreen (.gba) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gba"] }]
+    },
+    {
+      "id": "rom_emerald",
+      "label": "Pokémon Emerald ROM (.gba · Beta)",
+      "help": "Your legally dumped Pokémon Emerald (.gba) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gba"] }]
     }
   ],
   "start": {
@@ -228,6 +258,46 @@
       "console": "gbc",
       "inputs": ["rom_crystal"],
       "args": ["--gb-title=FFFF000200000003", "--gb-rom={input:rom_crystal}"],
+      "opens": "game"
+    },
+    {
+      "id": "ruby",
+      "name": "Pokémon Ruby (Beta)",
+      "console": "gba",
+      "inputs": ["rom_ruby"],
+      "args": ["--gba-title=FFFF000300000001", "--gba-rom={input:rom_ruby}"],
+      "opens": "game"
+    },
+    {
+      "id": "sapphire",
+      "name": "Pokémon Sapphire (Beta)",
+      "console": "gba",
+      "inputs": ["rom_sapphire"],
+      "args": ["--gba-title=FFFF000300000002", "--gba-rom={input:rom_sapphire}"],
+      "opens": "game"
+    },
+    {
+      "id": "firered",
+      "name": "Pokémon FireRed (Beta)",
+      "console": "gba",
+      "inputs": ["rom_firered"],
+      "args": ["--gba-title=FFFF000300000003", "--gba-rom={input:rom_firered}"],
+      "opens": "game"
+    },
+    {
+      "id": "leafgreen",
+      "name": "Pokémon LeafGreen (Beta)",
+      "console": "gba",
+      "inputs": ["rom_leafgreen"],
+      "args": ["--gba-title=FFFF000300000004", "--gba-rom={input:rom_leafgreen}"],
+      "opens": "game"
+    },
+    {
+      "id": "emerald",
+      "name": "Pokémon Emerald (Beta)",
+      "console": "gba",
+      "inputs": ["rom_emerald"],
+      "args": ["--gba-title=FFFF000300000005", "--gba-rom={input:rom_emerald}"],
       "opens": "game"
     },
     {

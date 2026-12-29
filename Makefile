@@ -28,6 +28,7 @@ fast:
 	cp tools/blueorb/src/blueorb_pokebank.rs $(ZAKURO_SRC)/pokebank.rs
 	cp tools/blueorb/src/blueorb_gb3d.rs $(ZAKURO_SRC)/gb3d.rs
 	cp tools/blueorb/src/blueorb_gb_recomp.rs $(ZAKURO_SRC)/gb_recomp.rs
+	cp tools/blueorb/src/blueorb_gba_recomp.rs $(ZAKURO_SRC)/gba_recomp.rs
 	cargo build --release --manifest-path $(ZAKURO_DIR)/Cargo.toml --bin zakuro
 	cp $(ZAKURO_DIR)/target/release/zakuro $(APP_DIST)/Contents/MacOS/BlueOrb
 	mkdir -p $(APP_DIST)/Contents/Resources/gbrecomp
@@ -50,20 +51,30 @@ fast:
 			cp -R /opt/homebrew/opt/sdl2/include/* $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/include/; \
 			cp /opt/homebrew/opt/sdl2/lib/libSDL2-2.0.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
 			chmod u+w $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
+			codesign --remove-signature $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib 2>/dev/null || true; \
 			install_name_tool -id "@rpath/libSDL2-2.0.0.dylib" $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
 			codesign --force --sign - $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib; \
 			ln -sf libSDL2-2.0.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL2.dylib; \
 			if [ -f /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib ]; then \
 				cp /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
 				chmod u+w $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
+				codesign --remove-signature $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib 2>/dev/null || true; \
 				install_name_tool -id "@rpath/libSDL3.0.dylib" $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
 				codesign --force --sign - $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.0.dylib; \
 				ln -sf libSDL3.0.dylib $(APP_DIST)/Contents/Resources/gbrecomp/sdl2/lib/libSDL3.dylib; \
 			fi; \
 		fi; \
 	fi
+	mkdir -p $(APP_DIST)/Contents/Resources/gbarecomp
+	if [ -f build/recomp_sdk/gba-recomp/target/release/recomp ]; then \
+		cp build/recomp_sdk/gba-recomp/target/release/recomp $(APP_DIST)/Contents/Resources/gbarecomp/recomp; \
+		chmod +x $(APP_DIST)/Contents/Resources/gbarecomp/recomp; \
+		if [ -f build/recomp_sdk/gba-recomp/gamedb.sqlite ]; then \
+			cp build/recomp_sdk/gba-recomp/gamedb.sqlite $(APP_DIST)/Contents/Resources/gbarecomp/gamedb.sqlite; \
+		fi; \
+	fi
 	xattr -cr $(APP_DIST)
-	codesign --force --deep --sign - $(APP_DIST)
+	codesign --force --deep --sign - $(APP_DIST) 2>/dev/null
 	rm -rf "$(APP_INSTALL)"
 	ditto "$(APP_DIST)" "$(APP_INSTALL)"
 

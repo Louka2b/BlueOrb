@@ -21,6 +21,7 @@ const BLUEORB_LAUNCHER_UI_RS: &str = include_str!("blueorb_launcher_ui.rs");
 const BLUEORB_POKEBANK_RS: &str = include_str!("blueorb_pokebank.rs");
 const BLUEORB_GB3D_RS: &str = include_str!("blueorb_gb3d.rs");
 const BLUEORB_GB_RECOMP_RS: &str = include_str!("blueorb_gb_recomp.rs");
+const BLUEORB_GBA_RECOMP_RS: &str = include_str!("blueorb_gba_recomp.rs");
 const BLUEORB_MODS_RS: &str = include_str!("mods.rs");
 const BLUEORB_STORAGE_RS: &str = include_str!("blueorb_storage.rs");
 const CTRL_STEAM_DECK_PNG: &[u8] = include_bytes!("controllers/steam_deck.png");
@@ -1258,7 +1259,7 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
     let build_rs = zakuro_crate.join("build.rs");
     if build_rs.exists() {
         let src = read_lf(&build_rs).map_err(|e| e.to_string())?;
-        if !src.contains("BLUEORB_EMBED_GBRECOMP") {
+        if !src.contains("BLUEORB_EMBED_GBARECOMP") {
             let win_icon_hook = r#"
     // BLUEORB_WIN_ICON
     if windows && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -1303,6 +1304,25 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
         let dest = std::path::PathBuf::from(out_dir).join("embedded_gbrecomp.zip");
         let mut embedded = false;
         if let Ok(zip_path) = std::env::var("BLUEORB_EMBED_GBRECOMP_ZIP") {
+            let src = std::path::PathBuf::from(zip_path.trim());
+            if src.is_file() {
+                println!("cargo:rerun-if-changed={}", src.display());
+                if std::fs::copy(&src, &dest).is_ok() {
+                    embedded = true;
+                }
+            }
+        }
+        if !embedded {
+            let _ = std::fs::write(&dest, &[]);
+        }
+    }
+
+    // BLUEORB_EMBED_GBARECOMP
+    println!("cargo:rerun-if-env-changed=BLUEORB_EMBED_GBARECOMP_ZIP");
+    if let Ok(out_dir) = std::env::var("OUT_DIR") {
+        let dest = std::path::PathBuf::from(out_dir).join("embedded_gbarecomp.zip");
+        let mut embedded = false;
+        if let Ok(zip_path) = std::env::var("BLUEORB_EMBED_GBARECOMP_ZIP") {
             let src = std::path::PathBuf::from(zip_path.trim());
             if src.is_file() {
                 println!("cargo:rerun-if-changed={}", src.display());
@@ -1641,6 +1661,7 @@ impl Hotkeys {
     fs::write(zakuro_src.join("pokebank.rs"), BLUEORB_POKEBANK_RS).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("gb3d.rs"), BLUEORB_GB3D_RS).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("gb_recomp.rs"), BLUEORB_GB_RECOMP_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("gba_recomp.rs"), BLUEORB_GBA_RECOMP_RS).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("mods.rs"), BLUEORB_MODS_RS).map_err(|e| e.to_string())?;
 
     let zakuro_pkg_toml = zakuro_repo.join("crates").join("zakuro").join("Cargo.toml");
@@ -1725,7 +1746,7 @@ impl Hotkeys {
             );
             gsrc = gsrc.replace(
                 "    pub fn poll(&mut self) -> Vec<Button> {",
-                "    pub fn poll(&mut self) -> Vec<Button> {\n        self.poll_with_rebind(false)\n    }\n\n    pub fn poll_with_rebind(&mut self, any_device: bool) -> Vec<Button> {",
+                "    #[allow(dead_code)]\n    pub fn poll(&mut self) -> Vec<Button> {\n        self.poll_with_rebind(false)\n    }\n\n    pub fn poll_with_rebind(&mut self, any_device: bool) -> Vec<Button> {",
             );
             gsrc = gsrc.replace(
                 "                    EventType::ButtonPressed(button, _) if !left_out(&gilrs.gamepad(event.id), &reports, &steam_reports) => pressed.push(button),",
@@ -2714,11 +2735,21 @@ impl Hotkeys {
 
             let set_layout_needle = "    fn set_layout(&mut self, layout: Screens) {";
             let set_layout_rep = r#"    fn accept_rom_file(&mut self, path: PathBuf, expected_title: Option<u64>) {
+        let fallback_tid = expected_title.unwrap_or_else(|| launcher_ui::active_selected_title(&self.settings));
+        if let Some(handheld_tid) = launcher_ui::detect_handheld_rom_title(&path, fallback_tid) {
+            let tid_hex = format!("{handheld_tid:016X}");
+            self.settings.selected_title_id = handheld_tid;
+            self.settings.blueorb_rom = Some(path.clone());
+            self.settings.blueorb_library_roms.insert(tid_hex, path);
+            self.settings.save();
+            return;
+        }
+
         let title = match zakuro_fs::Title::load(&path) {
             Ok(t) => t,
             Err(err) => {
                 self.menus.message = Some(format!(
-                    "Could not open ROM ({err}).\n\nPlease select a decrypted Nintendo 3DS ROM (.3ds, .cci, or .cxi)."
+                    "Could not open ROM ({err}).\n\nPlease select a valid Pokémon ROM (.gb, .gbc, .gba, or decrypted .3ds / .cci / .cxi)."
                 ));
                 return;
             }
@@ -2726,13 +2757,13 @@ impl Hotkeys {
         let program_id = title.program_id();
         let Some(spec) = launcher_ui::POKEMON_3DS_GAMES.iter().find(|g| g.title_id == program_id) else {
             self.menus.message = Some(format!(
-                "Unsupported ROM (Title ID {program_id:016X}).\n\nPlease select a decrypted Pokémon Alpha Sapphire, Omega Ruby, X, or Y ROM (.3ds)."
+                "Unsupported 3DS ROM (Title ID {program_id:016X}).\n\nBlueOrb supports Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun & Ultra Moon (.3ds)."
             ));
             return;
         };
         if spec.wip {
             self.menus.message = Some(format!(
-                "{} ({program_id:016X}) is Work in Progress and not yet supported.\n\nCurrently supported: Pokémon Alpha Sapphire, Omega Ruby, X & Y.",
+                "{} ({program_id:016X}) is Work in Progress and not yet supported.",
                 spec.full_name
             ));
             return;
@@ -3102,17 +3133,24 @@ impl Hotkeys {
             src = src.replace(
                 "            Action::Quit => event_loop.exit(),",
                 r#"            Action::PickRomFile => {
-                let picked = rfd::FileDialog::new()
-                    .set_title("Select Decrypted Nintendo 3DS ROM (.3ds)")
-                    .add_filter("Nintendo 3DS ROM (.3ds, .cci, .cxi)", &["3ds", "cci", "cxi"])
-                    .pick_file();
-                if let Some(file) = picked {
-                    let expected = if self.game.is_some() {
-                        None
-                    } else {
-                        Some(launcher_ui::active_selected_title(&self.settings))
-                    };
-                    self.accept_rom_file(file, expected);
+                let sel_tid = launcher_ui::active_selected_title(&self.settings);
+                if self.game.is_none() && launcher_ui::is_gb_gen1_title(sel_tid) {
+                    let _ = launcher_ui::pick_gb_rom(&mut self.settings, sel_tid);
+                } else if self.game.is_none() && launcher_ui::is_gba_gen3_title(sel_tid) {
+                    let _ = launcher_ui::pick_gba_rom(&mut self.settings, sel_tid);
+                } else {
+                    let picked = rfd::FileDialog::new()
+                        .set_title("Select Decrypted Nintendo 3DS ROM (.3ds)")
+                        .add_filter("Nintendo 3DS ROM (.3ds, .cci, .cxi)", &["3ds", "cci", "cxi"])
+                        .pick_file();
+                    if let Some(file) = picked {
+                        let expected = if self.game.is_some() {
+                            None
+                        } else {
+                            Some(sel_tid)
+                        };
+                        self.accept_rom_file(file, expected);
+                    }
                 }
             }
             Action::PickUpdateFile => {
@@ -4252,7 +4290,7 @@ impl Hotkeys {
             fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
         }
         if !src.contains("mod controller_ui;") {
-            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod launcher_ui;\nmod pokebank;\nmod gb_recomp;\nmod gb3d;\nmod mods;");
+            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod launcher_ui;\nmod pokebank;\nmod gb_recomp;\nmod gba_recomp;\nmod gb3d;\nmod mods;");
             src = src.replace(
                 "        self.gamepads.set_buttons(self.settings.pad.clone());",
                 "        self.gamepads.set_buttons(self.settings.pad.clone());\n        self.gamepads.set_deadzone(self.settings.stick_deadzone);\n        self.gamepads.set_active_device(self.settings.active_controller_id.clone());",

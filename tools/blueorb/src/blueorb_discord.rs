@@ -14,6 +14,8 @@ use egui::{Color32, RichText};
 
 pub const BLUE_ORB_BADGE_URL: &str =
     "https://cdn.jsdelivr.net/gh/Louka2b/BlueOrb@main/docs/assets/blueorb-icon.png";
+pub const GITHUB_BADGE_URL: &str =
+    "https://github.githubassets.com/favicons/favicon-dark.png";
 pub const GITHUB_REPO_URL: &str = "https://github.com/Louka2b/BlueOrb";
 /// Built-in official BlueOrb Discord Application ID (zero setup required).
 /// Can also be overridden at build time via `BLUEORB_DISCORD_CLIENT_ID`.
@@ -167,10 +169,12 @@ fn json_escape(input: &str) -> String {
 fn game_rpc_meta(title_id: Option<u64>) -> (&'static str, &'static str, String, bool) {
     let tid = title_id.unwrap_or(crate::launcher_ui::TITLE_AS);
     let spec = crate::launcher_ui::spec_for_title(tid);
-    let is_gb = crate::launcher_ui::is_gb_gen1_title(tid);
+    let is_gb = crate::launcher_ui::is_gb_gen1_title(tid) || crate::launcher_ui::is_gba_gen3_title(tid);
     let region = match tid {
         0xFFFF_0001_0000_0001..=0xFFFF_0001_0000_0004 => "Kanto",
         0xFFFF_0002_0000_0001..=0xFFFF_0002_0000_0003 => "Johto",
+        0xFFFF_0003_0000_0001 | 0xFFFF_0003_0000_0002 | 0xFFFF_0003_0000_0005 => "Hoenn",
+        0xFFFF_0003_0000_0003 | 0xFFFF_0003_0000_0004 => "Kanto",
         crate::launcher_ui::TITLE_X | crate::launcher_ui::TITLE_Y => "Kalos",
         crate::launcher_ui::TITLE_AS | crate::launcher_ui::TITLE_OR => "Hoenn",
         _ => "Alola",
@@ -180,6 +184,7 @@ fn game_rpc_meta(title_id: Option<u64>) -> (&'static str, &'static str, String, 
     (spec.full_name, region, cover_url, is_gb)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_activity_payload(pid: u32, start_epoch: u64, snap: &RpcSnapshot) -> String {
     build_activity_payload_with_nonce(pid, start_epoch, snap, &format!("{pid}-{start_epoch}"))
 }
@@ -201,7 +206,7 @@ fn build_activity_payload_with_nonce(
     };
 
     let state = if !snap.in_game {
-        "Pokémon Library (GB · GBC · 3DS)".to_owned()
+        "Pokémon Library (GB · GBC · GBA · 3DS)".to_owned()
     } else if snap.party_count > 0 {
         format!("{region} · {} Party Pokémon", snap.party_count)
     } else if is_gb {
@@ -216,20 +221,12 @@ fn build_activity_payload_with_nonce(
         (BLUE_ORB_BADGE_URL.to_owned(), "BlueOrb — Pokémon Native AOT".to_owned())
     };
 
-    let assets_json = if snap.in_game {
-        format!(
-            "\"large_image\":\"{logo}\",\"large_text\":\"{ltxt}\",\"small_image\":\"{badge}\",\"small_text\":\"BlueOrb Native AOT\"",
-            logo = json_escape(&large_img),
-            ltxt = json_escape(&large_txt),
-            badge = json_escape(BLUE_ORB_BADGE_URL),
-        )
-    } else {
-        format!(
-            "\"large_image\":\"{logo}\",\"large_text\":\"{ltxt}\"",
-            logo = json_escape(&large_img),
-            ltxt = json_escape(&large_txt),
-        )
-    };
+    let assets_json = format!(
+        "\"large_image\":\"{logo}\",\"large_text\":\"{ltxt}\",\"small_image\":\"{badge}\",\"small_text\":\"BlueOrb on GitHub\"",
+        logo = json_escape(&large_img),
+        ltxt = json_escape(&large_txt),
+        badge = json_escape(GITHUB_BADGE_URL),
+    );
 
     let party_json = if snap.coop_members >= 2 {
         format!(
@@ -557,7 +554,7 @@ pub fn draw_discord_rpc_section(
         ui,
         cw,
         "Show Activity on Discord",
-        "Displays the active 3DS Pokémon game, its cover art, live zone, and GitHub link (works out of the box).",
+        "Displays the active Pokémon game (GB, GBC, GBA & 3DS), its cover art, live zone, and GitHub link.",
         enabled,
     );
     if has_builtin {
@@ -621,6 +618,7 @@ mod tests {
         assert!(payload.contains("https://art.gametdb.com/3ds/coverM/US/ECRA.jpg"));
         assert!(payload.contains("Playing Pokémon Omega Ruby"));
         assert!(payload.contains("Hoenn · 3 Party Pokémon"));
+        assert!(payload.contains(GITHUB_BADGE_URL));
         assert!(payload.contains(GITHUB_REPO_URL));
         assert!(payload.contains("BlueOrb on GitHub"));
     }
