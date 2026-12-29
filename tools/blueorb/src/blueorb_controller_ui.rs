@@ -1797,7 +1797,29 @@ pub fn draw_cheats_tab(
 
         ui.add_space(12.0);
         frosted_card(ui, width, |ui, cw| {
-            section_title(ui, "Custom Cheats", None);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Custom Cheats").size(14.5).strong().color(TEXT_PRIMARY));
+                if !customs.is_empty() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if secondary_button(ui, 68.0, 24.0, "All OFF", true) {
+                            for (idx, (_, enabled, _, _)) in &customs {
+                                if *enabled {
+                                    actions.push(Action::Cheat(*idx, false));
+                                }
+                            }
+                        }
+                        if secondary_button(ui, 64.0, 24.0, "All ON", true) {
+                            for (idx, (_, enabled, _, _)) in &customs {
+                                if !*enabled {
+                                    actions.push(Action::Cheat(*idx, true));
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            ui.add_space(8.0);
             if customs.is_empty() {
                 ui.label(
                     RichText::new("No custom cheats loaded yet. Add one above or place Citra/Azahar .txt cheat files in the Cheats Folder.")
@@ -1805,11 +1827,19 @@ pub fn draw_cheats_tab(
                         .color(TEXT_SECONDARY),
                 );
             } else {
+                let del_w = 64.0;
+                let row_w = (cw - del_w - 8.0).max(140.0);
                 for (idx, (cname, enabled, notes, _)) in customs {
                     let mut cur = *enabled;
-                    if toggle_row(ui, cw, cname.as_str(), notes.as_str(), &mut cur) {
-                        actions.push(Action::Cheat(idx, cur));
-                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if toggle_row(ui, row_w, cname.as_str(), notes.as_str(), &mut cur) {
+                            actions.push(Action::Cheat(idx, cur));
+                        }
+                        if danger_button(ui, del_w, 26.0, "Delete") {
+                            actions.push(Action::DeleteCheat(idx));
+                        }
+                    });
                     ui.add_space(2.0);
                 }
             }

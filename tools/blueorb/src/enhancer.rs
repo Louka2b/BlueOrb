@@ -1960,6 +1960,13 @@ impl Hotkeys {
             );
             fs::write(&menus_rs, src.clone()).map_err(|e| e.to_string())?;
         }
+        if !src.contains("DeleteCheat(usize)") {
+            src = src.replace(
+                "    AddCheat(String, String),",
+                "    AddCheat(String, String),\n    DeleteCheat(usize),",
+            );
+            fs::write(&menus_rs, src.clone()).map_err(|e| e.to_string())?;
+        }
         if !src.contains("BLUEORB_UPDATER_UI_V1") {
             src = src.replace(
                 "    TeleportToLeader,\n}",
@@ -4039,6 +4046,13 @@ impl Hotkeys {
             src = src.replace(
                 "            Action::TeleportToLeader => self.coop.request_manual_warp(),",
                 "            Action::TeleportToLeader => self.coop.request_manual_warp(),\n            Action::CheckUpdates => self.updater.start_check(true),\n            Action::InstallUpdate => self.updater.start_install(false),",
+            );
+            fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
+        }
+        if !src.contains("Action::DeleteCheat(") {
+            src = src.replace(
+                "            Action::ReloadCheats => {",
+                "            Action::DeleteCheat(index) => {\n                let Some(game) = &mut self.game else { return };\n                if index < game.system.cheats.len() && !game.system.cheats[index].builtin {\n                    let removed = game.system.cheats.remove(index);\n                    log::info!(\"cheat deleted: {}\", removed.name);\n                    self.save_cheats();\n                }\n            }\n            Action::ReloadCheats => {",
             );
             fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
         }
