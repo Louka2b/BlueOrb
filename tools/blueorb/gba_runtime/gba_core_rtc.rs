@@ -320,7 +320,8 @@ impl Rtc {
 
     fn commit_write(&mut self) {
         match self.reg {
-            1 => self.control = self.buffer[0],
+            // Bit 7 (POWER / battery dead) is read-only on the S-3511A and cleared on status writes.
+            1 => self.control = self.buffer[0] & 0x7F,
             2 => {
                 let h24 = self.control & 0x40 != 0;
                 let set = Civil {

@@ -586,6 +586,13 @@ fn common_compile_flags(runtime_dir: &Path, sdl2_dir: &Path, out_dir: &Path) -> 
     {
         flags.push("-fPIC".to_owned());
     }
+    #[cfg(target_os = "linux")]
+    {
+        // Expose POSIX functions like fileno(), fsync(), and strdup() on Linux glibc/musl
+        // (fixes Bazzite/SteamOS build failure in gbrt_host_configuration.c:214).
+        flags.push("-D_POSIX_C_SOURCE=200809L".to_owned());
+        flags.push("-D_DEFAULT_SOURCE".to_owned());
+    }
     flags
 }
 
@@ -667,7 +674,7 @@ fn compile_units_parallel(
             }
             let tmp_obj = task.obj.with_extension("o.tmp");
             let subcmd = if task.is_cxx { "c++" } else { "cc" };
-            let std_flag = if task.is_cxx { "-std=c++17" } else { "-std=c11" };
+            let std_flag = if task.is_cxx { "-std=c++17" } else { "-std=gnu11" };
 
             let mut cmd = zig_command(&zig_bin, subcmd, &data_dir);
             cmd.arg("-c")

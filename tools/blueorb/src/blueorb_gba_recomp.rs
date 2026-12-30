@@ -18,7 +18,7 @@ use std::time::Instant;
 use sha2::{Digest, Sha256};
 
 /// GBA recompilation ABI version. Bump only when `gba-recomp` changes require invalidating stamps.
-pub const GBA_RECOMP_ABI_VERSION: u32 = 1;
+pub const GBA_RECOMP_ABI_VERSION: u32 = 2;
 
 /// Embedded `gba-recomp` (`recomp.exe` + `gamedb.sqlite`) zip archive populated in single-file
 /// builds (like `BlueOrb-Windows-x64.exe`) so GBA recompilation works 100% offline with zero downloads.
