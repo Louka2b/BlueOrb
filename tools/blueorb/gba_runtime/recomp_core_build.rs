@@ -275,8 +275,17 @@ pub fn build_library(
                     }
                     let (c_path, o_path) = &units[i];
                     let mut cmd = std::process::Command::new(prog);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x0800_0000);
+                    }
                     if is_zig {
                         cmd.arg("cc");
+                        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+                        cmd.args(["-target", "x86_64-windows-gnu"]);
+                        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+                        cmd.args(["-target", "aarch64-windows-gnu"]);
                     }
                     cmd.arg("-O1");
                     if !cfg!(windows) {
@@ -322,8 +331,17 @@ pub fn build_library(
 
     progress(97, "linking it all together\u{2026}");
     let mut link_cmd = std::process::Command::new(prog);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        link_cmd.creation_flags(0x0800_0000);
+    }
     if is_zig {
         link_cmd.arg("cc");
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        link_cmd.args(["-target", "x86_64-windows-gnu"]);
+        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+        link_cmd.args(["-target", "aarch64-windows-gnu"]);
     }
     let status = link_cmd
         .arg("-shared")

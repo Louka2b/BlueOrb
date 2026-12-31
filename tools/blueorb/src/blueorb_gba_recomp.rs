@@ -9,7 +9,6 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -464,6 +463,15 @@ pub fn launch_compiled(
     if let Some(dir) = staged_rom.parent() {
         cmd.current_dir(dir);
     }
+    // Redirect stdout/stderr to null / log file so recomp.exe never panics with
+    // Windows broken-pipe (os error 232) after the BlueOrb launcher exits.
+    cmd.stdin(Stdio::null()).stdout(Stdio::null());
+    let log_path = save_dir_for_title(title_id, data_dir).join("recomp_play.log");
+    if let Ok(log_file) = fs::File::create(&log_path) {
+        cmd.stderr(Stdio::from(log_file));
+    } else {
+        cmd.stderr(Stdio::null());
+    }
     let child = cmd
         .spawn()
         .map_err(|e| format!("Failed launching GBA recompiler ({}): {e}", tools.bin.display()))?;
@@ -532,47 +540,65 @@ pub fn start_background_recompile(
             if let Some(dir) = staged_rom.parent() {
                 cmd.current_dir(dir);
             }
+            // Use regular files (NOT pipes!) for stdout/stderr: pipes close when the
+            // BlueOrb launcher exits after `STATUS playing`, causing recomp.exe's next
+            // println!/eprintln! on Windows to panic with `os error 232` (broken pipe)
+            // at the very first game screen!
+            let status_log = out_dir.join("recomp_status.log");
+            let err_log = out_dir.join("recomp_err.log");
+            let stdout_file = fs::File::create(&status_log)
+                .map_err(|e| format!("Failed creating {}: {e}", status_log.display()))?;
+            let stderr_file = fs::File::create(&err_log)
+                .map_err(|e| format!("Failed creating {}: {e}", err_log.display()))?;
             cmd.stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+                .stdout(Stdio::from(stdout_file))
+                .stderr(Stdio::from(stderr_file));
 
             let mut child = cmd
                 .spawn()
                 .map_err(|e| format!("Failed starting gba-recomp: {e}"))?;
             let child_pid = child.id();
 
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| "Failed capturing gba-recomp stdout".to_owned())?;
-            let reader = BufReader::new(stdout);
             let mut started_playing = false;
-
-            for line in reader.lines().map_while(Result::ok) {
-                let trimmed = line.trim();
-                if let Some(rest) = trimmed.strip_prefix("STATUS building ") {
-                    if let Ok(pct) = rest.trim().trim_end_matches('%').parse::<u8>() {
-                        set_job_stage(GbaBuildStage::Compiling { pct: pct.min(99) });
+            let mut last_pct = 5u8;
+            loop {
+                if let Ok(content) = fs::read_to_string(&status_log) {
+                    for line in content.lines() {
+                        let trimmed = line.trim();
+                        if let Some(rest) = trimmed.strip_prefix("STATUS building ") {
+                            if let Ok(pct) = rest.trim().trim_end_matches('%').parse::<u8>() {
+                                let clamped = pct.min(99);
+                                if clamped > last_pct {
+                                    last_pct = clamped;
+                                    set_job_stage(GbaBuildStage::Compiling { pct: clamped });
+                                }
+                            }
+                        } else if trimmed == "STATUS playing"
+                            || trimmed.starts_with("STATUS playing ")
+                        {
+                            started_playing = true;
+                        }
                     }
-                } else if trimmed == "STATUS playing" || trimmed.starts_with("STATUS playing ") {
-                    started_playing = true;
+                }
+                if started_playing {
                     break;
+                }
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(150)),
+                    Err(_) => break,
                 }
             }
 
             if started_playing {
                 let _ = fs::write(out_dir.join("recomp.sha256"), &expected_hash);
                 spawn_discord_watcher(child_pid, title_id);
-                // Detach child cleanly; game window is now live!
+                // Detach child cleanly; game window is now live and owns its file handles!
                 std::mem::forget(child);
                 Ok(())
             } else {
-                let output = child.wait_with_output();
-                let stderr = output
-                    .ok()
-                    .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
-                    .unwrap_or_default();
-                let snippet: String = stderr.chars().take(600).collect();
+                let stderr = fs::read_to_string(&err_log).unwrap_or_default();
+                let snippet: String = stderr.trim().chars().take(600).collect();
                 if snippet.is_empty() {
                     Err("GBA recompiler exited before opening the game window.".to_owned())
                 } else {

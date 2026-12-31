@@ -241,6 +241,9 @@ jobs:
           if (Test-Path "tools/blueorb/gba_runtime/recomp_cargo.toml") {
             Copy-Item -Force "tools/blueorb/gba_runtime/recomp_cargo.toml" "$gbaRepo/crates/recomp/Cargo.toml"
           }
+          if (Test-Path "tools/blueorb/gba_runtime/recomp_build.rs") {
+            Copy-Item -Force "tools/blueorb/gba_runtime/recomp_build.rs" "$gbaRepo/crates/recomp/build.rs"
+          }
           if (Test-Path "tools/blueorb/gba_runtime/recomp_main.rs") {
             Copy-Item -Force "tools/blueorb/gba_runtime/recomp_main.rs" "$gbaRepo/crates/recomp/src/main.rs"
           }
