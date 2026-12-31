@@ -212,6 +212,18 @@ jobs:
             if (Test-Path "/usr/include/x86_64-linux-gnu/SDL2") {
               Copy-Item -Recurse -Force "/usr/include/x86_64-linux-gnu/SDL2/*" "$packDir/sdl2/include/SDL2/"
             }
+            # Bundle X11 headers AND strip compile-time X11/DirectFB/Vivante driver macros from the
+            # bundled SDL_config headers so immutable/minimal distros without system -dev headers
+            # (Bazzite, SteamOS, Fedora Silverblue) never fail on missing <X11/Xlib.h> when compiling
+            # imgui_impl_sdl2.cpp (the bundled libSDL2-2.0.so.0 still has full X11 + Wayland support).
+            if (Test-Path "/usr/include/X11") {
+              Copy-Item -Recurse -Force "/usr/include/X11" "$packDir/sdl2/include/X11"
+            }
+            Get-ChildItem -Path "$packDir/sdl2/include/SDL2" -Filter "*SDL_config*.h" -File | ForEach-Object {
+              $txt = Get-Content -Raw $_.FullName
+              $txt = $txt -replace '(?m)^#define\s+SDL_VIDEO_DRIVER_(X11|DIRECTFB|VIVANTE)\b.*$', '/* stripped for portable Linux headers: $0 */'
+              Set-Content -Path $_.FullName -Value $txt -NoNewline
+            }
             $sdlSo = (bash -c "ldconfig -p | awk '/libSDL2-2\.0\.so\.0 / && /x86-64/ { print `$NF; exit }'").Trim()
             if (-not $sdlSo -or -not (Test-Path $sdlSo)) { throw "libSDL2-2.0.so.0 not found!" }
             Copy-Item -Force $sdlSo "$packDir/sdl2/lib/libSDL2-2.0.so.0"
