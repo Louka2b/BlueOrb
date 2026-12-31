@@ -421,7 +421,17 @@ fn ensure_moltenvk_macos(sdk_dir: &Path) -> Result<PathBuf, String> {
     let tar_path = sdk_dir.join("MoltenVK-macos.tar");
     run_checked(
         Command::new("curl")
-            .args(["-fsSL", "-o"])
+            .args([
+                "-fsSL",
+                "--retry",
+                "5",
+                "--retry-all-errors",
+                "--retry-delay",
+                "3",
+                "--connect-timeout",
+                "20",
+                "-o",
+            ])
             .arg(&tar_path)
             .arg(MOLTENVK_URL),
         "téléchargement de MoltenVK",
