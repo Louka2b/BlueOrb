@@ -3157,6 +3157,103 @@ pub fn draw_multi_pokemon_launcher(
                                             });
                                         });
                                     });
+                                    ui.add_space(10.0);
+
+                                    // Custom / Auto-Downloaded Screen Border (ideal for Yellow, Gold, Silver, Crystal + custom frames)
+                                    controller_ui::frosted_card(ui, sw, |ui, _| {
+                                        controller_ui::section_title(
+                                            ui,
+                                            if fr { "Bordure d'écran (Personnalisée / En ligne)" } else { "Screen Border (Custom / Online)" },
+                                            Some(if fr {
+                                                "Affiche une bordure autour du jeu tout en gardant les couleurs natives GBC (idéal pour Jaune, Or, Argent, Cristal)."
+                                            } else {
+                                                "Frames the 160×144 screen while keeping full native GBC colors (ideal for Yellow, Gold, Silver, Crystal)."
+                                            }),
+                                        );
+                                        let has_border = crate::gb_recomp::has_custom_border(tid, &data_dir);
+                                        let has_online = crate::gb_recomp::community_border_url(tid).is_some();
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(if fr { "Statut :" } else { "Status:" }).size(12.0).color(TEXT_SECONDARY));
+                                            ui.label(
+                                                RichText::new(if has_border {
+                                                    if fr { "Bordure personnalisée active" } else { "Custom border active" }
+                                                } else if fr {
+                                                    "Par défaut (SGB auto)"
+                                                } else {
+                                                    "Default (SGB auto)"
+                                                })
+                                                .size(12.0)
+                                                .monospace()
+                                                .color(if has_border { Color32::from_rgb(72, 224, 130) } else { TEXT_MUTED }),
+                                            );
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if has_border
+                                                    && controller_ui::danger_button(
+                                                        ui,
+                                                        96.0,
+                                                        26.0,
+                                                        if fr { "Supprimer" } else { "Remove" },
+                                                    )
+                                                {
+                                                    match crate::gb_recomp::clear_custom_border(tid, &data_dir) {
+                                                        Ok(()) => {
+                                                            *toast = Some((
+                                                                if fr { format!("Bordure retirée : {}", spec.short_name) } else { format!("Border removed: {}", spec.short_name) },
+                                                                std::time::Instant::now(),
+                                                            ));
+                                                        }
+                                                        Err(e) => {
+                                                            *toast = Some((e, std::time::Instant::now()));
+                                                        }
+                                                    }
+                                                }
+                                                if controller_ui::secondary_button(
+                                                    ui,
+                                                    124.0,
+                                                    26.0,
+                                                    if fr { "Importer image…" } else { "Import Image…" },
+                                                    true,
+                                                ) {
+                                                    if let Some(picked) = rfd::FileDialog::new()
+                                                        .add_filter("Border Image", &["png", "PNG", "jpg", "jpeg", "bmp", "webp"])
+                                                        .pick_file()
+                                                    {
+                                                        match crate::gb_recomp::import_custom_border_from_file(tid, &picked, &data_dir) {
+                                                            Ok(_) => {
+                                                                *toast = Some((
+                                                                    if fr { format!("Bordure importée : {}", spec.short_name) } else { format!("Border imported: {}", spec.short_name) },
+                                                                    std::time::Instant::now(),
+                                                                ));
+                                                            }
+                                                            Err(e) => {
+                                                                *toast = Some((e, std::time::Instant::now()));
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if has_online
+                                                    && controller_ui::primary_button(
+                                                        ui,
+                                                        132.0,
+                                                        26.0,
+                                                        if fr { "Télécharger auto" } else { "Auto-Download" },
+                                                    )
+                                                {
+                                                    match crate::gb_recomp::download_community_border(tid, &data_dir) {
+                                                        Ok(_) => {
+                                                            *toast = Some((
+                                                                if fr { format!("Bordure téléchargée : {}", spec.short_name) } else { format!("Border downloaded: {}", spec.short_name) },
+                                                                std::time::Instant::now(),
+                                                            ));
+                                                        }
+                                                        Err(e) => {
+                                                            *toast = Some((e, std::time::Instant::now()));
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    });
                                 } else if modal_tab == 0 {
                                     // TAB 0: Game Enhancements + ROM & Update (all 8 3DS Pokémon titles!)
                                     controller_ui::frosted_card(ui, sw, |ui, icw| {

@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 /// GB/GBC recompilation ABI version. ONLY bump when `gbrecomp` or the GB/GBC runtime
 /// (`platform_sdl.cpp`, flags, etc.) actually changes and requires recompiling existing GB/GBC games.
 /// Never bump on launcher/UI/3DS-only updates.
-pub const GB_RECOMP_ABI_VERSION: u32 = 16;
+pub const GB_RECOMP_ABI_VERSION: u32 = 17;
 
 /// GitHub Release base URL for on-demand `gbrecomp` pack downloads (fallback if not bundled/embedded).
 const GBRECOMP_RELEASE_BASE: &str =
@@ -1148,6 +1148,10 @@ pub fn launch_compiled(
     if !game_name.is_empty() {
         cmd.env("BLUEORB_GAME_TITLE", game_name);
     }
+    let custom_border = border_path(title_id, save_data_dir);
+    if custom_border.is_file() {
+        cmd.env("BLUEORB_BORDER_FILE", &custom_border);
+    }
     let launcher_exe = std::env::var_os("APPIMAGE")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -1366,4 +1370,234 @@ mod tests {
         assert!(flags.iter().any(|f| f == platform_define()));
         assert!(flags.iter().any(|f| f.contains("vendor") && f.contains("imgui")));
     }
+
+    #[test]
+    fn custom_border_cutout_and_bob1_roundtrip() {
+        // 256x224 image with transparent 160x144 center at (48, 40)
+        let mut img = image::RgbaImage::from_pixel(256, 224, image::Rgba([40, 80, 160, 255]));
+        for y in 40..(40 + 144) {
+            for x in 48..(48 + 160) {
+                img.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            }
+        }
+        let (ix, iy, iw, ih) = detect_border_cutout(&img);
+        assert!((ix - 48.0 / 256.0).abs() < 1e-4);
+        assert!((iy - 40.0 / 224.0).abs() < 1e-4);
+        assert!((iw - 160.0 / 256.0).abs() < 1e-4);
+        assert!((ih - 144.0 / 224.0).abs() < 1e-4);
+        assert!(community_border_url(0xFFFF_0001_0000_0004).is_some()); // Yellow
+        assert!(community_border_url(0xFFFF_0002_0000_0001).is_some()); // Gold
+        assert!(community_border_url(0xFFFF_0002_0000_0003).is_some()); // Crystal
+    }
+}
+
+/* ============================================================================
+ * Custom / Auto-Downloaded Screen Borders (BOB1 RGBA32 format)
+ * ========================================================================== */
+
+/// Path to a game's converted custom screen border (`user/borders/<TITLE_ID>.bdr`).
+pub fn border_path(title_id: u64, data_dir: &Path) -> PathBuf {
+    data_dir
+        .join("user")
+        .join("borders")
+        .join(format!("{title_id:016X}.bdr"))
+}
+
+/// Returns true if a custom or downloaded screen border is installed for `title_id`.
+pub fn has_custom_border(title_id: u64, data_dir: &Path) -> bool {
+    border_path(title_id, data_dir).is_file()
+}
+
+/// Removes a game's custom/downloaded screen border (falls back to ROM SGB border or none).
+pub fn clear_custom_border(title_id: u64, data_dir: &Path) -> Result<(), String> {
+    let p = border_path(title_id, data_dir);
+    if p.is_file() {
+        fs::remove_file(&p).map_err(|e| format!("Failed removing border {}: {e}", p.display()))?;
+    }
+    Ok(())
+}
+
+/// Verified public community bezel URLs (TheBezelProject, GitHub) — downloaded on demand
+/// into the user's local data directory so zero copyrighted artwork is stored in BlueOrb.
+pub fn community_border_url(title_id: u64) -> Option<&'static str> {
+    match title_id {
+        0xFFFF_0001_0000_0001 => Some(
+            "https://raw.githubusercontent.com/thebezelproject/bezelproject-GB/master/retroarch/overlay/GameBezels/GB/Pokemon%20-%20Red%20Version%20(USA,%20Europe)%20(SGB%20Enhanced).png",
+        ),
+        0xFFFF_0001_0000_0003 => Some(
+            "https://raw.githubusercontent.com/thebezelproject/bezelproject-GB/master/retroarch/overlay/GameBezels/GB/Pokemon%20-%20Blue%20Version%20(USA,%20Europe)%20(SGB%20Enhanced).png",
+        ),
+        0xFFFF_0001_0000_0004 => Some(
+            "https://raw.githubusercontent.com/thebezelproject/bezelproject-GB/master/retroarch/overlay/GameBezels/GB/Pokemon%20-%20Yellow%20Version%20-%20Special%20Pikachu%20Edition%20(USA,%20Europe)%20(CGB%2BSGB%20Enhanced).png",
+        ),
+        0xFFFF_0002_0000_0001 => Some(
+            "https://raw.githubusercontent.com/thebezelproject/bezelproject-GBC/master/retroarch/overlay/GameBezels/GBC/Pokemon%20-%20Gold%20Version%20(USA,%20Europe)%20(SGB%20Enhanced)%20(GB%20Compatible).png",
+        ),
+        0xFFFF_0002_0000_0002 => Some(
+            "https://raw.githubusercontent.com/thebezelproject/bezelproject-GBC/master/retroarch/overlay/GameBezels/GBC/Pokemon%20-%20Silver%20Version%20(USA,%20Europe)%20(SGB%20Enhanced)%20(GB%20Compatible).png",
+        ),
+        0xFFFF_0002_0000_0003 => Some(
+            "https://raw.githubusercontent.com/thebezelproject/bezelproject-GBC/master/retroarch/overlay/GameBezels/GBC/Pokemon%20-%20Crystal%20Version%20(USA).png",
+        ),
+        _ => None,
+    }
+}
+
+/// Detects the normalized `(x, y, w, h)` inner game screen cutout of a border image.
+/// Uses a BFS flood-fill from the center pixel over transparent pixels (`alpha < 128`) so
+/// bezel overlays with transparent centers (TheBezelProject, RetroArch, SGB rips) align
+/// pixel-accurately, with clean fallbacks for opaque SGB 256×224 or custom frames.
+fn detect_border_cutout(img: &image::RgbaImage) -> (f32, f32, f32, f32) {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return (48.0 / 256.0, 40.0 / 224.0, 160.0 / 256.0, 144.0 / 224.0);
+    }
+    let cx = w / 2;
+    let cy = h / 2;
+    if img.get_pixel(cx, cy).0[3] < 128 {
+        let mut visited = vec![false; (w as usize) * (h as usize)];
+        let mut queue = std::collections::VecDeque::new();
+        visited[(cy as usize) * (w as usize) + (cx as usize)] = true;
+        queue.push_back((cx, cy));
+        let mut min_x = cx;
+        let mut max_x = cx;
+        let mut min_y = cy;
+        let mut max_y = cy;
+        while let Some((x, y)) = queue.pop_front() {
+            if x < min_x { min_x = x; }
+            if x > max_x { max_x = x; }
+            if y < min_y { min_y = y; }
+            if y > max_y { max_y = y; }
+            let neighbors = [
+                (x.wrapping_sub(1), y, x > 0),
+                (x + 1, y, x + 1 < w),
+                (x, y.wrapping_sub(1), y > 0),
+                (x, y + 1, y + 1 < h),
+            ];
+            for (nx, ny, ok) in neighbors {
+                if !ok {
+                    continue;
+                }
+                let idx = (ny as usize) * (w as usize) + (nx as usize);
+                if !visited[idx] && img.get_pixel(nx, ny).0[3] < 128 {
+                    visited[idx] = true;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        let cw = max_x - min_x + 1;
+        let ch = max_y - min_y + 1;
+        if cw >= w / 5 && ch >= h / 5 && cw < w && ch < h {
+            return (
+                min_x as f32 / w as f32,
+                min_y as f32 / h as f32,
+                cw as f32 / w as f32,
+                ch as f32 / h as f32,
+            );
+        }
+    }
+    // Exact 256×224 Super Game Boy aspect ratio (8:7)
+    if w * 7 == h * 8 {
+        return (48.0 / 256.0, 40.0 / 224.0, 160.0 / 256.0, 144.0 / 224.0);
+    }
+    // Fallback for opaque custom frames: centered 10:9 Game Boy viewport
+    let mut ih = 0.72_f32;
+    let mut iw = (ih * h as f32 * (160.0 / 144.0)) / w as f32;
+    if iw > 0.85 {
+        iw = 0.85;
+        ih = (iw * w as f32 * (144.0 / 160.0)) / h as f32;
+    }
+    ((1.0 - iw) * 0.5, (1.0 - ih) * 0.5, iw, ih)
+}
+
+/// Saves a decoded RGBA image as a fast-loading `BOB1` border file (`user/borders/<TITLE_ID>.bdr`).
+fn save_border_rgba_image(
+    title_id: u64,
+    img: &image::RgbaImage,
+    data_dir: &Path,
+) -> Result<PathBuf, String> {
+    let mut owned = if img.width() > 1920 || img.height() > 1080 {
+        image::DynamicImage::ImageRgba8(img.clone())
+            .resize(1920, 1080, image::imageops::FilterType::Lanczos3)
+            .to_rgba8()
+    } else {
+        img.clone()
+    };
+
+    let (w, h) = owned.dimensions();
+    if w < 16 || h < 16 {
+        return Err("Border image is too small.".to_owned());
+    }
+    let center_opaque = owned.get_pixel(w / 2, h / 2).0[3] >= 128;
+    let (ix, iy, iw, ih) = detect_border_cutout(&owned);
+    if center_opaque {
+        // Opaque image (e.g. JPEG or solid PNG frame): punch out the inner game window to alpha=0
+        let x0 = ((ix * w as f32).round() as u32).min(w);
+        let y0 = ((iy * h as f32).round() as u32).min(h);
+        let x1 = (((ix + iw) * w as f32).round() as u32).min(w);
+        let y1 = (((iy + ih) * h as f32).round() as u32).min(h);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                owned.get_pixel_mut(x, y).0[3] = 0;
+            }
+        }
+    }
+
+    let dest = border_path(title_id, data_dir);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed creating borders directory: {e}"))?;
+    }
+
+    let raw = owned.as_raw();
+    let mut buf = Vec::with_capacity(28 + raw.len());
+    buf.extend_from_slice(b"BOB1");
+    buf.extend_from_slice(&w.to_le_bytes());
+    buf.extend_from_slice(&h.to_le_bytes());
+    buf.extend_from_slice(&ix.to_le_bytes());
+    buf.extend_from_slice(&iy.to_le_bytes());
+    buf.extend_from_slice(&iw.to_le_bytes());
+    buf.extend_from_slice(&ih.to_le_bytes());
+    buf.extend_from_slice(raw);
+
+    let tmp = dest.with_extension("bdr.tmp");
+    fs::write(&tmp, &buf).map_err(|e| format!("Failed writing border file: {e}"))?;
+    let _ = fs::remove_file(&dest);
+    fs::rename(&tmp, &dest).map_err(|e| format!("Failed finalizing border file: {e}"))?;
+    Ok(dest)
+}
+
+/// Imports any local PNG/JPG/BMP/WebP image as a custom screen border for `title_id`.
+pub fn import_custom_border_from_file(
+    title_id: u64,
+    image_path: &Path,
+    data_dir: &Path,
+) -> Result<PathBuf, String> {
+    let bytes = fs::read(image_path)
+        .map_err(|e| format!("Failed reading {}: {e}", image_path.display()))?;
+    let decoded = image::load_from_memory(&bytes)
+        .map_err(|e| format!("Unsupported or invalid border image: {e}"))?;
+    save_border_rgba_image(title_id, &decoded.to_rgba8(), data_dir)
+}
+
+/// Auto-downloads a community screen border PNG for `title_id` from GitHub (TheBezelProject)
+/// and installs it locally in `user/borders/<TITLE_ID>.bdr`.
+pub fn download_community_border(title_id: u64, data_dir: &Path) -> Result<PathBuf, String> {
+    let url = community_border_url(title_id)
+        .ok_or_else(|| "No online community border available for this title.".to_owned())?;
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let out = hidden_command(curl_bin)
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "45", url])
+        .output()
+        .map_err(|e| format!("Failed running {curl_bin} to download border: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "Failed downloading community border: {}",
+            stderr.trim()
+        ));
+    }
+    let decoded = image::load_from_memory(&out.stdout)
+        .map_err(|e| format!("Downloaded border image could not be decoded: {e}"))?;
+    save_border_rgba_image(title_id, &decoded.to_rgba8(), data_dir)
 }

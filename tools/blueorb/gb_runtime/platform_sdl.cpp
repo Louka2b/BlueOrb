@@ -47,7 +47,93 @@ static SDL_Renderer* g_renderer = NULL;
 static SDL_Texture* g_texture = NULL;
 static SDL_Texture* g_sgb_border_texture = NULL;
 static uint32_t g_sgb_border_uploaded_gen = 0;
+static SDL_Texture* g_custom_border_texture = NULL;
+static bool g_custom_border_attempted = false;
+static int g_custom_border_w = 0;
+static int g_custom_border_h = 0;
+static float g_custom_border_ix = 48.0f / 256.0f;
+static float g_custom_border_iy = 40.0f / 224.0f;
+static float g_custom_border_iw = 160.0f / 256.0f;
+static float g_custom_border_ih = 144.0f / 224.0f;
 static bool g_sgb_border_enabled = true;
+
+static void destroy_custom_border_texture(void) {
+    if (g_custom_border_texture) {
+        SDL_DestroyTexture(g_custom_border_texture);
+        g_custom_border_texture = NULL;
+    }
+    g_custom_border_attempted = false;
+    g_custom_border_w = 0;
+    g_custom_border_h = 0;
+}
+
+static bool ensure_custom_border_loaded(void) {
+    if (g_custom_border_texture) {
+        return true;
+    }
+    if (g_custom_border_attempted || !g_renderer) {
+        return false;
+    }
+    g_custom_border_attempted = true;
+    const char* path = getenv("BLUEORB_BORDER_FILE");
+    if (!path || !path[0]) {
+        return false;
+    }
+    FILE* f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+    uint8_t hdr[28];
+    if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
+        memcmp(hdr, "BOB1", 4) != 0) {
+        fclose(f);
+        return false;
+    }
+    uint32_t w = 0, h = 0;
+    float ix = 0.0f, iy = 0.0f, iw = 0.0f, ih = 0.0f;
+    memcpy(&w, hdr + 4, 4);
+    memcpy(&h, hdr + 8, 4);
+    memcpy(&ix, hdr + 12, 4);
+    memcpy(&iy, hdr + 16, 4);
+    memcpy(&iw, hdr + 20, 4);
+    memcpy(&ih, hdr + 24, 4);
+    if (w == 0 || h == 0 || w > 4096 || h > 4096 || iw <= 0.01f || ih <= 0.01f) {
+        fclose(f);
+        return false;
+    }
+    const size_t byte_count = (size_t)w * (size_t)h * 4;
+    std::vector<uint8_t> rgba(byte_count);
+    if (fread(rgba.data(), 1, byte_count, f) != byte_count) {
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    SDL_Texture* tex = SDL_CreateTexture(
+        g_renderer,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STATIC,
+        (int)w,
+        (int)h);
+    if (!tex) {
+        return false;
+    }
+    if (SDL_UpdateTexture(tex, NULL, rgba.data(), (int)(w * 4)) != 0) {
+        SDL_DestroyTexture(tex);
+        return false;
+    }
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    SDL_SetTextureScaleMode(tex, (w > 320 || h > 320) ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+#endif
+    g_custom_border_texture = tex;
+    g_custom_border_w = (int)w;
+    g_custom_border_h = (int)h;
+    g_custom_border_ix = ix;
+    g_custom_border_iy = iy;
+    g_custom_border_iw = iw;
+    g_custom_border_ih = ih;
+    return true;
+}
 static int g_scale = 5;
 static int g_windowed_width = GB_SCREEN_WIDTH * 5;
 static int g_windowed_height = GB_SCREEN_HEIGHT * 5;
@@ -2013,6 +2099,7 @@ static bool recreate_streaming_texture(void) {
         SDL_DestroyTexture(g_sgb_border_texture);
         g_sgb_border_texture = NULL;
     }
+    destroy_custom_border_texture();
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
         g_texture = NULL;
@@ -2396,7 +2483,30 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
     double compose_start_ms = sdl_now_ms();
     SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
     SDL_RenderClear(g_renderer);
-    if (g_sgb_border_enabled && gb_sgb_has_border()) {
+    if (g_sgb_border_enabled && ensure_custom_border_loaded()) {
+        int out_w = 0, out_h = 0;
+        SDL_GetRendererOutputSize(g_renderer, &out_w, &out_h);
+        if (g_custom_border_texture && g_custom_border_w > 0 && g_custom_border_h > 0 && out_w > 0 && out_h > 0) {
+            float sx = (float)out_w / (float)g_custom_border_w;
+            float sy = (float)out_h / (float)g_custom_border_h;
+            float s = (sx < sy) ? sx : sy;
+            int bw = (int)((float)g_custom_border_w * s + 0.5f);
+            int bh = (int)((float)g_custom_border_h * s + 0.5f);
+            int bx = (out_w - bw) / 2;
+            int by = (out_h - bh) / 2;
+            SDL_Rect border_rect = { bx, by, bw, bh };
+            SDL_Rect inner_rect = {
+                bx + (int)((float)bw * g_custom_border_ix + 0.5f),
+                by + (int)((float)bh * g_custom_border_iy + 0.5f),
+                (int)((float)bw * g_custom_border_iw + 0.5f),
+                (int)((float)bh * g_custom_border_ih + 0.5f)
+            };
+            SDL_RenderCopy(g_renderer, g_texture, NULL, &inner_rect);
+            SDL_RenderCopy(g_renderer, g_custom_border_texture, NULL, &border_rect);
+        } else {
+            SDL_RenderCopy(g_renderer, g_texture, NULL, &g_game_viewport);
+        }
+    } else if (g_sgb_border_enabled && gb_sgb_has_border()) {
         if (!g_sgb_border_texture) {
             g_sgb_border_texture = SDL_CreateTexture(
                 g_renderer,
@@ -2778,6 +2888,10 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                     ImGui::EndDisabled();
                     if (cgb_colors) {
                         ImGui::TextColored(BO_TEXT_SEC, "Game Boy Color titles automatically use native hardware color palettes.");
+                    }
+                    if (g_custom_border_texture != NULL) {
+                        ImGui::Spacing();
+                        ImGui::Checkbox("Custom Screen Border", &g_sgb_border_enabled);
                     }
                 }
                 ImGui::Spacing();
@@ -3245,6 +3359,7 @@ void gb_platform_shutdown(void) {
         SDL_DestroyTexture(g_sgb_border_texture);
         g_sgb_border_texture = NULL;
     }
+    destroy_custom_border_texture();
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
         g_texture = NULL;
