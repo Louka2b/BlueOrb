@@ -438,6 +438,14 @@ pub fn launch_compiled(
     let tools = ensure_gbarecomp(data_dir)?;
     let staged_rom = stage_rom_for_save_dir(title_id, rom_path, data_dir)?;
 
+    let bdr = crate::gb_recomp::border_path(title_id, data_dir);
+    log::info!(
+        "gba_recomp: launching '{}' ({title_id:016X}) bin={} rom={} custom_border={}",
+        game_name,
+        tools.bin.display(),
+        staged_rom.display(),
+        bdr.is_file()
+    );
     let mut cmd = hidden_command(&tools.bin);
     cmd.arg("play").arg(&staged_rom);
     if let Some(ref db) = tools.gamedb {
@@ -447,7 +455,7 @@ pub fn launch_compiled(
         cmd.env("BLUEORB_GAME_TITLE", game_name);
     }
     cmd.env("BLUEORB_TITLE_ID", format!("{title_id:016X}"));
-    cmd.env("BLUEORB_BORDER_FILE", crate::gb_recomp::border_path(title_id, data_dir));
+    cmd.env("BLUEORB_BORDER_FILE", &bdr);
     cmd.env(
         "BLUEORB_BORDER_HAS_ONLINE",
         if crate::gb_recomp::community_border_url(title_id).is_some() { "1" } else { "0" },

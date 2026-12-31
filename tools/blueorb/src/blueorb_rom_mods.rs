@@ -290,6 +290,7 @@ pub fn patch_evolutions_garc(garc_bytes: &[u8]) -> Result<Vec<u8>, String> {
             if raw.len() < EVOL_FILE_SIZE {
                 continue;
             }
+            let mut modified = false;
             for i in 0..EVOL_ENTRY_COUNT {
                 let off = i * EVOL_ENTRY_SIZE;
                 let method = u16::from_le_bytes([raw[off], raw[off + 1]]);
@@ -302,16 +303,20 @@ pub fn patch_evolutions_garc(garc_bytes: &[u8]) -> Result<Vec<u8>, String> {
                         // Trade / Trade with Held Item -> Level Up at Lv. 36
                         raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
                         raw[off + 2..off + 4].copy_from_slice(&36u16.to_le_bytes());
+                        modified = true;
                     }
                     7 => {
                         // Trade for opposite (Karrablast/Shelmet) -> Level Up at Lv. 30
                         raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
                         raw[off + 2..off + 4].copy_from_slice(&30u16.to_le_bytes());
+                        modified = true;
                     }
                     _ => {}
                 }
             }
-            sf.data = raw;
+            if modified {
+                sf.data = raw;
+            }
         }
     }
     Ok(pack_garc(&archive))
@@ -331,6 +336,7 @@ pub fn patch_evolutions_garc_gen7(garc_bytes: &[u8]) -> Result<Vec<u8>, String> 
             if raw.len() < EVOL7_FILE_SIZE {
                 continue;
             }
+            let mut modified = false;
             for i in 0..EVOL_ENTRY_COUNT {
                 let off = i * EVOL7_ENTRY_SIZE;
                 let method = u16::from_le_bytes([raw[off], raw[off + 1]]);
@@ -344,17 +350,21 @@ pub fn patch_evolutions_garc_gen7(garc_bytes: &[u8]) -> Result<Vec<u8>, String> 
                         raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
                         raw[off + 2..off + 4].copy_from_slice(&0u16.to_le_bytes());
                         raw[off + 7] = 36;
+                        modified = true;
                     }
                     7 => {
                         // Trade for opposite species -> Level Up at Lv. 30
                         raw[off..off + 2].copy_from_slice(&4u16.to_le_bytes());
                         raw[off + 2..off + 4].copy_from_slice(&0u16.to_le_bytes());
                         raw[off + 7] = 30;
+                        modified = true;
                     }
                     _ => {}
                 }
             }
-            sf.data = raw;
+            if modified {
+                sf.data = raw;
+            }
         }
     }
     Ok(pack_garc(&archive))
@@ -377,12 +387,25 @@ pub fn patch_encounters_garc_pairs(
     }
 
     let mut seen_counts: HashMap<u16, usize> = HashMap::new();
+    let mut modified_subfiles = 0usize;
     // Entries 0 and 1 in Gen 6 encdata are metadata; map encounter tables start at index 2.
     for entry in archive.entries.iter_mut().skip(2) {
         for sf in &mut entry.subfiles {
-            let mut raw = maybe_decompress_lz11(&sf.data);
+            // Never replace an LZ11-compressed subfile with uncompressed bytes
+            if sf.data.first() == Some(&0x11) {
+                continue;
+            }
+            let mut raw = sf.data.clone();
             if raw.len() < 0x14 {
                 continue;
+            }
+            // If this is a real Gen 6 "ZO" zone container, ensure it actually has >= 4 subfiles
+            // so city/event zones without an encounter table (e.g. Petalburg City) are untouched.
+            if &raw[0..2] == b"ZO" {
+                let zo_count = read_u16(&raw, 2).unwrap_or(0);
+                if zo_count < 4 {
+                    continue;
+                }
             }
             let Some(table_off) = (read_u32(&raw, 0x10)? as usize).checked_add(0xE) else {
                 continue;
@@ -393,6 +416,7 @@ pub fn patch_encounters_garc_pairs(
             if raw.len() < table_end {
                 continue;
             }
+            let mut modified = false;
             for slot in 0..ENCDATA_SLOT_COUNT {
                 let off = table_off + slot * 4;
                 let val = u16::from_le_bytes([raw[off], raw[off + 1]]);
@@ -404,13 +428,24 @@ pub fn patch_encounters_garc_pairs(
                     if *count % 2 == 0 {
                         let new_val = (counterpart & 0x7FF) | form;
                         raw[off..off + 2].copy_from_slice(&new_val.to_le_bytes());
+                        modified = true;
                     }
                 }
             }
-            sf.data = raw;
+            if modified {
+                sf.data = raw;
+                modified_subfiles += 1;
+            }
         }
     }
-    Ok(pack_garc(&archive))
+    let out = pack_garc(&archive);
+    log::info!(
+        "rom_mods: patched Gen 6 encounters GARC ({} entries, {} subfiles modified, {} bytes)",
+        archive.entries.len(),
+        modified_subfiles,
+        out.len()
+    );
+    Ok(out)
 }
 
 /// Mix Omega Ruby (or Alpha Sapphire) exclusive wild encounters into `a/0/1/3`.
@@ -543,7 +578,7 @@ pub fn sync_oras_mods(
     let effective_exclusives = include_omega_ruby;
 
     let desired_marker = format!(
-        "include_omega_ruby={effective_exclusives}\nlevel_trade_evos={level_trade_evos}\n"
+        "garc_patcher_v=2\ninclude_omega_ruby={effective_exclusives}\nlevel_trade_evos={level_trade_evos}\n"
     );
 
     if !effective_exclusives && !level_trade_evos {

@@ -1143,13 +1143,21 @@ pub fn launch_compiled(
     }
 
     // On Windows, hide the console window cleanly with CREATE_NO_WINDOW (without needing -mwindows/WinMain)
+    let bdr = border_path(title_id, save_data_dir);
+    log::info!(
+        "gb_recomp: launching '{}' ({title_id:016X}) exe={} save_dir={} custom_border={}",
+        game_name,
+        exe.display(),
+        save_dir.display(),
+        bdr.is_file()
+    );
     let mut cmd = hidden_command(&exe);
     cmd.arg("--save-dir").arg(&save_dir);
     if !game_name.is_empty() {
         cmd.env("BLUEORB_GAME_TITLE", game_name);
     }
     cmd.env("BLUEORB_TITLE_ID", format!("{title_id:016X}"));
-    cmd.env("BLUEORB_BORDER_FILE", border_path(title_id, save_data_dir));
+    cmd.env("BLUEORB_BORDER_FILE", &bdr);
     cmd.env(
         "BLUEORB_BORDER_HAS_ONLINE",
         if community_border_url(title_id).is_some() { "1" } else { "0" },

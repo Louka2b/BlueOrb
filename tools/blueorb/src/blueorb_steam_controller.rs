@@ -387,7 +387,28 @@ pub fn is_sony_hid_controller(vendor: Option<u16>, product: Option<u16>, name: &
         return true;
     }
     let lower = name.to_ascii_lowercase();
-    lower.contains("dualsense") || lower.contains("dualshock 4") || lower.contains("wireless controller") && vendor == Some(SONY_VID)
+    if lower.contains("dualsense")
+        || lower.contains("dualshock 4")
+        || (lower.contains("wireless controller") && vendor == Some(SONY_VID))
+    {
+        return true;
+    }
+    // On Windows, `gilrs` exposes a connected DualSense / DS4 as a generic
+    // "HID-compliant game controller" (with vendor_id = None, UUID 00000000-...),
+    // and Steam Input creates a virtual XInput pad (vendor_id = None).
+    // `sony_reader` always passes `Some(vid)` from hidapi, so this branch ONLY
+    // filters `gilrs` duplicates in `left_out()` when a real Sony HID controller
+    // is already actively connected.
+    if vendor.is_none()
+        && (lower.contains("hid-compliant")
+            || lower.contains("wireless controller")
+            || lower.contains("xinput")
+            || lower.contains("xbox 360")
+            || lower.contains("steam virtual"))
+    {
+        return true;
+    }
+    false
 }
 
 fn sony_display_name(product_id: u16, raw_name: &str) -> String {
@@ -681,6 +702,10 @@ mod tests {
         assert!(is_sony_hid_controller(Some(SONY_VID), Some(DUALSENSE_PID), ""));
         assert!(is_sony_hid_controller(Some(SONY_VID), Some(DUALSENSE_EDGE_PID), ""));
         assert!(is_sony_hid_controller(Some(SONY_VID), Some(DUALSHOCK4_V2_PID), ""));
+        // Windows gilrs generic / Steam Input virtual duplicates must be filtered when Sony HID is active
+        assert!(is_sony_hid_controller(None, None, "HID-compliant game controller"));
+        assert!(is_sony_hid_controller(None, None, "XInput Controller 1"));
+        assert!(!is_sony_hid_controller(Some(0x045E), Some(0x02EA), "Xbox One Controller"));
 
         // DualSense USB (0x01, 64B)
         let mut usb = [0u8; 64];

@@ -1244,11 +1244,26 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
         let report_rs = zakuro_src.join("report.rs");
         if report_rs.exists() {
             let mut src = read_lf(&report_rs).map_err(|e| e.to_string())?;
+            let mut changed = false;
             if src.contains("\"zakuro.log\"") {
                 src = src
                     .replace("\"zakuro.log\"", "\"blue_orb.log\"")
                     .replace("\"zakuro.previous.log\"", "\"blue_orb.previous.log\"")
                     .replace("\"Zakuro version\"", "\"BlueOrb version\"");
+                changed = true;
+            }
+            if !src.contains("BLUEORB_FULL_DIAGNOSTICS_V1") {
+                src = src.replace(
+                    "        shown(info);\n    }));\n}",
+                    "        shown(info);\n    }));\n    install_windows_crash_logger();\n}\n\n// BLUEORB_WIN_CRASH_LOG_V1\n// BLUEORB_FULL_DIAGNOSTICS_V1\n#[cfg(unix)]\nstatic CRASH_LOG_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);\n\n#[cfg(windows)]\nfn install_windows_crash_logger() {\n    #[repr(C)]\n    struct ExceptionRecord { code: u32, flags: u32, next: *const ExceptionRecord, address: *const std::ffi::c_void, num_params: u32, params: [usize; 15] }\n    #[repr(C)]\n    struct ExceptionPointers { record: *const ExceptionRecord, _context: *const std::ffi::c_void }\n    unsafe extern \"system\" { fn SetUnhandledExceptionFilter(filter: Option<unsafe extern \"system\" fn(*const ExceptionPointers) -> i32>) -> *const std::ffi::c_void; }\n    unsafe extern \"system\" fn handler(ep: *const ExceptionPointers) -> i32 {\n        if !ep.is_null() {\n            let rec = unsafe { (*ep).record };\n            if !rec.is_null() {\n                let (code, addr, nparams, p0, p1) = unsafe { ((*rec).code, (*rec).address as usize, (*rec).num_params, (*rec).params[0], (*rec).params[1]) };\n                let kind = match code { 0xC0000005 => \"ACCESS_VIOLATION\", 0xC00000FD => \"STACK_OVERFLOW\", 0xC000001D => \"ILLEGAL_INSTRUCTION\", 0xC0000094 => \"INT_DIVIDE_BY_ZERO\", 0xC0000096 => \"PRIV_INSTRUCTION\", 0x80000003 => \"BREAKPOINT\", 0xC0000409 => \"STACK_BUFFER_OVERRUN\", _ => \"UNKNOWN_EXCEPTION\" };\n                let detail = if code == 0xC0000005 && nparams >= 2 { let op = match p0 { 0 => \"READ\", 1 => \"WRITE\", 8 => \"DEP_EXEC\", _ => \"ACCESS\" }; format!(\" ({op} at mem 0x{p1:016X})\") } else { String::new() };\n                let line = format!(\"[CRASH] unhandled Windows exception {kind} (0x{code:08X}) at IP 0x{addr:016X}{detail}\");\n                if let Ok(mut sink) = SINK.try_lock() { if let Some(file) = &mut sink.file { let _ = writeln!(file, \"{line}\"); let _ = file.flush(); } }\n                eprintln!(\"{line}\");\n            }\n        }\n        0\n    }\n    unsafe { SetUnhandledExceptionFilter(Some(handler)); }\n}\n\n#[cfg(unix)]\nfn install_windows_crash_logger() {\n    unsafe extern \"C\" { fn signal(sig: i32, handler: usize) -> usize; fn write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize; fn _exit(status: i32) -> !; }\n    extern \"C\" fn unix_crash_handler(sig: i32) {\n        let fd = CRASH_LOG_FD.load(std::sync::atomic::Ordering::Relaxed);\n        let msg: &[u8] = match sig { 11 => b\"\\n[CRASH] fatal signal 11 (SIGSEGV)\\n\", 10 | 7 => b\"\\n[CRASH] fatal signal (SIGBUS)\\n\", 4 => b\"\\n[CRASH] fatal signal 4 (SIGILL)\\n\", 6 => b\"\\n[CRASH] fatal signal 6 (SIGABRT)\\n\", 8 => b\"\\n[CRASH] fatal signal 8 (SIGFPE)\\n\", _ => b\"\\n[CRASH] fatal signal\\n\" };\n        if fd >= 0 { unsafe { let _ = write(fd, msg.as_ptr().cast(), msg.len()); } }\n        unsafe { let _ = write(2, msg.as_ptr().cast(), msg.len()); _exit(128 + sig); }\n    }\n    let h = unix_crash_handler as *const () as usize;\n    unsafe { for &sig in &[11i32, 4, 6, 8] { signal(sig, h); } #[cfg(target_os = \"macos\")] signal(10, h); #[cfg(target_os = \"linux\")] signal(7, h); }\n}\n\n#[cfg(not(any(windows, unix)))]\nfn install_windows_crash_logger() {}",
+                );
+                src = src.replace(
+                    "    let Ok(mut file) = File::create(&path) else { return };\n    let mut sink = SINK.lock().unwrap_or_else(PoisonError::into_inner);\n    for line in &sink.recent {\n        let _ = writeln!(file, \"{line}\");\n    }\n    sink.file = Some(file);",
+                    "    let Ok(mut file) = File::create(&path) else { return };\n    #[cfg(unix)] { use std::os::unix::io::AsRawFd; CRASH_LOG_FD.store(file.as_raw_fd(), std::sync::atomic::Ordering::Relaxed); }\n    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);\n    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| \"<unknown>\".into());\n    let args: Vec<String> = std::env::args().collect();\n    let steam_id = std::env::var(\"SteamGameId\").unwrap_or_else(|_| \"none\".into());\n    let steam_ov = std::env::var(\"SteamOverlayGameId\").unwrap_or_else(|_| \"none\".into());\n    let rl_data = std::env::var(\"RECOMPLAUNCHER_DATA\").unwrap_or_else(|_| \"none\".into());\n    let _ = writeln!(file, \"=== BlueOrb Diagnostic Log ===\\nversion: BlueOrb (core {}) | os={} arch={} cpus={}\\nexe: {}\\ndata_dir: {}\\nargs: {:?}\\nenv: SteamGameId={} SteamOverlayGameId={} RECOMPLAUNCHER_DATA={}\\n==============================\", env!(\"CARGO_PKG_VERSION\"), std::env::consts::OS, std::env::consts::ARCH, cpus, exe, dir.display(), args, steam_id, steam_ov, rl_data);\n    let mut sink = SINK.lock().unwrap_or_else(PoisonError::into_inner);\n    for line in &sink.recent { let _ = writeln!(file, \"{line}\"); }\n    let _ = file.flush();\n    sink.file = Some(file);",
+                );
+                changed = true;
+            }
+            if changed {
                 fs::write(&report_rs, src).map_err(|e| e.to_string())?;
             }
         }
@@ -2821,9 +2836,16 @@ impl Hotkeys {
         let title = match zakuro_fs::Title::load(&path) {
             Ok(t) => t,
             Err(err) => {
-                self.menus.message = Some(format!(
-                    "Could not open ROM ({err}).\n\nPlease select a valid Pokémon ROM (.gb, .gbc, .gba, or decrypted .3ds / .cci / .cxi)."
-                ));
+                let err_s = err.to_string();
+                if err_s.to_ascii_lowercase().contains("encrypt") {
+                    self.menus.message = Some(format!(
+                        "Encrypted 3DS ROM detected!\n\nThis ROM is still encrypted ({err_s}).\nBlueOrb requires a decrypted .3ds / .cci / .cxi ROM dump.\n\nPlease decrypt your ROM first (e.g. with GodMode9 on your 3DS or Batch CIA 3DS Decryptor) and select the decrypted file."
+                    ));
+                } else {
+                    self.menus.message = Some(format!(
+                        "Could not open ROM ({err_s}).\n\nPlease select a valid Pokémon ROM (.gb, .gbc, .gba, or decrypted .3ds / .cci / .cxi)."
+                    ));
+                }
                 return;
             }
         };
@@ -2914,9 +2936,16 @@ impl Hotkeys {
         let upd = match zakuro_fs::Update::load(&path) {
             Ok(u) => u,
             Err(err) => {
-                self.menus.message = Some(format!(
-                    "Could not open game update ({err}).\n\nPlease select a decrypted Nintendo 3DS Update (.cia), such as ORAS 1.4, X/Y 1.5, or Sun/Moon/USUM 1.2."
-                ));
+                let err_s = err.to_string();
+                if err_s.to_ascii_lowercase().contains("encrypt") {
+                    self.menus.message = Some(format!(
+                        "Encrypted 3DS Update (.cia) detected!\n\nThis update .cia is still encrypted ({err_s}).\nBlueOrb requires a decrypted Nintendo 3DS Update (.cia), such as ORAS 1.4, X/Y 1.5, or Sun/Moon/USUM 1.2.\n\nPlease decrypt your .cia update first (e.g. with GodMode9 or Batch CIA 3DS Decryptor) and select the decrypted file."
+                    ));
+                } else {
+                    self.menus.message = Some(format!(
+                        "Could not open game update ({err_s}).\n\nPlease select a decrypted Nintendo 3DS Update (.cia), such as ORAS 1.4, X/Y 1.5, or Sun/Moon/USUM 1.2."
+                    ));
+                }
                 return;
             }
         };
@@ -3059,6 +3088,32 @@ impl Hotkeys {
             .and_then(|t| launcher_ui::update_for_title(&self.active, t.program_id()))
         {
             config.update = Some(explicit_update);
+        }
+        if let Some(ref upd_path) = config.update {
+            if let Err(err) = zakuro_fs::Update::load(upd_path) {
+                let err_s = err.to_string();
+                if err_s.to_ascii_lowercase().contains("encrypt") {
+                    log::warn!(
+                        "Encrypted update .cia detected at launch: {} ({err_s})",
+                        upd_path.display()
+                    );
+                    let fname = upd_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| upd_path.display().to_string());
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title("Encrypted 3DS Update (.cia) Detected")
+                        .set_description(format!(
+                            "Your update file \"{fname}\" is still encrypted ({err_s}) and cannot be loaded.\n\n\
+                             BlueOrb will launch the base v1.0 game without the update, which may cause bugs or crashes.\n\n\
+                             Please decrypt your .cia update first (e.g. using GodMode9 or Batch CIA 3DS Decryptor) and replace it."
+                        ))
+                        .set_buttons(rfd::MessageButtons::Ok)
+                        .show();
+                    config.update = None;
+                }
+            }
         }
         // a recording starts the clock at a known time, for playing it back"#;
             src = src.replace(start_upd_needle, start_upd_rep);
