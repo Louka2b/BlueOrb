@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 /// GB/GBC recompilation ABI version. ONLY bump when `gbrecomp` or the GB/GBC runtime
 /// (`platform_sdl.cpp`, flags, etc.) actually changes and requires recompiling existing GB/GBC games.
 /// Never bump on launcher/UI/3DS-only updates.
-pub const GB_RECOMP_ABI_VERSION: u32 = 15;
+pub const GB_RECOMP_ABI_VERSION: u32 = 16;
 
 /// GitHub Release base URL for on-demand `gbrecomp` pack downloads (fallback if not bundled/embedded).
 const GBRECOMP_RELEASE_BASE: &str =

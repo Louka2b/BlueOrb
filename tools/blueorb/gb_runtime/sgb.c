@@ -74,13 +74,20 @@ static inline uint32_t bgr555_to_argb(uint16_t c) {
     return 0xFF000000u | (r << 16) | (g << 8) | b;
 }
 
+static void sgb_render_border(void);
+
 static void sgb_refresh_pal_rgba(void) {
     uint16_t shared0 = g_sgb.pal555[0][0];
+    uint32_t prev_bg = g_sgb.pal_rgba[0][0];
     for (int p = 0; p < 4; p++) {
         g_sgb.pal555[p][0] = shared0;
         for (int c = 0; c < 4; c++) {
             g_sgb.pal_rgba[p][c] = bgr555_to_argb(g_sgb.pal555[p][c]);
         }
+    }
+    /* Transparent border pixels (cidx == 0) inherit SNES backdrop = shared pal[0][0]. */
+    if (g_sgb.has_border && g_sgb.pal_rgba[0][0] != prev_bg) {
+        sgb_render_border();
     }
 }
 
@@ -139,8 +146,10 @@ static void sgb_read_vram_transfer(const GBContext* ctx, uint8_t out[4096]) {
 }
 
 static void sgb_render_border(void) {
-    /* Fill backdrop with border palette 0 color 0 */
-    uint32_t bg = bgr555_to_argb(g_sgb.border_pal[0][0]);
+    /* On real SNES Super Game Boy hardware, transparent border pixels (cidx == 0)
+     * show SNES CGRAM[0], which is shared Game Boy color 0 (`pal_rgba[0][0]`, e.g. white
+     * in Pokémon Blue/Red/Green), NOT `border_pal[0][0]`. */
+    uint32_t bg = g_sgb.pal_rgba[0][0];
     for (int i = 0; i < GB_SGB_BORDER_WIDTH * GB_SGB_BORDER_HEIGHT; i++) {
         g_sgb.border_rgba[i] = bg;
     }
