@@ -222,14 +222,12 @@ impl Rtc {
         }
     }
 
-    /// Bit position within the current data byte for this clock, honouring
-    /// the auto-detected transfer order.
+    /// Bit position within the current data byte.
+    /// Per the Seiko S-3511A datasheet (and Pokémon Ruby/Sapphire/Emerald's `siirtc.c`),
+    /// commands may be clocked MSB-first (`0x60..0x6F`) or LSB-first, whereas all data
+    /// bytes (status, date+time, time) are ALWAYS transferred LSB-first (bit 0..7).
     fn bit_pos(&self) -> u8 {
-        if self.lsb_first {
-            self.nbits
-        } else {
-            7 - self.nbits
-        }
+        self.nbits
     }
 
     fn advance_byte(&mut self, committing: bool) {
@@ -494,16 +492,16 @@ mod tests {
             send_bit(&mut rtc, (0x65 >> i) & 1);
         }
 
-        // Switch SIO to input and clock out 7 bytes.
+        // Switch SIO to input and clock out 7 bytes (S-3511A data is always LSB-first).
         rtc.write(0xC6, 0b0101);
         let mut bytes = [0u8; 7];
         for byte in bytes.iter_mut() {
             let mut v = 0u8;
-            for _ in 0..8 {
+            for bit in 0..8 {
                 rtc.write(0xC4, CS); // SCK low
                 rtc.write(0xC4, CS | SCK); // SCK high -> chip presents bit
                 let sio = (rtc.read(0xC4) >> 1) & 1;
-                v = (v << 1) | sio; // MSB-first
+                v |= sio << bit; // LSB-first
             }
             *byte = v;
         }
@@ -514,6 +512,42 @@ mod tests {
         assert_eq!(bytes[1], bcd(now.month));
         assert_eq!(bytes[2], bcd(now.day));
         assert_eq!(unbcd(bytes[5]), now.min);
+    }
+
+    /// Replays Pokémon Ruby/Sapphire/Emerald's exact `SiiRtcReadStatus` sequence:
+    /// MSB-first command `0x63`, followed by LSB-first status byte read.
+    /// Must return `0x40` (bit6=24h mode ON, bit7=0 power OK) so the game does not
+    /// report "The internal battery has run dry."
+    #[test]
+    fn pokemon_read_status_returns_24h_power_ok() {
+        const SCK: u8 = 0b001;
+        const SIO: u8 = 0b010;
+        const CS: u8 = 0b100;
+
+        let mut rtc = Rtc::new();
+        rtc.write(0xC8, 1);
+        rtc.write(0xC6, 0b0111);
+        rtc.write(0xC4, CS);
+
+        // Command 0x63 (Read Status) MSB-first
+        for i in (0..8).rev() {
+            let s = if (0x63 >> i) & 1 != 0 { SIO } else { 0 };
+            rtc.write(0xC4, CS | s);
+            rtc.write(0xC4, CS | s | SCK);
+        }
+
+        // Read 1 status byte LSB-first
+        rtc.write(0xC6, 0b0101);
+        let mut status = 0u8;
+        for bit in 0..8 {
+            rtc.write(0xC4, CS);
+            rtc.write(0xC4, CS | SCK);
+            let sio = (rtc.read(0xC4) >> 1) & 1;
+            status |= sio << bit;
+        }
+        rtc.write(0xC4, 0);
+
+        assert_eq!(status, 0x40);
     }
 
     /// Writing the clock, then reading it back, returns what was set.
@@ -527,19 +561,19 @@ mod tests {
         rtc.write(0xC6, 0b0111);
         rtc.write(0xC4, CS);
 
-        let send_byte = |rtc: &mut Rtc, val: u8| {
-            for i in (0..8).rev() {
-                let s = if (val >> i) & 1 != 0 { SIO } else { 0 };
+        // Command 0x64 = datetime write (MSB-first), then 7 BCD data bytes (LSB-first)
+        for i in (0..8).rev() {
+            let s = if (0x64 >> i) & 1 != 0 { SIO } else { 0 };
+            rtc.write(0xC4, CS | s);
+            rtc.write(0xC4, CS | s | SCK);
+        }
+        let want = [bcd(30), bcd(12), bcd(25), 3, bcd(8), bcd(9), bcd(10)];
+        for val in want {
+            for bit in 0..8 {
+                let s = if (val >> bit) & 1 != 0 { SIO } else { 0 };
                 rtc.write(0xC4, CS | s);
                 rtc.write(0xC4, CS | s | SCK);
             }
-        };
-        // Command 0x64 = datetime write, then 7 BCD bytes for 2030-12-25
-        // 08:09:10, Wednesday(3), 24-hour mode already implied by hour byte.
-        send_byte(&mut rtc, 0x64);
-        let want = [bcd(30), bcd(12), bcd(25), 3, bcd(8), bcd(9), bcd(10)];
-        for b in want {
-            send_byte(&mut rtc, b);
         }
         rtc.write(0xC4, 0);
 
