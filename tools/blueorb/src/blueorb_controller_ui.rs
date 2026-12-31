@@ -1167,6 +1167,25 @@ pub fn draw_general_tab(
 
     ui.add_space(12.0);
     frosted_card(ui, width, |ui, cw| {
+        section_title(
+            ui,
+            "Diagnostics & Logs",
+            Some("Open blue_orb.log or the logs folder to troubleshoot issues or share with support."),
+        );
+        let half = ((cw - 10.0) * 0.5).floor();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            if primary_button(ui, half, 32.0, "Open blue_orb.log") {
+                open_blueorb_log_file();
+            }
+            if secondary_button(ui, half, 32.0, "Open Logs Folder", true) {
+                open_blueorb_logs_folder();
+            }
+        });
+    });
+
+    ui.add_space(12.0);
+    frosted_card(ui, width, |ui, cw| {
         section_title(ui, "Maintenance", Some("Clears native build cache and compiler without deleting save files."));
         if secondary_button(ui, cw, 32.0, "Clean Residual Build Files...", true) {
             actions.push(Action::CleanResiduals);
@@ -1197,7 +1216,7 @@ pub fn draw_feedback_modal(
         });
 
     let win_w = 430.0f32.min((screen.width() - 32.0).max(300.0));
-    let win_h = 224.0f32;
+    let win_h = 268.0f32;
     let recently_copied = copied_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
     if recently_copied {
         ctx.request_repaint();
@@ -1265,6 +1284,16 @@ pub fn draw_feedback_modal(
                     }
                     if secondary_button(ui, half, 34.0, "Open Discord", true) {
                         ctx.open_url(egui::OpenUrl::new_tab("https://discord.com/app"));
+                    }
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if secondary_button(ui, half, 32.0, "Open blue_orb.log", true) {
+                        open_blueorb_log_file();
+                    }
+                    if secondary_button(ui, half, 32.0, "Open Logs Folder", true) {
+                        open_blueorb_logs_folder();
                     }
                 });
             });
@@ -3299,7 +3328,7 @@ fn draw_mod_icon_tile(ui: &mut Ui, tex_id: Option<egui::TextureId>, mod_name: &s
     ui.painter().rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, BORDER_STRONG), StrokeKind::Inside);
 }
 
-/// Opens a folder in the system file manager
+/// Opens a folder or file in the system file manager / default viewer
 fn open_folder(path: &std::path::Path) {
     #[cfg(target_os = "macos")]
     {
@@ -3312,6 +3341,27 @@ fn open_folder(path: &std::path::Path) {
     #[cfg(target_os = "linux")]
     {
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+fn blueorb_logs_dir() -> std::path::PathBuf {
+    crate::storage::current_state().root_dir
+}
+
+pub fn open_blueorb_logs_folder() {
+    let dir = blueorb_logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    open_folder(&dir);
+}
+
+pub fn open_blueorb_log_file() {
+    let dir = blueorb_logs_dir();
+    let log = dir.join("blue_orb.log");
+    if log.is_file() {
+        open_folder(&log);
+    } else {
+        let _ = std::fs::create_dir_all(&dir);
+        open_folder(&dir);
     }
 }
 

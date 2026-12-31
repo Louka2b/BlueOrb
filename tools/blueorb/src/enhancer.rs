@@ -1239,6 +1239,21 @@ fn patch_zakuro_frontend_onboarding_console_ui_and_dual_window(zakuro_repo: &Pat
     let zakuro_crate = zakuro_repo.join("crates").join("zakuro");
     let zakuro_src = zakuro_crate.join("src");
 
+    // Rename runtime log file to blue_orb.log / blue_orb.previous.log
+    {
+        let report_rs = zakuro_src.join("report.rs");
+        if report_rs.exists() {
+            let mut src = read_lf(&report_rs).map_err(|e| e.to_string())?;
+            if src.contains("\"zakuro.log\"") {
+                src = src
+                    .replace("\"zakuro.log\"", "\"blue_orb.log\"")
+                    .replace("\"zakuro.previous.log\"", "\"blue_orb.previous.log\"")
+                    .replace("\"Zakuro version\"", "\"BlueOrb version\"");
+                fs::write(&report_rs, src).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
     // Wire --gb-rpc headless Discord Rich Presence watcher before winit initializes
     {
         let lib_rs = zakuro_src.join("lib.rs");
