@@ -414,7 +414,11 @@ pub fn is_compiled_at(title_id: u64, rom_path: &Path, base_dir: &Path) -> bool {
 
 /// Spawns the Discord Rich Presence watcher for a running GBA process.
 fn spawn_discord_watcher(child_pid: u32, title_id: u64) {
-    if let Ok(cur_exe) = std::env::current_exe() {
+    let exe = std::env::var_os("APPIMAGE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
+    if let Some(cur_exe) = exe {
         let _ = hidden_command(cur_exe)
             .args([
                 "--gb-rpc",

@@ -745,6 +745,18 @@ fn compile_units_parallel(
     Ok(objs)
 }
 
+#[cfg(target_os = "linux")]
+fn host_has_native_sdl2() -> bool {
+    [
+        "/usr/lib64/libSDL2-2.0.so.0",
+        "/usr/lib/libSDL2-2.0.so.0",
+        "/usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0",
+        "/usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0",
+    ]
+    .iter()
+    .any(|p| Path::new(p).is_file())
+}
+
 /// Copies bundled runtime SDL2 shared library next to the compiled executable so it launches
 /// cleanly even if BlueOrb is moved or run from an AppImage / portable folder.
 fn stage_sdl2_runtime_lib(sdl2_dir: &Path, build_dir: &Path) {
@@ -776,6 +788,14 @@ fn stage_sdl2_runtime_lib(sdl2_dir: &Path, build_dir: &Path) {
     }
     #[cfg(target_os = "linux")]
     {
+        // On Bazzite/Fedora/SteamOS/Arch, prefer the distro's native libSDL2-2.0.so.0 (PipeWire,
+        // Wayland, GameScope, ROG Ally support) instead of Ubuntu's bundled .so which may expect
+        // Ubuntu-only transitive libraries like libsndio.so.7.
+        if host_has_native_sdl2() {
+            let _ = fs::remove_file(build_dir.join("libSDL2-2.0.so.0"));
+            let _ = fs::remove_file(build_dir.join("libSDL2.so"));
+            return;
+        }
         for name in ["libSDL2-2.0.so.0", "libSDL2.so"] {
             let src = sdl2_dir.join("lib").join(name);
             if src.is_file() {
@@ -939,9 +959,9 @@ fn compile_with_zig(
     }
     #[cfg(target_os = "linux")]
     {
-        link.args(["-lm", "-lpthread", "-ldl"]);
+        link.args(["-lm", "-lpthread", "-ldl", "-Wl,--allow-shlib-undefined"]);
         link.arg("-Wl,-rpath,$ORIGIN");
-        if sdl_lib_dir.is_dir() {
+        if !host_has_native_sdl2() && sdl_lib_dir.is_dir() {
             link.arg(format!("-Wl,-rpath,{}", sdl_lib_dir.display()));
         }
     }
@@ -1170,9 +1190,32 @@ pub fn launch_compiled(
         cmd.env("BLUEORB_LAUNCHER_EXE", exe_path);
     }
     if let Ok(tools) = find_gbrecomp(save_data_dir) {
-        let ctrl_dir = tools.runtime.join("controllers");
-        if ctrl_dir.is_dir() {
-            cmd.env("BLUEORB_CONTROLLERS_DIR", ctrl_dir);
+        let ctrl_src = tools.runtime.join("controllers");
+        if ctrl_src.is_dir() {
+            // Stage controller blueprints into persistent data_dir so they remain accessible
+            // after a Linux AppImage launcher exits and unmounts /tmp/.mount_*!
+            let ctrl_dst = save_data_dir.join("cache").join("controllers");
+            let mut staged = false;
+            if fs::create_dir_all(&ctrl_dst).is_ok() {
+                if let Ok(rd) = fs::read_dir(&ctrl_src) {
+                    for entry in rd.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            if let Some(name) = p.file_name() {
+                                let target = ctrl_dst.join(name);
+                                if !target.is_file() {
+                                    let _ = fs::copy(&p, &target);
+                                }
+                                staged = true;
+                            }
+                        }
+                    }
+                }
+            }
+            cmd.env(
+                "BLUEORB_CONTROLLERS_DIR",
+                if staged { ctrl_dst } else { ctrl_src },
+            );
         }
         if let Some(ref sdl2) = tools.sdl2 {
             if let Some(dir) = exe.parent() {
@@ -1182,13 +1225,15 @@ pub fn launch_compiled(
             if sdl_lib.is_dir() {
                 #[cfg(target_os = "linux")]
                 {
-                    let cur = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
-                    let val = if cur.is_empty() {
-                        sdl_lib.display().to_string()
-                    } else {
-                        format!("{}:{cur}", sdl_lib.display())
-                    };
-                    cmd.env("LD_LIBRARY_PATH", val);
+                    if !host_has_native_sdl2() {
+                        let cur = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+                        let val = if cur.is_empty() {
+                            sdl_lib.display().to_string()
+                        } else {
+                            format!("{}:{cur}", sdl_lib.display())
+                        };
+                        cmd.env("LD_LIBRARY_PATH", val);
+                    }
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -1214,8 +1259,9 @@ pub fn launch_compiled(
         .spawn()
         .map_err(|e| format!("Failed to launch {}: {e}", exe.display()))?;
     // Keep Discord Rich Presence active while the standalone GB/GBC executable runs
-    // (the launcher exits right after launching the game).
-    if let Ok(cur_exe) = std::env::current_exe() {
+    // (the launcher exits right after launching the game). Prefer APPIMAGE on Linux
+    // so the helper does not run from a dying FUSE mount.
+    if let Some(ref cur_exe) = launcher_exe {
         let _ = hidden_command(cur_exe)
             .args([
                 "--gb-rpc",
