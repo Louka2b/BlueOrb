@@ -465,6 +465,9 @@ fn is_process_alive(pid: u32) -> bool {
 /// while a standalone GB/GBC executable is running (after the BlueOrb launcher closes), with
 /// zero GUI window and zero Dock icon, exiting automatically when the game closes.
 pub fn maybe_run_gb_rpc_watcher_from_args() -> bool {
+    if crate::gb_recomp::maybe_run_border_cli_from_args() {
+        return true;
+    }
     let args: Vec<String> = std::env::args().collect();
     let Some(pos) = args.iter().position(|a| a == "--gb-rpc") else {
         return false;

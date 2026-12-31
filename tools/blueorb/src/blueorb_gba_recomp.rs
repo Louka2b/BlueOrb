@@ -446,6 +446,12 @@ pub fn launch_compiled(
     if !game_name.is_empty() {
         cmd.env("BLUEORB_GAME_TITLE", game_name);
     }
+    cmd.env("BLUEORB_TITLE_ID", format!("{title_id:016X}"));
+    cmd.env("BLUEORB_BORDER_FILE", crate::gb_recomp::border_path(title_id, data_dir));
+    cmd.env(
+        "BLUEORB_BORDER_HAS_ONLINE",
+        if crate::gb_recomp::community_border_url(title_id).is_some() { "1" } else { "0" },
+    );
     let launcher_exe = std::env::var_os("APPIMAGE")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -523,6 +529,12 @@ pub fn start_background_recompile(
             if !game_name.is_empty() {
                 cmd.env("BLUEORB_GAME_TITLE", &game_name);
             }
+            cmd.env("BLUEORB_TITLE_ID", format!("{title_id:016X}"));
+            cmd.env("BLUEORB_BORDER_FILE", crate::gb_recomp::border_path(title_id, &save_data_dir));
+            cmd.env(
+                "BLUEORB_BORDER_HAS_ONLINE",
+                if crate::gb_recomp::community_border_url(title_id).is_some() { "1" } else { "0" },
+            );
             let launcher_exe = std::env::var_os("APPIMAGE")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)

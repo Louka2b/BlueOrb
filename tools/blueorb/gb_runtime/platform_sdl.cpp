@@ -12,7 +12,9 @@
 
 #ifdef GB_HAS_SDL2
 #include <SDL.h>
+#include <algorithm>
 #include <atomic>
+#include <unordered_map>
 #include <cerrno>
 #include <cctype>
 #include <cstdio>
@@ -25,6 +27,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 #ifdef GBRT_ENABLE_TEST_HOOKS
@@ -56,12 +59,115 @@ static float g_custom_border_iy = 40.0f / 224.0f;
 static float g_custom_border_iw = 160.0f / 256.0f;
 static float g_custom_border_ih = 144.0f / 224.0f;
 static bool g_sgb_border_enabled = true;
+static bool g_border_browser_open = false;
+static bool g_border_adjust_mode = false;
+static float g_border_thickness_pct = 100.0f; /* 50% (thin/zoomed) .. 120% (thick) */
+static float g_border_inner_fit_pct = 0.0f;   /* -10% .. +15% inner game viewport tweak */
+
+struct BorderThumb {
+    SDL_Texture* tex = NULL;
+    int w = 0;
+    int h = 0;
+};
+static std::unordered_map<std::string, BorderThumb> g_border_thumbs;
+
+static void destroy_border_thumb_cache(void) {
+    for (auto& kv : g_border_thumbs) {
+        if (kv.second.tex) {
+            SDL_DestroyTexture(kv.second.tex);
+        }
+    }
+    g_border_thumbs.clear();
+}
+
+static BorderThumb get_or_load_border_thumb(const fs::path& bdr_path) {
+    const std::string key = bdr_path.string();
+    auto it = g_border_thumbs.find(key);
+    if (it != g_border_thumbs.end()) {
+        return it->second;
+    }
+    BorderThumb thumb = {};
+    if (!g_renderer) {
+        return thumb;
+    }
+    FILE* f = fopen(key.c_str(), "rb");
+    if (!f) {
+        g_border_thumbs[key] = thumb;
+        return thumb;
+    }
+    uint8_t hdr[28];
+    if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr) || memcmp(hdr, "BOB1", 4) != 0) {
+        fclose(f);
+        g_border_thumbs[key] = thumb;
+        return thumb;
+    }
+    uint32_t w = 0, h = 0;
+    memcpy(&w, hdr + 4, 4);
+    memcpy(&h, hdr + 8, 4);
+    if (w == 0 || h == 0 || w > 4096 || h > 4096) {
+        fclose(f);
+        g_border_thumbs[key] = thumb;
+        return thumb;
+    }
+    const size_t full_bytes = (size_t)w * (size_t)h * 4;
+    std::vector<uint8_t> rgba(full_bytes);
+    if (fread(rgba.data(), 1, full_bytes, f) != full_bytes) {
+        fclose(f);
+        g_border_thumbs[key] = thumb;
+        return thumb;
+    }
+    fclose(f);
+
+    // Downsample to <= 160px for crisp, lightweight gallery tiles
+    uint32_t tw = w, th = h;
+    if (w > 160 || h > 160) {
+        if (w >= h) {
+            tw = 160;
+            th = std::max<uint32_t>(1, (uint32_t)((uint64_t)h * 160 / w));
+        } else {
+            th = 160;
+            tw = std::max<uint32_t>(1, (uint32_t)((uint64_t)w * 160 / h));
+        }
+    }
+    std::vector<uint8_t> small_rgba((size_t)tw * (size_t)th * 4);
+    for (uint32_t y = 0; y < th; y++) {
+        uint32_t sy = (uint32_t)((uint64_t)y * h / th);
+        for (uint32_t x = 0; x < tw; x++) {
+            uint32_t sx = (uint32_t)((uint64_t)x * w / tw);
+            const uint8_t* src = &rgba[((size_t)sy * w + sx) * 4];
+            uint8_t* dst = &small_rgba[((size_t)y * tw + x) * 4];
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = src[3];
+        }
+    }
+    SDL_Texture* tex = SDL_CreateTexture(
+        g_renderer,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STATIC,
+        (int)tw,
+        (int)th);
+    if (tex) {
+        SDL_UpdateTexture(tex, NULL, small_rgba.data(), (int)(tw * 4));
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+        SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+#endif
+        thumb.tex = tex;
+        thumb.w = (int)tw;
+        thumb.h = (int)th;
+    }
+    g_border_thumbs[key] = thumb;
+    return thumb;
+}
 
 static void destroy_custom_border_texture(void) {
     if (g_custom_border_texture) {
         SDL_DestroyTexture(g_custom_border_texture);
         g_custom_border_texture = NULL;
     }
+    destroy_border_thumb_cache();
     g_custom_border_attempted = false;
     g_custom_border_w = 0;
     g_custom_border_h = 0;
@@ -133,6 +239,67 @@ static bool ensure_custom_border_loaded(void) {
     g_custom_border_iw = iw;
     g_custom_border_ih = ih;
     return true;
+}
+
+static void run_blueorb_border_cli(const char* verb) {
+    const char* launcher = getenv("BLUEORB_LAUNCHER_EXE");
+    const char* tid = getenv("BLUEORB_TITLE_ID");
+    const char* bdr = getenv("BLUEORB_BORDER_FILE");
+    if (!launcher || !launcher[0] || !bdr || !bdr[0]) {
+        return;
+    }
+    if (strcmp(verb, "--border-remove") == 0) {
+        std::remove(bdr);
+        destroy_custom_border_texture();
+        return;
+    }
+    if (!tid || !tid[0]) {
+        return;
+    }
+#if defined(_WIN32)
+    std::string cmd = "\"";
+    cmd += launcher;
+    cmd += "\" ";
+    cmd += verb;
+    cmd += " \"";
+    cmd += tid;
+    cmd += "\" \"";
+    cmd += bdr;
+    cmd += "\"";
+    STARTUPINFOA si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    std::vector<char> mutable_cmd(cmd.begin(), cmd.end());
+    mutable_cmd.push_back('\0');
+    if (CreateProcessA(
+            NULL,
+            mutable_cmd.data(),
+            NULL,
+            NULL,
+            FALSE,
+            CREATE_NO_WINDOW,
+            NULL,
+            NULL,
+            &si,
+            &pi)) {
+        WaitForSingleObject(pi.hProcess, 60000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+#else
+    pid_t pid = fork();
+    if (pid == 0) {
+        execl(launcher, launcher, verb, tid, bdr, (char*)NULL);
+        _exit(127);
+    } else if (pid > 0) {
+        int status = 0;
+        waitpid(pid, &status, 0);
+    }
+#endif
+    destroy_custom_border_texture();
+    if (ensure_custom_border_loaded()) {
+        g_sgb_border_enabled = true;
+    }
 }
 static int g_scale = 5;
 static int g_windowed_width = GB_SCREEN_WIDTH * 5;
@@ -2489,17 +2656,23 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
         if (g_custom_border_texture && g_custom_border_w > 0 && g_custom_border_h > 0 && out_w > 0 && out_h > 0) {
             float sx = (float)out_w / (float)g_custom_border_w;
             float sy = (float)out_h / (float)g_custom_border_h;
-            float s = (sx < sy) ? sx : sy;
+            float zoom = 100.0f / std::max(25.0f, std::min(150.0f, g_border_thickness_pct));
+            float s = ((sx < sy) ? sx : sy) * zoom;
             int bw = (int)((float)g_custom_border_w * s + 0.5f);
             int bh = (int)((float)g_custom_border_h * s + 0.5f);
             int bx = (out_w - bw) / 2;
             int by = (out_h - bh) / 2;
             SDL_Rect border_rect = { bx, by, bw, bh };
+            float fit = 1.0f + g_border_inner_fit_pct * 0.01f;
+            float iw = (float)bw * g_custom_border_iw * fit;
+            float ih = (float)bh * g_custom_border_ih * fit;
+            float icx = (float)bx + (float)bw * (g_custom_border_ix + g_custom_border_iw * 0.5f);
+            float icy = (float)by + (float)bh * (g_custom_border_iy + g_custom_border_ih * 0.5f);
             SDL_Rect inner_rect = {
-                bx + (int)((float)bw * g_custom_border_ix + 0.5f),
-                by + (int)((float)bh * g_custom_border_iy + 0.5f),
-                (int)((float)bw * g_custom_border_iw + 0.5f),
-                (int)((float)bh * g_custom_border_ih + 0.5f)
+                (int)(icx - iw * 0.5f + 0.5f),
+                (int)(icy - ih * 0.5f + 0.5f),
+                (int)(iw + 0.5f),
+                (int)(ih + 0.5f)
             };
             SDL_RenderCopy(g_renderer, g_texture, NULL, &inner_rect);
             SDL_RenderCopy(g_renderer, g_custom_border_texture, NULL, &border_rect);
@@ -2533,17 +2706,23 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
         if (g_sgb_border_texture && out_w > 0 && out_h > 0) {
             float sx = (float)out_w / (float)GB_SGB_BORDER_WIDTH;
             float sy = (float)out_h / (float)GB_SGB_BORDER_HEIGHT;
-            float s = (sx < sy) ? sx : sy;
+            float zoom = 100.0f / std::max(25.0f, std::min(150.0f, g_border_thickness_pct));
+            float s = ((sx < sy) ? sx : sy) * zoom;
             int bw = (int)((float)GB_SGB_BORDER_WIDTH * s + 0.5f);
             int bh = (int)((float)GB_SGB_BORDER_HEIGHT * s + 0.5f);
             int bx = (out_w - bw) / 2;
             int by = (out_h - bh) / 2;
             SDL_Rect border_rect = { bx, by, bw, bh };
+            float fit = 1.0f + g_border_inner_fit_pct * 0.01f;
+            float iw = (float)GB_SCREEN_WIDTH * s * fit;
+            float ih = (float)GB_SCREEN_HEIGHT * s * fit;
+            float icx = (float)bx + ((float)GB_SGB_SCREEN_OFF_X + (float)GB_SCREEN_WIDTH * 0.5f) * s;
+            float icy = (float)by + ((float)GB_SGB_SCREEN_OFF_Y + (float)GB_SCREEN_HEIGHT * 0.5f) * s;
             SDL_Rect inner_rect = {
-                bx + (int)((float)GB_SGB_SCREEN_OFF_X * s + 0.5f),
-                by + (int)((float)GB_SGB_SCREEN_OFF_Y * s + 0.5f),
-                (int)((float)GB_SCREEN_WIDTH * s + 0.5f),
-                (int)((float)GB_SCREEN_HEIGHT * s + 0.5f)
+                (int)(icx - iw * 0.5f + 0.5f),
+                (int)(icy - ih * 0.5f + 0.5f),
+                (int)(iw + 0.5f),
+                (int)(ih + 0.5f)
             };
             SDL_RenderCopy(g_renderer, g_sgb_border_texture, NULL, &border_rect);
             SDL_RenderCopy(g_renderer, g_texture, NULL, &inner_rect);
@@ -2578,7 +2757,47 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
     const ImVec4 BO_TEXT_SEC    = ImVec4(156.0f/255.0f, 160.0f/255.0f, 172.0f/255.0f, 1.00f);
     const ImVec4 BO_BORDER      = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
 
-    if (g_show_menu) {
+    if (g_show_menu && g_border_adjust_mode) {
+        // Minimal floating bottom slider bar so the entire game + border stays visible while adjusting!
+        const ImVec2 disp = imgui_io.DisplaySize;
+        const float bar_w = std::min(560.0f, disp.x - 24.0f);
+        const float bar_h = 74.0f;
+        ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y - 16.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+        ImGui::SetNextWindowSize(ImVec2(bar_w, bar_h), ImGuiCond_Always);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(18.0f/255.0f, 20.0f/255.0f, 26.0f/255.0f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_Border, BO_SAPPHIRE);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
+        if (ImGui::Begin("##BlueOrbBorderAdjustBar", NULL,
+                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
+                         ImGuiWindowFlags_NoScrollbar)) {
+            ImGui::SetNextItemWidth(170.0f);
+            ImGui::SliderFloat("Thickness", &g_border_thickness_pct, 25.0f, 150.0f, "%.0f%%");
+            ImGui::SameLine(0.0f, 14.0f);
+            ImGui::SetNextItemWidth(135.0f);
+            ImGui::SliderFloat("Inner Fit", &g_border_inner_fit_pct, -25.0f, 60.0f, "%+.0f%%");
+
+            ImGui::Spacing();
+            if (ImGui::Button("Reset", ImVec2(64.0f, 24.0f))) {
+                g_border_thickness_pct = 100.0f;
+                g_border_inner_fit_pct = 0.0f;
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::TextColored(BO_TEXT_SEC, "Drag sliders to hide black edges");
+            ImGui::SameLine(bar_w - 94.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, BO_SAPPHIRE);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_SAPPHIRE_HV);
+            if (ImGui::Button("Done", ImVec2(66.0f, 24.0f))) {
+                g_border_adjust_mode = false;
+            }
+            ImGui::PopStyleColor(2);
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(2);
+    } else if (g_show_menu) {
         // Dark scrim over paused game
         ImGui::GetBackgroundDrawList()->AddRectFilled(
             ImVec2(0.0f, 0.0f),
@@ -2889,16 +3108,108 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                     if (cgb_colors) {
                         ImGui::TextColored(BO_TEXT_SEC, "Game Boy Color titles automatically use native hardware color palettes.");
                     }
-                    if (g_custom_border_texture != NULL) {
-                        ImGui::Spacing();
-                        ImGui::Checkbox("Custom Screen Border", &g_sgb_border_enabled);
-                    }
                 }
                 ImGui::Spacing();
                 if (ImGui::Button("Reset Display Defaults", ImVec2(190.0f, 30.0f))) {
                     reset_runtime_display_defaults();
                     gb_sgb_set_color_enabled(true);
                     g_sgb_border_enabled = true;
+                }
+            }
+            end_card();
+
+            begin_card("##CardBorderFrame", "SCREEN BORDER & FRAME");
+            {
+                const bool has_custom = (g_custom_border_texture != NULL);
+                const bool has_sgb = gb_sgb_has_border();
+                const char* online_env = getenv("BLUEORB_BORDER_HAS_ONLINE");
+                const bool has_online = (online_env && online_env[0] == '1');
+                const char* launcher_env = getenv("BLUEORB_LAUNCHER_EXE");
+                const bool can_manage = (launcher_env && launcher_env[0] != '\0');
+
+                ImGui::Checkbox("Show Screen Border / Frame", &g_sgb_border_enabled);
+                if (has_custom) {
+                    ImGui::TextColored(ImVec4(0.28f, 0.88f, 0.51f, 1.0f), "Active: Custom / Downloaded Border (native GBC colors preserved)");
+                } else if (has_sgb) {
+                    ImGui::TextColored(BO_CYAN, "Active: Super Game Boy ROM Border");
+                } else {
+                    ImGui::TextColored(BO_TEXT_SEC, "No border active — download a community bezel or import any PNG/JPG image.");
+                }
+                if (has_custom || has_sgb) {
+                    ImGui::Spacing();
+                    ImGui::SetNextItemWidth(200.0f);
+                    ImGui::SliderFloat("Border Thickness", &g_border_thickness_pct, 25.0f, 150.0f, "%.0f%%");
+                    if (ImGui::IsItemActive()) {
+                        g_border_adjust_mode = true;
+                    }
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (ImGui::Button("Adjust Live", ImVec2(92.0f, 22.0f))) {
+                        g_border_adjust_mode = true;
+                    }
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (ImGui::Button("Reset##bdr_fit", ImVec2(54.0f, 22.0f))) {
+                        g_border_thickness_pct = 100.0f;
+                        g_border_inner_fit_pct = 0.0f;
+                    }
+                    ImGui::SetNextItemWidth(200.0f);
+                    ImGui::SliderFloat("Inner Screen Fit", &g_border_inner_fit_pct, -25.0f, 60.0f, "%+.0f%%");
+                    if (ImGui::IsItemActive()) {
+                        g_border_adjust_mode = true;
+                    }
+                }
+                if (can_manage) {
+                    const char* bdr_env = getenv("BLUEORB_BORDER_FILE");
+                    std::vector<std::pair<std::string, fs::path>> lib_items;
+                    if (bdr_env && bdr_env[0]) {
+                        std::error_code ec;
+                        fs::path lib_dir = fs::path(bdr_env).parent_path() / "library";
+                        if (fs::is_directory(lib_dir, ec)) {
+                            for (const auto& entry : fs::directory_iterator(lib_dir, ec)) {
+                                if (entry.is_regular_file(ec)) {
+                                    fs::path p = entry.path();
+                                    std::string ext = p.extension().string();
+                                    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+                                    if (ext == ".bdr") {
+                                        std::string label = p.stem().string();
+                                        for (char& c : label) if (c == '_') c = ' ';
+                                        lib_items.emplace_back(label, p);
+                                    }
+                                }
+                            }
+                            std::sort(lib_items.begin(), lib_items.end(),
+                                [](const auto& a, const auto& b) { return a.first < b.first; });
+                        }
+                    }
+
+                    ImGui::Spacing();
+                    if (has_online) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, BO_SAPPHIRE);
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_SAPPHIRE_HV);
+                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, BO_SAPPHIRE_DN);
+                        if (ImGui::Button("Auto-Download", ImVec2(128.0f, 28.0f))) {
+                            run_blueorb_border_cli("--border-download");
+                        }
+                        ImGui::PopStyleColor(3);
+                        ImGui::SameLine(0.0f, 8.0f);
+                    }
+                    if (ImGui::Button("Import Image...", ImVec2(124.0f, 28.0f))) {
+                        run_blueorb_border_cli("--border-import");
+                    }
+                    ImGui::SameLine(0.0f, 8.0f);
+                    char browse_lbl[64];
+                    snprintf(browse_lbl, sizeof(browse_lbl), "Browse Borders (%d)", (int)lib_items.size() + 1);
+                    if (ImGui::Button(browse_lbl, ImVec2(158.0f, 28.0f))) {
+                        g_border_browser_open = !g_border_browser_open;
+                    }
+                    if (has_custom) {
+                        ImGui::SameLine(0.0f, 8.0f);
+                        ImGui::PushStyleColor(ImGuiCol_Button, BO_DANGER);
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_DANGER_HV);
+                        if (ImGui::Button("Remove", ImVec2(80.0f, 28.0f))) {
+                            run_blueorb_border_cli("--border-remove");
+                        }
+                        ImGui::PopStyleColor(2);
+                    }
                 }
             }
             end_card();
@@ -3249,7 +3560,190 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
         ImGui::End();      // ##BlueOrbPauseSheet
         ImGui::PopStyleVar(4);
         ImGui::PopStyleColor(2);
+
+        // Floating Square-Tile Border Gallery Modal Window
+        if (g_border_browser_open) {
+            const ImVec2 disp = imgui_io.DisplaySize;
+            const float gal_w = std::min(580.0f, disp.x - 36.0f);
+            const float gal_h = std::min(440.0f, disp.y - 36.0f);
+            ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSize(ImVec2(gal_w, gal_h), ImGuiCond_Always);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, BO_BG_PANEL);
+            ImGui::PushStyleColor(ImGuiCol_Border, BO_SAPPHIRE);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+            if (ImGui::Begin("##BlueOrbBorderGallery", &g_border_browser_open,
+                             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
+                const char* bdr_env = getenv("BLUEORB_BORDER_FILE");
+                const char* online_env = getenv("BLUEORB_BORDER_HAS_ONLINE");
+                const bool has_online = (online_env && online_env[0] == '1');
+                const bool has_sgb = gb_sgb_has_border();
+
+                std::vector<std::pair<std::string, fs::path>> lib_items;
+                if (bdr_env && bdr_env[0]) {
+                    std::error_code ec;
+                    fs::path lib_dir = fs::path(bdr_env).parent_path() / "library";
+                    if (fs::is_directory(lib_dir, ec)) {
+                        for (const auto& entry : fs::directory_iterator(lib_dir, ec)) {
+                            if (entry.is_regular_file(ec)) {
+                                fs::path p = entry.path();
+                                std::string ext = p.extension().string();
+                                for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+                                if (ext == ".bdr") {
+                                    std::string label = p.stem().string();
+                                    for (char& c : label) if (c == '_') c = ' ';
+                                    lib_items.emplace_back(label, p);
+                                }
+                            }
+                        }
+                        std::sort(lib_items.begin(), lib_items.end(),
+                            [](const auto& a, const auto& b) { return a.first < b.first; });
+                    }
+                }
+
+                // Header
+                ImGui::TextColored(BO_TEXT_PRI, "Border Gallery");
+                ImGui::SameLine();
+                ImGui::TextColored(BO_TEXT_SEC, "— Click any square preview to apply");
+                ImGui::SameLine(ImGui::GetWindowWidth() - 88.0f);
+                if (ImGui::Button("Close", ImVec2(72.0f, 26.0f))) {
+                    g_border_browser_open = false;
+                }
+                ImGui::Spacing();
+                if (has_online) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, BO_SAPPHIRE);
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_SAPPHIRE_HV);
+                    if (ImGui::Button("Auto-Download##gal", ImVec2(128.0f, 26.0f))) {
+                        run_blueorb_border_cli("--border-download");
+                    }
+                    ImGui::PopStyleColor(2);
+                    ImGui::SameLine(0.0f, 8.0f);
+                }
+                if (ImGui::Button("Import Image...##gal", ImVec2(126.0f, 26.0f))) {
+                    run_blueorb_border_cli("--border-import");
+                }
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                // Scrollable grid of square clickable border previews
+                ImGui::BeginChild("##BorderGridScroll", ImVec2(0.0f, 0.0f), false);
+                const float avail_w = ImGui::GetContentRegionAvail().x;
+                const float gap = 12.0f;
+                const int cols = (avail_w >= 480.0f) ? 3 : 2;
+                const float tile_w = (avail_w - gap * (float)(cols - 1) - 6.0f) / (float)cols;
+                const float img_sz = tile_w - 16.0f;
+                const float tile_h = img_sz + 38.0f;
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+
+                const int total_tiles = 1 + (int)lib_items.size();
+                for (int idx = 0; idx < total_tiles; idx++) {
+                    if (idx % cols != 0) {
+                        ImGui::SameLine(0.0f, gap);
+                    }
+                    ImGui::PushID(idx);
+                    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    const ImVec2 p1(p0.x + tile_w, p0.y + tile_h);
+
+                    bool clicked = ImGui::InvisibleButton("##tile_btn", ImVec2(tile_w, tile_h));
+                    bool hovered = ImGui::IsItemHovered();
+
+                    // Card background & border
+                    dl->AddRectFilled(p0, p1,
+                        hovered ? IM_COL32(48, 54, 68, 245) : IM_COL32(30, 33, 42, 235), 10.0f);
+                    dl->AddRect(p0, p1,
+                        hovered ? IM_COL32(10, 132, 255, 255) : IM_COL32(255, 255, 255, 32),
+                        10.0f, 0, hovered ? 2.0f : 1.0f);
+
+                    // Square preview area
+                    const ImVec2 img_p0(p0.x + 8.0f, p0.y + 8.0f);
+                    const ImVec2 img_p1(img_p0.x + img_sz, img_p0.y + img_sz);
+                    dl->AddRectFilled(img_p0, img_p1, IM_COL32(12, 14, 20, 255), 7.0f);
+
+                    std::string label;
+                    if (idx == 0) {
+                        label = has_sgb ? "Default (SGB ROM)" : "Default (Full Screen)";
+                        if (has_sgb && g_sgb_border_texture) {
+                            float s = std::min(img_sz / (float)GB_SGB_BORDER_WIDTH, img_sz / (float)GB_SGB_BORDER_HEIGHT);
+                            float dw = (float)GB_SGB_BORDER_WIDTH * s;
+                            float dh = (float)GB_SGB_BORDER_HEIGHT * s;
+                            ImVec2 ip0(img_p0.x + (img_sz - dw) * 0.5f, img_p0.y + (img_sz - dh) * 0.5f);
+                            dl->AddImage((ImTextureID)g_sgb_border_texture, ip0, ImVec2(ip0.x + dw, ip0.y + dh));
+                        } else {
+                            // Stylized Game Boy screen badge
+                            float bw = img_sz * 0.62f, bh = bw * 0.9f;
+                            ImVec2 bp0(img_p0.x + (img_sz - bw) * 0.5f, img_p0.y + (img_sz - bh) * 0.5f);
+                            dl->AddRectFilled(bp0, ImVec2(bp0.x + bw, bp0.y + bh), IM_COL32(42, 56, 76, 255), 6.0f);
+                            dl->AddRect(bp0, ImVec2(bp0.x + bw, bp0.y + bh), IM_COL32(100, 181, 255, 200), 6.0f, 0, 1.5f);
+                            const char* badge = has_sgb ? "SGB" : "GB";
+                            ImVec2 tsz = ImGui::CalcTextSize(badge);
+                            dl->AddText(ImVec2(img_p0.x + (img_sz - tsz.x) * 0.5f, img_p0.y + (img_sz - tsz.y) * 0.5f),
+                                        IM_COL32(220, 236, 255, 255), badge);
+                        }
+                        if (clicked) {
+                            run_blueorb_border_cli("--border-remove");
+                            g_sgb_border_enabled = true;
+                            g_border_browser_open = false;
+                        }
+                    } else {
+                        const auto& item = lib_items[(size_t)(idx - 1)];
+                        label = item.first;
+                        BorderThumb th = get_or_load_border_thumb(item.second);
+                        if (th.tex && th.w > 0 && th.h > 0) {
+                            float s = std::min(img_sz / (float)th.w, img_sz / (float)th.h);
+                            float dw = (float)th.w * s;
+                            float dh = (float)th.h * s;
+                            ImVec2 ip0(img_p0.x + (img_sz - dw) * 0.5f, img_p0.y + (img_sz - dh) * 0.5f);
+                            dl->AddImage((ImTextureID)th.tex, ip0, ImVec2(ip0.x + dw, ip0.y + dh));
+                        }
+                        // Small delete button in top-right corner
+                        ImVec2 del_pos(p1.x - 26.0f, p0.y + 6.0f);
+                        ImGui::SetCursorScreenPos(del_pos);
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.20f, 0.20f, 0.85f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_DANGER_HV);
+                        bool del_clicked = ImGui::Button("x", ImVec2(20.0f, 20.0f));
+                        ImGui::PopStyleColor(2);
+                        // Restore cursor for next grid item
+                        ImGui::SetCursorScreenPos(p0);
+                        ImGui::Dummy(ImVec2(tile_w, tile_h));
+
+                        if (del_clicked) {
+                            std::error_code ec;
+                            fs::remove(item.second, ec);
+                            destroy_border_thumb_cache();
+                        } else if (clicked && bdr_env && bdr_env[0]) {
+                            std::error_code ec;
+                            fs::create_directories(fs::path(bdr_env).parent_path(), ec);
+                            fs::copy_file(item.second, fs::path(bdr_env),
+                                          fs::copy_options::overwrite_existing, ec);
+                            destroy_custom_border_texture();
+                            if (ensure_custom_border_loaded()) {
+                                g_sgb_border_enabled = true;
+                            }
+                            g_border_browser_open = false;
+                        }
+                    }
+
+                    // Centered label below square preview
+                    if (label.size() > 20) {
+                        label = label.substr(0, 18) + "...";
+                    }
+                    ImVec2 tsz = ImGui::CalcTextSize(label.c_str());
+                    dl->AddText(
+                        ImVec2(p0.x + std::max(6.0f, (tile_w - tsz.x) * 0.5f), img_p1.y + 7.0f),
+                        IM_COL32(240, 242, 248, 255),
+                        label.c_str());
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
+            }
+            ImGui::End();
+            ImGui::PopStyleVar(3);
+            ImGui::PopStyleColor(2);
+        }
     } else {
+        g_border_adjust_mode = false;
         // Minimal BlueOrb glass HUD pills when menu is closed
         if (g_show_overlay) {
             ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);

@@ -265,7 +265,7 @@ pub enum RebindTarget {
     Pad(GbaButton),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum UiAction {
     Resume,
     ToggleFullscreen,
@@ -273,6 +273,14 @@ pub enum UiAction {
     Quit,
     AvChanged(menu::Changed),
     InputChanged,
+    SetBorderEnabled(bool),
+    SetBorderThickness(i32),
+    SetBorderInnerFit(i32),
+    BorderAutoDownload,
+    BorderImport,
+    BorderRemove,
+    BorderApplyFromLibrary(std::path::PathBuf),
+    BorderDeleteFromLibrary(std::path::PathBuf),
 }
 
 pub struct BlueOrbGbaUi {
@@ -286,6 +294,9 @@ pub struct BlueOrbGbaUi {
     game_title: String,
     has_launcher: bool,
     ctrl_textures: HashMap<ControllerKind, TextureHandle>,
+    border_thumbs: HashMap<std::path::PathBuf, (TextureHandle, [usize; 2])>,
+    border_gallery_open: bool,
+    border_adjust_mode: bool,
     rebind_armed: Option<RebindTarget>,
 }
 
@@ -334,6 +345,9 @@ impl BlueOrbGbaUi {
             game_title,
             has_launcher,
             ctrl_textures: HashMap::new(),
+            border_thumbs: HashMap::new(),
+            border_gallery_open: false,
+            border_adjust_mode: false,
             rebind_armed: None,
         }
     }
@@ -346,6 +360,8 @@ impl BlueOrbGbaUi {
         self.tab = Tab::Game;
         self.rebind_armed = None;
         self.hovered_btn = None;
+        self.border_gallery_open = false;
+        self.border_adjust_mode = false;
     }
 
     pub fn is_capturing_rebind(&self) -> bool {
@@ -439,12 +455,92 @@ impl BlueOrbGbaUi {
         icfg: &mut InputConfig,
         connected_pad_name: Option<&str>,
         live_gba_pressed_mask: u16,
+        has_border: bool,
+        border_enabled: bool,
+        border_thickness_pct: f32,
+        border_inner_fit_pct: f32,
     ) -> Vec<UiAction> {
         let mut actions = Vec::new();
         let raw_input = self.winit_state.take_egui_input(window);
         let egui_ctx = self.ctx.clone();
         let full_output = egui_ctx.run(raw_input, |ctx| {
             let screen = ctx.content_rect();
+
+            if self.border_adjust_mode {
+                // Hide the entire pause menu + dark scrim so the full game & border stay unobstructed!
+                let bar_w = (screen.width() - 32.0).clamp(360.0, 560.0);
+                let bar_pos = Pos2::new(
+                    screen.center().x - bar_w * 0.5,
+                    (screen.max.y - 96.0).max(screen.min.y + 12.0),
+                );
+                egui::Area::new(egui::Id::new("blueorb_gba_border_adjust_bar"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(bar_pos)
+                    .show(ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(rgba(18, 20, 26, 232))
+                            .stroke(Stroke::new(1.5_f32, SAPPHIRE_BLUE))
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(egui::Margin::symmetric(14, 10))
+                            .show(ui, |ui| {
+                                ui.set_min_width(bar_w - 28.0);
+                                ui.set_max_width(bar_w - 28.0);
+                                let mut thick = border_thickness_pct.round() as i32;
+                                let mut fit = border_inner_fit_pct.round() as i32;
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("Thickness")
+                                            .size(12.0)
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(&mut thick, 25..=150)
+                                                .suffix("%")
+                                                .clamping(egui::SliderClamping::Always),
+                                        )
+                                        .changed()
+                                    {
+                                        actions.push(UiAction::SetBorderThickness(thick));
+                                    }
+                                    ui.add_space(10.0);
+                                    ui.label(
+                                        RichText::new("Inner Fit")
+                                            .size(12.0)
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(&mut fit, -25..=60)
+                                                .suffix("%")
+                                                .clamping(egui::SliderClamping::Always),
+                                        )
+                                        .changed()
+                                    {
+                                        actions.push(UiAction::SetBorderInnerFit(fit));
+                                    }
+                                });
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    if secondary_button(ui, 62.0, 24.0, "Reset", true) {
+                                        actions.push(UiAction::SetBorderThickness(100));
+                                        actions.push(UiAction::SetBorderInnerFit(0));
+                                    }
+                                    ui.label(
+                                        RichText::new("Drag sliders to hide black edges")
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if primary_button(ui, 68.0, 24.0, "Done") {
+                                            self.border_adjust_mode = false;
+                                        }
+                                    });
+                                });
+                            });
+                    });
+                return;
+            }
 
             // Dimmed macOS sheet scrim over frozen GBA game frame
             egui::Area::new(egui::Id::new("blueorb_gba_scrim"))
@@ -548,7 +644,16 @@ impl BlueOrbGbaUi {
                                         self.draw_game_tab(ui, content_w, is_fullscreen, &mut actions);
                                     }
                                     Tab::Video => {
-                                        self.draw_video_tab(ui, content_w, av, &mut actions);
+                                        self.draw_video_tab(
+                                            ui,
+                                            content_w,
+                                            av,
+                                            has_border,
+                                            border_enabled,
+                                            border_thickness_pct,
+                                            border_inner_fit_pct,
+                                            &mut actions,
+                                        );
                                     }
                                     Tab::Audio => {
                                         self.draw_audio_tab(ui, content_w, av, &mut actions);
@@ -568,6 +673,10 @@ impl BlueOrbGbaUi {
                             });
                     });
                 });
+
+            if self.border_gallery_open {
+                self.draw_border_gallery_modal(ctx, &mut actions);
+            }
         });
 
         self.winit_state
@@ -671,7 +780,18 @@ impl BlueOrbGbaUi {
         });
     }
 
-    fn draw_video_tab(&self, ui: &mut Ui, width: f32, av: &mut AvConfig, actions: &mut Vec<UiAction>) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_video_tab(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        av: &mut AvConfig,
+        has_border: bool,
+        border_enabled: bool,
+        border_thickness_pct: f32,
+        border_inner_fit_pct: f32,
+        actions: &mut Vec<UiAction>,
+    ) {
         frosted_card(ui, width, |ui, cw| {
             section_title(
                 ui,
@@ -745,6 +865,359 @@ impl BlueOrbGbaUi {
                 actions.push(UiAction::AvChanged(menu::Changed::Vsync));
             }
         });
+
+        ui.add_space(10.0);
+
+        frosted_card(ui, width, |ui, cw| {
+            section_title(
+                ui,
+                "Screen Border & Frame",
+                Some("Enable, auto-download, or import a custom frame around the 240×160 GBA screen."),
+            );
+
+            let mut show_border = border_enabled;
+            if toggle_row(
+                ui,
+                cw,
+                "Show Screen Border",
+                if has_border {
+                    "Custom / downloaded border active."
+                } else {
+                    "No border installed yet — download or import one below."
+                },
+                &mut show_border,
+            ) {
+                actions.push(UiAction::SetBorderEnabled(show_border));
+            }
+
+            if has_border {
+                ui.add_space(6.0);
+                let mut thick = border_thickness_pct.round() as i32;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Border Thickness")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                    let resp = ui.add(
+                        egui::Slider::new(&mut thick, 25..=150)
+                            .suffix("%")
+                            .clamping(egui::SliderClamping::Always),
+                    );
+                    if resp.changed() {
+                        actions.push(UiAction::SetBorderThickness(thick));
+                    }
+                    if resp.dragged() {
+                        self.border_adjust_mode = true;
+                    }
+                    if secondary_button(ui, 88.0, 22.0, "Adjust Live", true) {
+                        self.border_adjust_mode = true;
+                    }
+                    if secondary_button(ui, 54.0, 22.0, "Reset", true) {
+                        actions.push(UiAction::SetBorderThickness(100));
+                        actions.push(UiAction::SetBorderInnerFit(0));
+                    }
+                });
+                let mut fit = border_inner_fit_pct.round() as i32;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Inner Screen Fit")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                    let resp = ui.add(
+                        egui::Slider::new(&mut fit, -25..=60)
+                            .suffix("%")
+                            .clamping(egui::SliderClamping::Always),
+                    );
+                    if resp.changed() {
+                        actions.push(UiAction::SetBorderInnerFit(fit));
+                    }
+                    if resp.dragged() {
+                        self.border_adjust_mode = true;
+                    }
+                });
+            }
+
+            let can_manage = std::env::var_os("BLUEORB_LAUNCHER_EXE")
+                .is_some_and(|v| !v.is_empty());
+            let has_online = std::env::var("BLUEORB_BORDER_HAS_ONLINE")
+                .is_ok_and(|v| v == "1");
+            if can_manage {
+                let lib_count = list_gba_border_library().len();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if has_online && primary_button(ui, 126.0, 28.0, "Auto-Download") {
+                        actions.push(UiAction::BorderAutoDownload);
+                    }
+                    if secondary_button(ui, 122.0, 28.0, "Import Image…", true) {
+                        actions.push(UiAction::BorderImport);
+                    }
+                    let browse_lbl = format!("Browse Borders ({})", lib_count + 1);
+                    if secondary_button(ui, 152.0, 28.0, &browse_lbl, true) {
+                        self.border_gallery_open = true;
+                    }
+                    if has_border && danger_button(ui, 82.0, 28.0, "Remove") {
+                        actions.push(UiAction::BorderRemove);
+                    }
+                });
+            }
+        });
+    }
+
+    fn get_or_load_border_thumb(
+        &mut self,
+        ctx: &egui::Context,
+        path: &std::path::Path,
+    ) -> Option<(egui::TextureId, [usize; 2])> {
+        if let Some((tex, sz)) = self.border_thumbs.get(path) {
+            return Some((tex.id(), *sz));
+        }
+        let (img, sz) = decode_bob1_thumbnail(path)?;
+        let handle = ctx.load_texture(
+            format!("bdr_thumb_{}", path.display()),
+            img,
+            TextureOptions::LINEAR,
+        );
+        let id = handle.id();
+        self.border_thumbs.insert(path.to_path_buf(), (handle, sz));
+        Some((id, sz))
+    }
+
+    fn draw_border_gallery_modal(&mut self, ctx: &egui::Context, actions: &mut Vec<UiAction>) {
+        let screen = ctx.content_rect();
+        let gal_w = (screen.width() - 48.0).clamp(360.0, 590.0);
+        let gal_h = (screen.height() - 48.0).clamp(300.0, 460.0);
+        let lib_items = list_gba_border_library();
+        let has_online = std::env::var("BLUEORB_BORDER_HAS_ONLINE").is_ok_and(|v| v == "1");
+
+        // Dimmed backdrop
+        egui::Area::new(egui::Id::new("blueorb_gba_bdr_gal_scrim"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(rect, 0.0, rgba(0, 0, 0, 145));
+                if resp.clicked() {
+                    self.border_gallery_open = false;
+                }
+            });
+
+        let panel_pos = Pos2::new(
+            screen.center().x - gal_w * 0.5,
+            screen.center().y - gal_h * 0.5,
+        );
+        egui::Area::new(egui::Id::new("blueorb_gba_bdr_gal_win"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(panel_pos)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(BG_PANEL)
+                    .stroke(Stroke::new(1.5_f32, SAPPHIRE_BLUE))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(gal_w - 32.0, gal_h - 32.0));
+                        ui.set_max_size(Vec2::new(gal_w - 32.0, gal_h - 32.0));
+
+                        // Header
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Border Gallery")
+                                    .size(16.0)
+                                    .strong()
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.label(
+                                RichText::new("— Click any square preview to apply")
+                                    .size(12.0)
+                                    .color(TEXT_SECONDARY),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if secondary_button(ui, 72.0, 26.0, "Close", true) {
+                                    self.border_gallery_open = false;
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if has_online && primary_button(ui, 128.0, 26.0, "Auto-Download") {
+                                actions.push(UiAction::BorderAutoDownload);
+                            }
+                            if secondary_button(ui, 124.0, 26.0, "Import Image…", true) {
+                                actions.push(UiAction::BorderImport);
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+
+                        let cols = 3usize;
+                        let gap = 12.0_f32;
+                        let avail_w = (gal_w - 40.0).max(260.0);
+                        let tile_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+                        let img_sz = (tile_w - 16.0).max(64.0);
+                        let tile_h = img_sz + 36.0;
+
+                        egui::ScrollArea::vertical()
+                            .id_salt("blueorb_gba_bdr_gal_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let total = 1 + lib_items.len();
+                                let rows = total.div_ceil(cols);
+                                for row in 0..rows {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        for col in 0..cols {
+                                            let idx = row * cols + col;
+                                            if idx >= total {
+                                                break;
+                                            }
+                                            let (rect, resp) = ui.allocate_exact_size(
+                                                Vec2::new(tile_w, tile_h),
+                                                Sense::click(),
+                                            );
+                                            let hovered = resp.hovered();
+                                            let p = ui.painter();
+                                            p.rect_filled(
+                                                rect,
+                                                10.0,
+                                                if hovered {
+                                                    rgba(48, 54, 68, 245)
+                                                } else {
+                                                    BG_CARD
+                                                },
+                                            );
+                                            p.rect_stroke(
+                                                rect,
+                                                10.0,
+                                                Stroke::new(
+                                                    if hovered { 2.0_f32 } else { 1.0_f32 },
+                                                    if hovered { SAPPHIRE_BLUE } else { BORDER_SUBTLE },
+                                                ),
+                                                StrokeKind::Inside,
+                                            );
+                                            let img_rect = Rect::from_min_size(
+                                                Pos2::new(rect.min.x + 8.0, rect.min.y + 8.0),
+                                                Vec2::splat(img_sz),
+                                            );
+                                            p.rect_filled(img_rect, 7.0, BG_WELL);
+
+                                            if idx == 0 {
+                                                let bw = img_sz * 0.70;
+                                                let bh = bw * (2.0 / 3.0);
+                                                let box_r = Rect::from_center_size(
+                                                    img_rect.center(),
+                                                    Vec2::new(bw, bh),
+                                                );
+                                                p.rect_filled(
+                                                    box_r,
+                                                    6.0,
+                                                    Color32::from_rgb(38, 50, 68),
+                                                );
+                                                p.rect_stroke(
+                                                    box_r,
+                                                    6.0,
+                                                    Stroke::new(1.5_f32, SAPPHIRE_LIGHT),
+                                                    StrokeKind::Inside,
+                                                );
+                                                p.text(
+                                                    img_rect.center(),
+                                                    Align2::CENTER_CENTER,
+                                                    "3:2",
+                                                    FontId::proportional(16.0),
+                                                    TEXT_PRIMARY,
+                                                );
+                                                p.text(
+                                                    Pos2::new(rect.center().x, img_rect.max.y + 14.0),
+                                                    Align2::CENTER_CENTER,
+                                                    "Default (Full Screen)",
+                                                    FontId::proportional(11.5),
+                                                    TEXT_PRIMARY,
+                                                );
+                                                if resp.clicked() {
+                                                    actions.push(UiAction::BorderRemove);
+                                                    self.border_gallery_open = false;
+                                                }
+                                            } else {
+                                                let (ref name, ref path) = lib_items[idx - 1];
+                                                if let Some((tex_id, sz)) =
+                                                    self.get_or_load_border_thumb(ctx, path)
+                                                {
+                                                    let s = (img_sz / sz[0].max(1) as f32)
+                                                        .min(img_sz / sz[1].max(1) as f32);
+                                                    let dst = Rect::from_center_size(
+                                                        img_rect.center(),
+                                                        Vec2::new(sz[0] as f32 * s, sz[1] as f32 * s),
+                                                    );
+                                                    ui.painter().image(
+                                                        tex_id,
+                                                        dst,
+                                                        Rect::from_min_max(
+                                                            Pos2::ZERO,
+                                                            Pos2::new(1.0, 1.0),
+                                                        ),
+                                                        Color32::WHITE,
+                                                    );
+                                                }
+                                                let short_lbl: String = if name.chars().count() > 20 {
+                                                    format!("{}…", name.chars().take(19).collect::<String>())
+                                                } else {
+                                                    name.clone()
+                                                };
+                                                ui.painter().text(
+                                                    Pos2::new(rect.center().x, img_rect.max.y + 14.0),
+                                                    Align2::CENTER_CENTER,
+                                                    short_lbl,
+                                                    FontId::proportional(11.5),
+                                                    TEXT_PRIMARY,
+                                                );
+
+                                                // Corner delete button
+                                                let del_rect = Rect::from_min_size(
+                                                    Pos2::new(rect.max.x - 26.0, rect.min.y + 6.0),
+                                                    Vec2::splat(20.0),
+                                                );
+                                                let del_resp = ui.interact(
+                                                    del_rect,
+                                                    ui.id().with(("gba_bdr_del", idx)),
+                                                    Sense::click(),
+                                                );
+                                                ui.painter().rect_filled(
+                                                    del_rect,
+                                                    5.0,
+                                                    if del_resp.hovered() {
+                                                        DANGER_HOVER
+                                                    } else {
+                                                        rgba(210, 48, 48, 210)
+                                                    },
+                                                );
+                                                ui.painter().text(
+                                                    del_rect.center(),
+                                                    Align2::CENTER_CENTER,
+                                                    "×",
+                                                    FontId::proportional(13.0),
+                                                    Color32::WHITE,
+                                                );
+                                                if del_resp.clicked() {
+                                                    self.border_thumbs.remove(path);
+                                                    actions.push(UiAction::BorderDeleteFromLibrary(
+                                                        path.clone(),
+                                                    ));
+                                                } else if resp.clicked() {
+                                                    actions.push(UiAction::BorderApplyFromLibrary(
+                                                        path.clone(),
+                                                    ));
+                                                    self.border_gallery_open = false;
+                                                }
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(gap);
+                                }
+                            });
+                    });
+            });
     }
 
     fn draw_audio_tab(&self, ui: &mut Ui, width: f32, av: &mut AvConfig, actions: &mut Vec<UiAction>) {
@@ -2037,4 +2510,65 @@ fn draw_controller_schematic(
     }
 
     clicked
+}
+
+fn list_gba_border_library() -> Vec<(String, std::path::PathBuf)> {
+    let mut items = Vec::new();
+    if let Some(bdr_env) = std::env::var_os("BLUEORB_BORDER_FILE") {
+        if let Some(parent) = std::path::Path::new(&bdr_env).parent() {
+            let lib_dir = parent.join("library");
+            if let Ok(rd) = std::fs::read_dir(&lib_dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_file()
+                        && p.extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("bdr"))
+                    {
+                        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                            items.push((stem.replace('_', " "), p));
+                        }
+                    }
+                }
+            }
+            items.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        }
+    }
+    items
+}
+
+fn decode_bob1_thumbnail(path: &std::path::Path) -> Option<(ColorImage, [usize; 2])> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 28 || &bytes[0..4] != b"BOB1" {
+        return None;
+    }
+    let w = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
+    let h = u32::from_le_bytes(bytes[8..12].try_into().ok()?) as usize;
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return None;
+    }
+    let expected = 28usize.checked_add(w.checked_mul(h)?.checked_mul(4)?)?;
+    if bytes.len() < expected {
+        return None;
+    }
+    let rgba = &bytes[28..expected];
+    let (tw, th) = if w > 160 || h > 160 {
+        if w >= h {
+            (160usize, (h * 160 / w).max(1))
+        } else {
+            ((w * 160 / h).max(1), 160usize)
+        }
+    } else {
+        (w, h)
+    };
+    let mut small = Vec::with_capacity(tw * th * 4);
+    for y in 0..th {
+        let sy = y * h / th;
+        for x in 0..tw {
+            let sx = x * w / tw;
+            let off = (sy * w + sx) * 4;
+            small.extend_from_slice(&rgba[off..off + 4]);
+        }
+    }
+    let img = ColorImage::from_rgba_unmultiplied([tw, th], &small);
+    Some((img, [tw, th]))
 }

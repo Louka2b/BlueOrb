@@ -61,6 +61,229 @@ impl GridParams {
     }
 }
 
+struct CustomBorder {
+    pipeline: wgpu::RenderPipeline,
+    bind_group: wgpu::BindGroup,
+    uniforms: wgpu::Buffer,
+    width: u32,
+    height: u32,
+    ix: f32,
+    iy: f32,
+    iw: f32,
+    ih: f32,
+}
+
+const BORDER_WGSL: &str = r#"
+struct BorderRect {
+    rect: vec4f, // x, y, w, h in normalized [0..1] screen coords (top-left origin)
+}
+@group(0) @binding(0) var border_tex: texture_2d<f32>;
+@group(0) @binding(1) var border_samp: sampler;
+@group(0) @binding(2) var<uniform> u: BorderRect;
+
+struct VsOut {
+    @builtin(position) pos: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+    var corners = array<vec2f, 6>(
+        vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
+        vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0),
+    );
+    let uv = corners[idx];
+    let sx = u.rect.x + uv.x * u.rect.z;
+    let sy = u.rect.y + uv.y * u.rect.w;
+    var out: VsOut;
+    out.pos = vec4f(sx * 2.0 - 1.0, 1.0 - sy * 2.0, 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4f {
+    return textureSample(border_tex, border_samp, in.uv);
+}
+"#;
+
+fn load_custom_border(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    surface_format: wgpu::TextureFormat,
+    srgb_surface: bool,
+) -> Option<CustomBorder> {
+    let path = std::env::var_os("BLUEORB_BORDER_FILE")?;
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 28 || &bytes[0..4] != b"BOB1" {
+        return None;
+    }
+    let width = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
+    let height = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+    let ix = f32::from_le_bytes(bytes[12..16].try_into().ok()?);
+    let iy = f32::from_le_bytes(bytes[16..20].try_into().ok()?);
+    let iw = f32::from_le_bytes(bytes[20..24].try_into().ok()?);
+    let ih = f32::from_le_bytes(bytes[24..28].try_into().ok()?);
+    if width == 0 || height == 0 || width > 4096 || height > 4096 || iw <= 0.01 || ih <= 0.01 {
+        return None;
+    }
+    let expected = 28usize.checked_add((width as usize).checked_mul(height as usize)?.checked_mul(4)?)?;
+    if bytes.len() < expected {
+        return None;
+    }
+    let rgba = &bytes[28..expected];
+    let tex_format = if srgb_surface {
+        wgpu::TextureFormat::Rgba8UnormSrgb
+    } else {
+        wgpu::TextureFormat::Rgba8Unorm
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("blueorb-border-tex"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: tex_format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("blueorb-border-samp"),
+        mag_filter: if width > 320 || height > 320 {
+            wgpu::FilterMode::Linear
+        } else {
+            wgpu::FilterMode::Nearest
+        },
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("blueorb-border-rect"),
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("blueorb-border-bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("blueorb-border-bg"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(
+                    &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                ),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: uniforms.as_entire_binding(),
+            },
+        ],
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("blueorb-border-wgsl"),
+        source: wgpu::ShaderSource::Wgsl(BORDER_WGSL.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("blueorb-border-pl"),
+        bind_group_layouts: &[&layout],
+        push_constant_ranges: &[],
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("blueorb-border-pipe"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    });
+    Some(CustomBorder {
+        pipeline,
+        bind_group,
+        uniforms,
+        width,
+        height,
+        ix,
+        iy,
+        iw,
+        ih,
+    })
+}
+
 pub struct Presenter {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -75,6 +298,10 @@ pub struct Presenter {
     /// output so the hardware re-encode is an identity overall.
     srgb_surface: bool,
     src_size: (u32, u32),
+    border: Option<CustomBorder>,
+    border_enabled: bool,
+    border_thickness_pct: f32,
+    border_inner_fit_pct: f32,
 }
 
 impl Presenter {
@@ -251,6 +478,7 @@ impl Presenter {
             cache: None,
         });
 
+        let border = load_custom_border(&device, &queue, format, srgb_surface);
         let p = Presenter {
             surface,
             device,
@@ -262,6 +490,10 @@ impl Presenter {
             config,
             srgb_surface,
             src_size: (src_w, src_h),
+            border,
+            border_enabled: true,
+            border_thickness_pct: 100.0,
+            border_inner_fit_pct: 0.0,
         };
         p.surface.configure(&p.device, &p.config);
         // Color-match the layer to the panel (macOS only); the surface +
@@ -303,6 +535,43 @@ impl Presenter {
 
     pub fn surface_format(&self) -> wgpu::TextureFormat {
         self.config.format
+    }
+
+    pub fn has_border(&self) -> bool {
+        self.border.is_some()
+    }
+
+    pub fn border_enabled(&self) -> bool {
+        self.border_enabled
+    }
+
+    pub fn set_border_enabled(&mut self, on: bool) {
+        self.border_enabled = on;
+    }
+
+    pub fn border_thickness_pct(&self) -> f32 {
+        self.border_thickness_pct
+    }
+
+    pub fn set_border_thickness_pct(&mut self, pct: f32) {
+        self.border_thickness_pct = pct.clamp(25.0, 150.0);
+    }
+
+    pub fn border_inner_fit_pct(&self) -> f32 {
+        self.border_inner_fit_pct
+    }
+
+    pub fn set_border_inner_fit_pct(&mut self, pct: f32) {
+        self.border_inner_fit_pct = pct.clamp(-25.0, 60.0);
+    }
+
+    pub fn reload_border(&mut self) {
+        self.border = load_custom_border(
+            &self.device,
+            &self.queue,
+            self.config.format,
+            self.srgb_surface,
+        );
     }
 
     /// Upload the frame and draw it at the window's current size.
@@ -358,10 +627,41 @@ impl Presenter {
             },
         );
 
-        // Aspect-correct letterbox (source is 3:2), centered.
-        let scale = ((w as f32) / (sw as f32)).min((h as f32) / (sh as f32));
-        let dst = ((sw as f32) * scale, (sh as f32) * scale);
-        let origin = (((w as f32) - dst.0) * 0.5, ((h as f32) - dst.1) * 0.5);
+        // Aspect-correct letterbox (source is 3:2), centered — or framed inside custom border cutout.
+        let (origin, dst) = if self.border_enabled {
+            if let Some(ref b) = self.border {
+                let zoom = 100.0 / self.border_thickness_pct.clamp(25.0, 150.0);
+                let bscale = ((w as f32) / (b.width as f32))
+                    .min((h as f32) / (b.height as f32))
+                    * zoom;
+                let bdst = ((b.width as f32) * bscale, (b.height as f32) * bscale);
+                let borig = (((w as f32) - bdst.0) * 0.5, ((h as f32) - bdst.1) * 0.5);
+                let rect: [f32; 4] = [
+                    borig.0 / (w as f32),
+                    borig.1 / (h as f32),
+                    bdst.0 / (w as f32),
+                    bdst.1 / (h as f32),
+                ];
+                let rect_bytes = unsafe { std::slice::from_raw_parts(rect.as_ptr().cast(), 16) };
+                self.queue.write_buffer(&b.uniforms, 0, rect_bytes);
+                let fit = 1.0 + self.border_inner_fit_pct.clamp(-25.0, 60.0) * 0.01;
+                let iw = bdst.0 * b.iw * fit;
+                let ih = bdst.1 * b.ih * fit;
+                let icx = borig.0 + bdst.0 * (b.ix + b.iw * 0.5);
+                let icy = borig.1 + bdst.1 * (b.iy + b.ih * 0.5);
+                ((icx - iw * 0.5, icy - ih * 0.5), (iw, ih))
+            } else {
+                let scale = ((w as f32) / (sw as f32)).min((h as f32) / (sh as f32));
+                let dst = ((sw as f32) * scale, (sh as f32) * scale);
+                let origin = (((w as f32) - dst.0) * 0.5, ((h as f32) - dst.1) * 0.5);
+                (origin, dst)
+            }
+        } else {
+            let scale = ((w as f32) / (sw as f32)).min((h as f32) / (sh as f32));
+            let dst = ((sw as f32) * scale, (sh as f32) * scale);
+            let origin = (((w as f32) - dst.0) * 0.5, ((h as f32) - dst.1) * 0.5);
+            (origin, dst)
+        };
         let params: [f32; 16] = [
             sw as f32,
             sh as f32,
@@ -427,6 +727,13 @@ impl Presenter {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.draw(0..3, 0..1);
+            if self.border_enabled {
+                if let Some(ref b) = self.border {
+                    pass.set_pipeline(&b.pipeline);
+                    pass.set_bind_group(0, &b.bind_group, &[]);
+                    pass.draw(0..6, 0..1);
+                }
+            }
         }
         overlay(&self.device, &self.queue, &mut encoder, &view);
         self.queue.submit([encoder.finish()]);

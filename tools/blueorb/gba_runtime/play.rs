@@ -1011,14 +1011,31 @@ impl ApplicationHandler for PlayApp {
                 let icfg = &mut self.icfg;
                 let pad_name = self.connected_pad_name.as_deref();
                 let live_mask = !keys & 0x3FF;
+                let has_border = presenter.has_border();
+                let border_enabled = presenter.border_enabled();
+                let border_thickness = presenter.border_thickness_pct();
+                let border_inner_fit = presenter.border_inner_fit_pct();
                 let _ = presenter.present_with_overlay(
                     &self.rgba,
                     phys,
                     &self.grid_params,
                     |dev, queue, enc, view| {
                         ui_actions = ui.render_overlay(
-                            &window, dev, queue, enc, view, phys, is_fs, av, icfg, pad_name,
+                            &window,
+                            dev,
+                            queue,
+                            enc,
+                            view,
+                            phys,
+                            is_fs,
+                            av,
+                            icfg,
+                            pad_name,
                             live_mask,
+                            has_border,
+                            border_enabled,
+                            border_thickness,
+                            border_inner_fit,
                         );
                     },
                 );
@@ -1063,6 +1080,52 @@ impl ApplicationHandler for PlayApp {
                             if let Err(e) = self.av.save() {
                                 eprintln!("menu: could not save av.cfg ({e})");
                             }
+                        }
+                        crate::blueorb_ui::UiAction::SetBorderEnabled(on) => {
+                            presenter.set_border_enabled(on);
+                        }
+                        crate::blueorb_ui::UiAction::SetBorderThickness(pct) => {
+                            presenter.set_border_thickness_pct(pct as f32);
+                        }
+                        crate::blueorb_ui::UiAction::SetBorderInnerFit(pct) => {
+                            presenter.set_border_inner_fit_pct(pct as f32);
+                        }
+                        crate::blueorb_ui::UiAction::BorderAutoDownload => {
+                            run_blueorb_border_cli("--border-download");
+                            presenter.reload_border();
+                            if presenter.has_border() {
+                                presenter.set_border_enabled(true);
+                            }
+                        }
+                        crate::blueorb_ui::UiAction::BorderImport => {
+                            run_blueorb_border_cli("--border-import");
+                            presenter.reload_border();
+                            if presenter.has_border() {
+                                presenter.set_border_enabled(true);
+                            }
+                        }
+                        crate::blueorb_ui::UiAction::BorderRemove => {
+                            if let Some(p) = std::env::var_os("BLUEORB_BORDER_FILE") {
+                                let _ = std::fs::remove_file(p);
+                            }
+                            presenter.reload_border();
+                        }
+                        crate::blueorb_ui::UiAction::BorderApplyFromLibrary(src) => {
+                            if let Some(dst) = std::env::var_os("BLUEORB_BORDER_FILE") {
+                                let dst_p = std::path::Path::new(&dst);
+                                if let Some(parent) = dst_p.parent() {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                                if std::fs::copy(&src, dst_p).is_ok() {
+                                    presenter.reload_border();
+                                    if presenter.has_border() {
+                                        presenter.set_border_enabled(true);
+                                    }
+                                }
+                            }
+                        }
+                        crate::blueorb_ui::UiAction::BorderDeleteFromLibrary(src) => {
+                            let _ = std::fs::remove_file(src);
                         }
                     }
                 }
@@ -1565,4 +1628,24 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
         return Err(e);
     }
     Ok(())
+}
+
+fn run_blueorb_border_cli(verb: &str) {
+    let Some(launcher) = std::env::var_os("BLUEORB_LAUNCHER_EXE").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let Some(tid) = std::env::var_os("BLUEORB_TITLE_ID").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let Some(bdr) = std::env::var_os("BLUEORB_BORDER_FILE").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let mut cmd = std::process::Command::new(launcher);
+    cmd.arg(verb).arg(tid).arg(bdr);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let _ = cmd.status();
 }
