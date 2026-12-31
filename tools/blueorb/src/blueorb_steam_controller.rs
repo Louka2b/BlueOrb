@@ -352,6 +352,314 @@ mod reader {
     }
 }
 
+// ============================================================================
+// Sony DualSense (PS5), DualSense Edge & DualShock 4 (PS4) Native HID Support
+// ============================================================================
+// On Windows, `gilrs` defaults to XInput only, which cannot see PlayStation
+// DualSense or DualShock 4 controllers without Steam Input or DS4Windows.
+// Reading the standard Sony HID input reports directly via `hidapi` gives
+// zero-setup plug-and-play USB & Bluetooth support with zero double inputs.
+
+pub const SONY_VID: u16 = 0x054C;
+pub const DUALSENSE_PID: u16 = 0x0CE6;
+pub const DUALSENSE_EDGE_PID: u16 = 0x0DF2;
+pub const DUALSHOCK4_V1_PID: u16 = 0x05C4;
+pub const DUALSHOCK4_V2_PID: u16 = 0x09CC;
+pub const DUALSHOCK4_DONGLE_PID: u16 = 0x0BA0;
+
+pub fn is_dualsense_pid(product: u16) -> bool {
+    matches!(product, DUALSENSE_PID | DUALSENSE_EDGE_PID)
+}
+
+pub fn is_sony_hid_controller(vendor: Option<u16>, product: Option<u16>, name: &str) -> bool {
+    if vendor == Some(SONY_VID)
+        && matches!(
+            product,
+            Some(
+                DUALSENSE_PID
+                    | DUALSENSE_EDGE_PID
+                    | DUALSHOCK4_V1_PID
+                    | DUALSHOCK4_V2_PID
+                    | DUALSHOCK4_DONGLE_PID
+            )
+        )
+    {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.contains("dualsense") || lower.contains("dualshock 4") || lower.contains("wireless controller") && vendor == Some(SONY_VID)
+}
+
+fn sony_display_name(product_id: u16, raw_name: &str) -> String {
+    let trimmed = raw_name.trim();
+    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("wireless controller") {
+        return trimmed.to_owned();
+    }
+    match product_id {
+        DUALSENSE_PID => "DualSense Wireless Controller (PS5)".to_owned(),
+        DUALSENSE_EDGE_PID => "DualSense Edge Wireless Controller (PS5)".to_owned(),
+        DUALSHOCK4_V1_PID | DUALSHOCK4_V2_PID | DUALSHOCK4_DONGLE_PID => {
+            "DualShock 4 Wireless Controller (PS4)".to_owned()
+        }
+        _ => "PlayStation Wireless Controller".to_owned(),
+    }
+}
+
+fn push_hat_buttons(hat: u8, buttons: &mut Vec<Button>) {
+    match hat & 0x0F {
+        0 => buttons.push(Button::DPadUp),
+        1 => {
+            buttons.push(Button::DPadUp);
+            buttons.push(Button::DPadRight);
+        }
+        2 => buttons.push(Button::DPadRight),
+        3 => {
+            buttons.push(Button::DPadRight);
+            buttons.push(Button::DPadDown);
+        }
+        4 => buttons.push(Button::DPadDown),
+        5 => {
+            buttons.push(Button::DPadDown);
+            buttons.push(Button::DPadLeft);
+        }
+        6 => buttons.push(Button::DPadLeft),
+        7 => {
+            buttons.push(Button::DPadLeft);
+            buttons.push(Button::DPadUp);
+        }
+        _ => {}
+    }
+}
+
+fn parse_sony_common(
+    lx: u8,
+    ly: u8,
+    rx: u8,
+    ry: u8,
+    b_dpad_face: u8,
+    b_shoulder_menu: u8,
+    b_ps: u8,
+    l2_analog: u8,
+    r2_analog: u8,
+) -> Report {
+    let mut buttons = Vec::with_capacity(8);
+    push_hat_buttons(b_dpad_face, &mut buttons);
+    if (b_dpad_face & 0x10) != 0 { buttons.push(Button::West); }          // Square
+    if (b_dpad_face & 0x20) != 0 { buttons.push(Button::South); }         // Cross
+    if (b_dpad_face & 0x40) != 0 { buttons.push(Button::East); }          // Circle
+    if (b_dpad_face & 0x80) != 0 { buttons.push(Button::North); }         // Triangle
+    if (b_shoulder_menu & 0x01) != 0 { buttons.push(Button::LeftTrigger); }   // L1
+    if (b_shoulder_menu & 0x02) != 0 { buttons.push(Button::RightTrigger); }  // R1
+    if (b_shoulder_menu & 0x04) != 0 || l2_analog > 128 {
+        buttons.push(Button::LeftTrigger2);
+    }
+    if (b_shoulder_menu & 0x08) != 0 || r2_analog > 128 {
+        buttons.push(Button::RightTrigger2);
+    }
+    if (b_shoulder_menu & 0x10) != 0 { buttons.push(Button::Select); }        // Create / Share
+    if (b_shoulder_menu & 0x20) != 0 { buttons.push(Button::Start); }         // Options
+    if (b_shoulder_menu & 0x40) != 0 { buttons.push(Button::LeftThumb); }     // L3
+    if (b_shoulder_menu & 0x80) != 0 { buttons.push(Button::RightThumb); }    // R3
+    if (b_ps & 0x01) != 0 { buttons.push(Button::Mode); }                     // PS button
+
+    let norm_x = |v: u8| ((v as f32 - 128.0) / 127.5).clamp(-1.0, 1.0);
+    let norm_y = |v: u8| -((v as f32 - 128.0) / 127.5).clamp(-1.0, 1.0);
+    Report {
+        buttons,
+        left: [norm_x(lx), norm_y(ly)],
+        right: [norm_x(rx), norm_y(ry)],
+    }
+}
+
+/// Parses a DualSense (PS5 / Edge) or DualShock 4 (PS4) HID input report (USB or Bluetooth).
+pub fn parse_sony_packet(product_id: u16, data: &[u8]) -> Option<Report> {
+    if data.is_empty() {
+        return None;
+    }
+    if is_dualsense_pid(product_id) {
+        match data[0] {
+            // DualSense USB (64B) or BT simple (10B)
+            0x01 if data.len() == 10 => Some(parse_sony_common(
+                data[1], data[2], data[3], data[4],
+                data[5], data[6], data[7], data[8], data[9],
+            )),
+            0x01 if data.len() >= 11 => Some(parse_sony_common(
+                data[1], data[2], data[3], data[4],
+                data[8], data[9], data[10], data[5], data[6],
+            )),
+            // DualSense Bluetooth full report (78B, shifted +1 vs USB)
+            0x31 if data.len() >= 12 => Some(parse_sony_common(
+                data[2], data[3], data[4], data[5],
+                data[9], data[10], data[11], data[6], data[7],
+            )),
+            _ => None,
+        }
+    } else {
+        // DualShock 4 (USB 0x01 or Bluetooth 0x11)
+        match data[0] {
+            0x01 if data.len() >= 10 => Some(parse_sony_common(
+                data[1], data[2], data[3], data[4],
+                data[5], data[6], data[7], data[8], data[9],
+            )),
+            0x11 if data.len() >= 12 => Some(parse_sony_common(
+                data[3], data[4], data[5], data[6],
+                data[7], data[8], data[9], data[10], data[11],
+            )),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct SonyHidEntry {
+    pub id: String,
+    pub name: String,
+    pub report: Report,
+}
+
+#[derive(Default)]
+pub struct SonyHidControllers {
+    latest: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, (String, Report, std::time::Instant)>>>,
+}
+
+impl SonyHidControllers {
+    pub fn new() -> Self {
+        let controllers = Self::default();
+        // macOS already reads DualSense/DualShock 4 natively via GameController.framework (macos_gc).
+        #[cfg(not(target_os = "macos"))]
+        controllers.watch();
+        controllers
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn watch(&self) {
+        let latest = self.latest.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("sony dualsense hid".into())
+            .spawn(move || sony_reader::watch(&latest))
+        {
+            log::warn!("could not start Sony DualSense/DS4 HID watcher, {error}");
+        }
+    }
+
+    pub fn reports(&self) -> Vec<SonyHidEntry> {
+        let fresh = std::time::Duration::from_millis(1200);
+        if let Ok(latest) = self.latest.lock() {
+            return latest
+                .iter()
+                .filter(|(_, (_, _, at))| at.elapsed() < fresh)
+                .map(|(id, (name, report, _))| SonyHidEntry {
+                    id: format!("sony-{id}"),
+                    name: name.clone(),
+                    report: report.clone(),
+                })
+                .collect();
+        }
+        Vec::new()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod sony_reader {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use super::{is_dualsense_pid, is_sony_hid_controller, parse_sony_packet, sony_display_name};
+    use crate::pro_controller::Report;
+
+    type Latest = Arc<Mutex<BTreeMap<String, (String, Report, Instant)>>>;
+
+    pub fn watch(latest: &Latest) {
+        let mut api = match hidapi::HidApi::new() {
+            Ok(api) => api,
+            Err(error) => {
+                log::debug!("Sony HID init skipped, {error}");
+                return;
+            }
+        };
+        let mut reading: BTreeMap<String, Arc<AtomicBool>> = BTreeMap::new();
+        loop {
+            reading.retain(|_, alive| alive.load(Ordering::Relaxed));
+            for info in api.device_list() {
+                let vid = info.vendor_id();
+                let pid = info.product_id();
+                let raw_name = info.product_string().unwrap_or("");
+                if !is_sony_hid_controller(Some(vid), Some(pid), raw_name) {
+                    continue;
+                }
+                // Only open the primary gamepad HID interface (Usage Page 0x01, Usage 0x05)
+                if info.usage_page() != 0 && info.usage_page() != 0x01 {
+                    continue;
+                }
+                if info.usage() != 0 && info.usage() != 0x05 {
+                    continue;
+                }
+                let path = info.path().to_string_lossy().into_owned();
+                if reading.contains_key(&path) {
+                    continue;
+                }
+                let key = match info.serial_number().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(serial) => format!("{vid:04x}:{pid:04x}:{serial}"),
+                    None => format!("{vid:04x}:{pid:04x}"),
+                };
+                let display = sony_display_name(pid, raw_name);
+                if let Ok(device) = api.open_path(info.path()) {
+                    // Request calibration feature report 0x05 so Bluetooth DualSense switches to full 0x31 reports
+                    if is_dualsense_pid(pid) {
+                        let mut feat = [0u8; 41];
+                        feat[0] = 0x05;
+                        let _ = device.get_feature_report(&mut feat);
+                    }
+                    let alive = Arc::new(AtomicBool::new(true));
+                    let (latest_c, keep) = (latest.clone(), alive.clone());
+                    let started = std::thread::Builder::new()
+                        .name("sony dualsense reader".into())
+                        .spawn(move || read(device, pid, &key, &display, &latest_c, &keep));
+                    if started.is_ok() {
+                        log::info!("Sony HID controller connected: {vid:04x}:{pid:04x}");
+                        reading.insert(path, alive);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            let _ = api.refresh_devices();
+        }
+    }
+
+    fn read(
+        device: hidapi::HidDevice,
+        pid: u16,
+        key: &str,
+        display: &str,
+        latest: &Latest,
+        alive: &AtomicBool,
+    ) {
+        let mut buffer = [0u8; 128];
+        loop {
+            match device.read_timeout(&mut buffer, 500) {
+                Ok(0) => {}
+                Ok(len) => {
+                    if let Some(report) = parse_sony_packet(pid, &buffer[..len]) {
+                        if let Ok(mut map) = latest.lock() {
+                            map.insert(key.to_owned(), (display.to_owned(), report, Instant::now()));
+                        }
+                    }
+                }
+                Err(error) => {
+                    log::info!("Sony HID controller disconnected, {error}");
+                    break;
+                }
+            }
+        }
+        if let Ok(mut map) = latest.lock() {
+            map.remove(key);
+        }
+        alive.store(false, Ordering::Relaxed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +674,49 @@ mod tests {
         assert!(is_steam_controller(Some(0x28DE), Some(0x1106), ""));
         assert!(is_steam_controller(None, None, "Steam Controller"));
         assert!(!is_steam_controller(Some(0x057E), Some(0x2009), "Pro Controller"));
+    }
+
+    #[test]
+    fn parses_dualsense_usb_and_bt_reports() {
+        assert!(is_sony_hid_controller(Some(SONY_VID), Some(DUALSENSE_PID), ""));
+        assert!(is_sony_hid_controller(Some(SONY_VID), Some(DUALSENSE_EDGE_PID), ""));
+        assert!(is_sony_hid_controller(Some(SONY_VID), Some(DUALSHOCK4_V2_PID), ""));
+
+        // DualSense USB (0x01, 64B)
+        let mut usb = [0u8; 64];
+        usb[0] = 0x01;
+        usb[1] = 255; // LX right (+1.0)
+        usb[2] = 0;   // LY up (+1.0)
+        usb[3] = 128; // RX center
+        usb[4] = 128; // RY center
+        usb[5] = 220; // L2 analog
+        usb[8] = 0x20 | 0x02; // Cross (South) + DPadRight
+        usb[9] = 0x20 | 0x01; // Options (Start) + L1
+        usb[10] = 0x01;       // PS (Mode)
+        let r = parse_sony_packet(DUALSENSE_PID, &usb).unwrap();
+        assert!(r.buttons.contains(&Button::South));
+        assert!(r.buttons.contains(&Button::DPadRight));
+        assert!(r.buttons.contains(&Button::Start));
+        assert!(r.buttons.contains(&Button::LeftTrigger));
+        assert!(r.buttons.contains(&Button::LeftTrigger2));
+        assert!(r.buttons.contains(&Button::Mode));
+        assert!(r.left[0] > 0.95);
+        assert!(r.left[1] > 0.95);
+
+        // DualSense Bluetooth full (0x31, 78B)
+        let mut bt = [0u8; 78];
+        bt[0] = 0x31;
+        bt[2] = 128;
+        bt[3] = 255; // LY down (-1.0)
+        bt[4] = 128;
+        bt[5] = 128;
+        bt[9] = 0x40 | 0x04; // Circle (East) + DPadDown
+        bt[10] = 0x02;       // R1
+        let rb = parse_sony_packet(DUALSENSE_PID, &bt).unwrap();
+        assert!(rb.buttons.contains(&Button::East));
+        assert!(rb.buttons.contains(&Button::DPadDown));
+        assert!(rb.buttons.contains(&Button::RightTrigger));
+        assert!(rb.left[1] < -0.95);
     }
 
     #[test]

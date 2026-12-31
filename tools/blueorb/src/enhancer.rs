@@ -1785,6 +1785,57 @@ impl Hotkeys {
                 "fn sticks(state: &mut InputState, [x, y]: [f32; 2], [cx, cy]: [f32; 2], deadzone: f32) {\n    if x.hypot(y) > deadzone {",
             );
             gsrc = gsrc.replace("if cx.hypot(cy) > DEADZONE {", "if cx.hypot(cy) > deadzone {");
+            fs::write(&gamepad_rs, gsrc.clone()).map_err(|e| e.to_string())?;
+        }
+        if !gsrc.contains("BLUEORB_DUALSENSE_HID_V1") {
+            gsrc = gsrc.replace(
+                "// BLUEORB_CONTROLLER_UI_V1\nuse crate::pro_controller::{is_pro_controller, Controllers, Report};\nuse crate::steam_controller::{is_steam_controller, SteamControllers};",
+                "// BLUEORB_CONTROLLER_UI_V1\n// BLUEORB_DUALSENSE_HID_V1\nuse crate::pro_controller::{is_pro_controller, Controllers, Report};\nuse crate::steam_controller::{is_sony_hid_controller, is_steam_controller, SonyHidControllers, SonyHidEntry, SteamControllers};",
+            );
+            gsrc = gsrc.replace(
+                "    steam: SteamControllers,\n    steam_held: Vec<Button>,\n    gc: crate::macos_gc::MacGameControllers,",
+                "    steam: SteamControllers,\n    steam_held: Vec<Button>,\n    sony: SonyHidControllers,\n    sony_held: Vec<Button>,\n    gc: crate::macos_gc::MacGameControllers,",
+            );
+            gsrc = gsrc.replace(
+                "fn left_out(pad: &Gamepad, reports: &[Report], steam_reports: &[Report]) -> bool {\n    (!reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!steam_reports.is_empty() && is_steam_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n}",
+                "fn left_out(pad: &Gamepad, reports: &[Report], steam_reports: &[Report], sony_reports: &[SonyHidEntry]) -> bool {\n    (!reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!steam_reports.is_empty() && is_steam_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!sony_reports.is_empty() && is_sony_hid_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n}",
+            );
+            gsrc = gsrc.replace(
+                "steam: SteamControllers::new(), steam_held: Vec::new(), gc: crate::macos_gc::MacGameControllers::new()",
+                "steam: SteamControllers::new(), steam_held: Vec::new(), sony: SonyHidControllers::new(), sony_held: Vec::new(), gc: crate::macos_gc::MacGameControllers::new()",
+            );
+            gsrc = gsrc.replace(
+                "        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        let mut player = 1usize;",
+                "        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        let sony_reports = self.sony.reports();\n        let mut player = 1usize;",
+            );
+            gsrc = gsrc.replace(
+                "            out.push(crate::controller_ui::ConnectedController {\n                id: format!(\"steam-{i}\"),\n                name: \"Valve Steam Controller\".to_owned(),\n                kind: crate::controller_ui::ControllerKind::SteamController,\n                player_index: player,\n                active: true,\n            });\n            player += 1;\n        }\n        out\n    }",
+                "            out.push(crate::controller_ui::ConnectedController {\n                id: format!(\"steam-{i}\"),\n                name: \"Valve Steam Controller\".to_owned(),\n                kind: crate::controller_ui::ControllerKind::SteamController,\n                player_index: player,\n                active: true,\n            });\n            player += 1;\n        }\n        for s in &sony_reports {\n            let kind = crate::controller_ui::ControllerKind::detect(Some(0x054C), None, &s.name);\n            out.push(crate::controller_ui::ConnectedController {\n                id: s.id.clone(),\n                name: s.name.clone(),\n                kind,\n                player_index: player,\n                active: true,\n            });\n            player += 1;\n        }\n        out\n    }",
+            );
+            gsrc = gsrc.replace(
+                "        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        if let Some(gilrs) = &mut self.gilrs {",
+                "        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        let sony_reports = self.sony.reports();\n        if let Some(gilrs) = &mut self.gilrs {",
+            );
+            gsrc = gsrc.replace(
+                "        self.steam_held = s_held;\n        pressed",
+                "        self.steam_held = s_held;\n        let sony_now: Vec<Button> = sony_reports.iter().filter(|s| any_device || self.device_allowed(&s.id)).flat_map(|s| s.report.buttons.iter().copied()).collect();\n        for b in &sony_now {\n            if !self.sony_held.contains(b) && !pressed.contains(b) {\n                pressed.push(*b);\n            }\n        }\n        self.sony_held = sony_now;\n        pressed",
+            );
+            gsrc = gsrc.replace(
+                "    pub fn holding(&self, button: Button) -> bool {\n        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        self.gc.reports().iter().any(|g| self.device_allowed(&g.id) && g.report.buttons.contains(&button))",
+                "    pub fn holding(&self, button: Button) -> bool {\n        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        let sony_reports = self.sony.reports();\n        self.gc.reports().iter().any(|g| self.device_allowed(&g.id) && g.report.buttons.contains(&button))\n            || sony_reports.iter().any(|s| self.device_allowed(&s.id) && s.report.buttons.contains(&button))",
+            );
+            gsrc = gsrc.replace(
+                "    pub fn apply(&self, mut state: InputState) -> InputState {\n        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();",
+                "    pub fn apply(&self, mut state: InputState) -> InputState {\n        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        let sony_reports = self.sony.reports();\n        for s in &sony_reports {\n            if !self.device_allowed(&s.id) { continue; }\n            for (button, bound) in self.buttons.map() {\n                if s.report.buttons.contains(&bound) {\n                    state.buttons.set(button, true);\n                }\n            }\n            sticks(&mut state, s.report.left, s.report.right, self.deadzone);\n        }",
+            );
+            gsrc = gsrc.replace(
+                "left_out(&pad, &reports, &steam_reports)",
+                "left_out(&pad, &reports, &steam_reports, &sony_reports)",
+            );
+            gsrc = gsrc.replace(
+                "left_out(&gilrs.gamepad(event.id), &reports, &steam_reports)",
+                "left_out(&gilrs.gamepad(event.id), &reports, &steam_reports, &sony_reports)",
+            );
             fs::write(&gamepad_rs, gsrc).map_err(|e| e.to_string())?;
         }
     }
