@@ -1,18 +1,22 @@
 <div align="center">
 
-<img src="docs/assets/blueorb-icon.png" alt="BlueOrb" width="96" height="96">
+<img src="docs/assets/blueorb-icon.png" alt="BlueOrb" width="148" height="148">
 
 # BlueOrb
 
-Native static-recompiled Pokémon PC launcher & offline cross-generation Bank.<br>
+**Native static-recompiled Pokémon PC launcher & offline cross-generation Bank**<br>
 Windows · macOS (Apple Silicon) · Linux & Steam Deck
 
 <p>
-  <a href="https://github.com/Louka2b/BlueOrb/releases/latest"><img src="https://img.shields.io/github/v/release/Louka2b/BlueOrb?style=flat-square&color=0A84FF&label=release" alt="Release"></a>&nbsp;<a href="https://github.com/Louka2b/BlueOrb/releases"><img src="https://img.shields.io/github/downloads/Louka2b/BlueOrb/total?style=flat-square&color=30D158&label=downloads" alt="Downloads"></a>&nbsp;<a href="https://github.com/Louka2b/BlueOrb/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Louka2b/BlueOrb/ci.yml?style=flat-square&label=build" alt="Build"></a>&nbsp;<a href="https://github.com/Louka2b/BlueOrb/stargazers"><img src="https://img.shields.io/github/stars/Louka2b/BlueOrb?style=flat-square&color=FFCC00&label=stars" alt="Stars"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/license-CC_BY--NC_4.0-5E5CE6?style=flat-square" alt="License"></a>
+  <a href="https://github.com/Louka2b/BlueOrb/stargazers"><img src="https://img.shields.io/github/stars/Louka2b/BlueOrb?style=for-the-badge&logo=github&logoColor=white&color=FFCC00&labelColor=0E1424&label=Stars" alt="GitHub Stars"></a>&nbsp;<a href="https://github.com/Louka2b/BlueOrb/releases"><img src="https://img.shields.io/github/downloads/Louka2b/BlueOrb/total?style=for-the-badge&logo=icloud&logoColor=white&color=30D158&labelColor=0E1424&label=Downloads" alt="Total Downloads"></a>&nbsp;<a href="https://github.com/Louka2b/BlueOrb/releases/latest"><img src="https://img.shields.io/github/v/release/Louka2b/BlueOrb?style=for-the-badge&logo=rocket&logoColor=white&color=0A84FF&labelColor=0E1424&label=Release" alt="Latest Release"></a>&nbsp;<a href="https://github.com/Louka2b/BlueOrb/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Louka2b/BlueOrb/ci.yml?style=for-the-badge&logo=githubactions&logoColor=white&labelColor=0E1424&label=CI" alt="Build Status"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/License-CC_BY--NC_4.0-5E5CE6?style=for-the-badge&logo=creativecommons&logoColor=white&labelColor=0E1424" alt="License"></a>
 </p>
 
 <p>
-  <a href="https://recomplauncher.com/game/blueorb"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="44"></picture></a>
+  <img src="https://img.shields.io/badge/Windows_x64-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows x64">&nbsp;<img src="https://img.shields.io/badge/macOS_Apple_Silicon-1D1D1F?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Apple Silicon">&nbsp;<img src="https://img.shields.io/badge/Linux_%2F_Steam_Deck-1A9FFF?style=for-the-badge&logo=steamdeck&logoColor=white" alt="Linux & Steam Deck">
+</p>
+
+<p>
+  <a href="https://recomplauncher.com/game/blueorb"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="54"></picture></a>
 </p>
 
 </div>
