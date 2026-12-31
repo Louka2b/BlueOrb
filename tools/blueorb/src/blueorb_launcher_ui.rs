@@ -1788,6 +1788,9 @@ pub fn draw_multi_pokemon_launcher(
                     if glass_pill_button(ui, if fr { "Contact" } else { "Feedback" }, true) {
                         *feedback_open = true;
                     }
+                    if glass_pill_button(ui, "Logs", true) {
+                        controller_ui::reveal_blueorb_log_file();
+                    }
                     if show_install_apps && glass_pill_button(ui, "Install to /Applications", true) {
                         actions.push(Action::InstallToApplications);
                     }

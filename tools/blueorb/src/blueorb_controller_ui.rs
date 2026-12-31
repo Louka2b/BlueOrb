@@ -3365,6 +3365,29 @@ pub fn open_blueorb_log_file() {
     }
 }
 
+/// Reveals `blue_orb.log` directly selected in Finder / Explorer (or opens the logs folder on Linux)
+/// so players can drag-and-drop it straight into Discord or a GitHub issue.
+pub fn reveal_blueorb_log_file() {
+    let dir = blueorb_logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let log = dir.join("blue_orb.log");
+    if log.is_file() {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open").arg("-R").arg(&log).spawn();
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("explorer")
+                .arg(format!("/select,{}", log.display()))
+                .spawn();
+            return;
+        }
+    }
+    open_folder(&dir);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
