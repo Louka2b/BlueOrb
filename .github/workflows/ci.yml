@@ -206,6 +206,12 @@ jobs:
             chmod +x "$packDir/gbrecomp"
 
             Copy-Item -Recurse -Force "/usr/include/SDL2" "$packDir/sdl2/include/SDL2"
+            # On Ubuntu/Debian, /usr/include/SDL2/SDL_config.h includes <SDL2/_real_SDL_config.h>
+            # from /usr/include/x86_64-linux-gnu/SDL2/. Bundle it so non-Debian distros (Fedora,
+            # Bazzite, SteamOS, Arch) compile GB/GBC cleanly without missing _real_SDL_config.h.
+            if (Test-Path "/usr/include/x86_64-linux-gnu/SDL2") {
+              Copy-Item -Recurse -Force "/usr/include/x86_64-linux-gnu/SDL2/*" "$packDir/sdl2/include/SDL2/"
+            }
             $sdlSo = (bash -c "ldconfig -p | awk '/libSDL2-2\.0\.so\.0 / && /x86-64/ { print `$NF; exit }'").Trim()
             if (-not $sdlSo -or -not (Test-Path $sdlSo)) { throw "libSDL2-2.0.so.0 not found!" }
             Copy-Item -Force $sdlSo "$packDir/sdl2/lib/libSDL2-2.0.so.0"
