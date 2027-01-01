@@ -479,6 +479,7 @@ impl Presenter {
         });
 
         let border = load_custom_border(&device, &queue, format, srgb_surface);
+        let (border_enabled, border_thickness_pct, border_inner_fit_pct) = load_border_prefs();
         let p = Presenter {
             surface,
             device,
@@ -491,9 +492,9 @@ impl Presenter {
             srgb_surface,
             src_size: (src_w, src_h),
             border,
-            border_enabled: true,
-            border_thickness_pct: 100.0,
-            border_inner_fit_pct: 0.0,
+            border_enabled,
+            border_thickness_pct,
+            border_inner_fit_pct,
         };
         p.surface.configure(&p.device, &p.config);
         // Color-match the layer to the panel (macOS only); the surface +
@@ -547,6 +548,7 @@ impl Presenter {
 
     pub fn set_border_enabled(&mut self, on: bool) {
         self.border_enabled = on;
+        save_border_prefs(self.border_enabled, self.border_thickness_pct, self.border_inner_fit_pct);
     }
 
     pub fn border_thickness_pct(&self) -> f32 {
@@ -555,6 +557,7 @@ impl Presenter {
 
     pub fn set_border_thickness_pct(&mut self, pct: f32) {
         self.border_thickness_pct = pct.clamp(25.0, 150.0);
+        save_border_prefs(self.border_enabled, self.border_thickness_pct, self.border_inner_fit_pct);
     }
 
     pub fn border_inner_fit_pct(&self) -> f32 {
@@ -563,6 +566,7 @@ impl Presenter {
 
     pub fn set_border_inner_fit_pct(&mut self, pct: f32) {
         self.border_inner_fit_pct = pct.clamp(-25.0, 60.0);
+        save_border_prefs(self.border_enabled, self.border_thickness_pct, self.border_inner_fit_pct);
     }
 
     pub fn reload_border(&mut self) {
@@ -740,6 +744,59 @@ impl Presenter {
         frame.present();
         Ok(())
     }
+}
+
+fn border_prefs_path() -> Option<std::path::PathBuf> {
+    let bdr = std::env::var_os("BLUEORB_BORDER_FILE")?;
+    if bdr.is_empty() {
+        return None;
+    }
+    Some(std::path::PathBuf::from(bdr).with_extension("cfg"))
+}
+
+fn load_border_prefs() -> (bool, f32, f32) {
+    let (mut enabled, mut thick, mut fit) = (true, 100.0_f32, 0.0_f32);
+    let Some(path) = border_prefs_path() else {
+        return (enabled, thick, fit);
+    };
+    let Ok(txt) = std::fs::read_to_string(path) else {
+        return (enabled, thick, fit);
+    };
+    for line in txt.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            match k.trim() {
+                "enabled" => enabled = v.trim() != "0",
+                "thickness" => {
+                    if let Ok(p) = v.trim().parse::<f32>() {
+                        thick = p.clamp(25.0, 150.0);
+                    }
+                }
+                "inner_fit" => {
+                    if let Ok(p) = v.trim().parse::<f32>() {
+                        fit = p.clamp(-25.0, 60.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (enabled, thick, fit)
+}
+
+fn save_border_prefs(enabled: bool, thick: f32, fit: f32) {
+    let Some(path) = border_prefs_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let body = format!(
+        "enabled={}\nthickness={:.1}\ninner_fit={:.1}\n",
+        if enabled { 1 } else { 0 },
+        thick,
+        fit
+    );
+    let _ = std::fs::write(path, body);
 }
 
 fn bytemuck_cast(rgba: &[[u8; 4]]) -> &[u8] {

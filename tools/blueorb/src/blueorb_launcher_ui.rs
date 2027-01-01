@@ -4278,7 +4278,7 @@ fn draw_border_settings_card(
                                                     if del_resp.clicked() {
                                                         let _ = crate::gb_recomp::delete_border_from_library(path);
                                                         evict_launcher_border_thumb(path);
-                                                    } else if resp.clicked() {
+                                                    } else if resp.clicked() && !del_resp.hovered() {
                                                         match crate::gb_recomp::apply_border_from_library(
                                                             tid, path, data_dir,
                                                         ) {

@@ -1465,6 +1465,24 @@ static void load_runtime_preferences(void) {
                     }
                     continue;
                 }
+                if (strcmp(key, "border.enabled") == 0) {
+                    g_sgb_border_enabled = (strcmp(value, "0") != 0);
+                    continue;
+                }
+                if (strcmp(key, "border.thickness") == 0) {
+                    float parsed = strtof(value, NULL);
+                    if (parsed >= 25.0f && parsed <= 150.0f) {
+                        g_border_thickness_pct = parsed;
+                    }
+                    continue;
+                }
+                if (strcmp(key, "border.inner_fit") == 0) {
+                    float parsed = strtof(value, NULL);
+                    if (parsed >= -25.0f && parsed <= 60.0f) {
+                        g_border_inner_fit_pct = parsed;
+                    }
+                    continue;
+                }
 
                 bool is_keyboard = strncmp(key, "keyboard.", 9) == 0;
                 bool is_controller = strncmp(key, "controller.", 11) == 0;
@@ -1605,6 +1623,9 @@ static void save_runtime_preferences(void) {
             g_audio_volume_percent.load(std::memory_order_relaxed));
     fprintf(file, "audio.device_name=%s\n", g_audio_target_device_name.c_str());
     fprintf(file, "savestate.slot=%d\n", g_savestate_slot);
+    fprintf(file, "border.enabled=%d\n", g_sgb_border_enabled ? 1 : 0);
+    fprintf(file, "border.thickness=%.1f\n", g_border_thickness_pct);
+    fprintf(file, "border.inner_fit=%.1f\n", g_border_inner_fit_pct);
 
     for (int action = 0; action < GB_INPUT_ACTION_COUNT; action++) {
         for (int slot = 0; slot < 2; slot++) {
@@ -2774,15 +2795,20 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
                          ImGuiWindowFlags_NoScrollbar)) {
             ImGui::SetNextItemWidth(170.0f);
-            ImGui::SliderFloat("Thickness", &g_border_thickness_pct, 25.0f, 150.0f, "%.0f%%");
+            if (ImGui::SliderFloat("Thickness", &g_border_thickness_pct, 25.0f, 150.0f, "%.0f%%")) {
+                save_runtime_preferences();
+            }
             ImGui::SameLine(0.0f, 14.0f);
             ImGui::SetNextItemWidth(135.0f);
-            ImGui::SliderFloat("Inner Fit", &g_border_inner_fit_pct, -25.0f, 60.0f, "%+.0f%%");
+            if (ImGui::SliderFloat("Inner Fit", &g_border_inner_fit_pct, -25.0f, 60.0f, "%+.0f%%")) {
+                save_runtime_preferences();
+            }
 
             ImGui::Spacing();
             if (ImGui::Button("Reset", ImVec2(64.0f, 24.0f))) {
                 g_border_thickness_pct = 100.0f;
                 g_border_inner_fit_pct = 0.0f;
+                save_runtime_preferences();
             }
             ImGui::SameLine(0.0f, 10.0f);
             ImGui::TextColored(BO_TEXT_SEC, "Drag sliders to hide black edges");
@@ -2791,6 +2817,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_SAPPHIRE_HV);
             if (ImGui::Button("Done", ImVec2(66.0f, 24.0f))) {
                 g_border_adjust_mode = false;
+                save_runtime_preferences();
             }
             ImGui::PopStyleColor(2);
         }
@@ -3127,7 +3154,9 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                 const char* launcher_env = getenv("BLUEORB_LAUNCHER_EXE");
                 const bool can_manage = (launcher_env && launcher_env[0] != '\0');
 
-                ImGui::Checkbox("Show Screen Border / Frame", &g_sgb_border_enabled);
+                if (ImGui::Checkbox("Show Screen Border / Frame", &g_sgb_border_enabled)) {
+                    save_runtime_preferences();
+                }
                 if (has_custom) {
                     ImGui::TextColored(ImVec4(0.28f, 0.88f, 0.51f, 1.0f), "Active: Custom / Downloaded Border (native GBC colors preserved)");
                 } else if (has_sgb) {
@@ -3138,7 +3167,9 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                 if (has_custom || has_sgb) {
                     ImGui::Spacing();
                     ImGui::SetNextItemWidth(200.0f);
-                    ImGui::SliderFloat("Border Thickness", &g_border_thickness_pct, 25.0f, 150.0f, "%.0f%%");
+                    if (ImGui::SliderFloat("Border Thickness", &g_border_thickness_pct, 25.0f, 150.0f, "%.0f%%")) {
+                        save_runtime_preferences();
+                    }
                     if (ImGui::IsItemActive()) {
                         g_border_adjust_mode = true;
                     }
@@ -3150,9 +3181,12 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                     if (ImGui::Button("Reset##bdr_fit", ImVec2(54.0f, 22.0f))) {
                         g_border_thickness_pct = 100.0f;
                         g_border_inner_fit_pct = 0.0f;
+                        save_runtime_preferences();
                     }
                     ImGui::SetNextItemWidth(200.0f);
-                    ImGui::SliderFloat("Inner Screen Fit", &g_border_inner_fit_pct, -25.0f, 60.0f, "%+.0f%%");
+                    if (ImGui::SliderFloat("Inner Screen Fit", &g_border_inner_fit_pct, -25.0f, 60.0f, "%+.0f%%")) {
+                        save_runtime_preferences();
+                    }
                     if (ImGui::IsItemActive()) {
                         g_border_adjust_mode = true;
                     }
@@ -3646,8 +3680,21 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                     const ImVec2 p0 = ImGui::GetCursorScreenPos();
                     const ImVec2 p1(p0.x + tile_w, p0.y + tile_h);
 
+                    // Submit the top-right delete button BEFORE the tile InvisibleButton so
+                    // clicking 'x' always deletes the border instead of being swallowed by the tile!
+                    bool del_clicked = false;
+                    bool del_hovered = false;
+                    const ImVec2 del_p0(p1.x - 26.0f, p0.y + 6.0f);
+                    const ImVec2 del_p1(del_p0.x + 20.0f, del_p0.y + 20.0f);
+                    if (idx > 0) {
+                        ImGui::SetCursorScreenPos(del_p0);
+                        del_clicked = ImGui::InvisibleButton("##tile_del", ImVec2(20.0f, 20.0f));
+                        del_hovered = ImGui::IsItemHovered();
+                        ImGui::SetCursorScreenPos(p0);
+                    }
+
                     bool clicked = ImGui::InvisibleButton("##tile_btn", ImVec2(tile_w, tile_h));
-                    bool hovered = ImGui::IsItemHovered();
+                    bool hovered = ImGui::IsItemHovered() && !del_hovered;
 
                     // Card background & border
                     dl->AddRectFilled(p0, p1,
@@ -3684,6 +3731,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                         if (clicked) {
                             run_blueorb_border_cli("--border-remove");
                             g_sgb_border_enabled = true;
+                            save_runtime_preferences();
                             g_border_browser_open = false;
                         }
                     } else {
@@ -3697,22 +3745,19 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                             ImVec2 ip0(img_p0.x + (img_sz - dw) * 0.5f, img_p0.y + (img_sz - dh) * 0.5f);
                             dl->AddImage((ImTextureID)th.tex, ip0, ImVec2(ip0.x + dw, ip0.y + dh));
                         }
-                        // Small delete button in top-right corner
-                        ImVec2 del_pos(p1.x - 26.0f, p0.y + 6.0f);
-                        ImGui::SetCursorScreenPos(del_pos);
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.20f, 0.20f, 0.85f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_DANGER_HV);
-                        bool del_clicked = ImGui::Button("x", ImVec2(20.0f, 20.0f));
-                        ImGui::PopStyleColor(2);
-                        // Restore cursor for next grid item
-                        ImGui::SetCursorScreenPos(p0);
-                        ImGui::Dummy(ImVec2(tile_w, tile_h));
+                        // Draw visible 'x' delete badge in top-right corner
+                        dl->AddRectFilled(del_p0, del_p1,
+                            del_hovered ? IM_COL32(255, 96, 86, 255) : IM_COL32(210, 48, 48, 220), 5.0f);
+                        ImVec2 xsz = ImGui::CalcTextSize("x");
+                        dl->AddText(
+                            ImVec2(del_p0.x + (20.0f - xsz.x) * 0.5f, del_p0.y + (20.0f - xsz.y) * 0.5f - 1.0f),
+                            IM_COL32(255, 255, 255, 255), "x");
 
                         if (del_clicked) {
                             std::error_code ec;
                             fs::remove(item.second, ec);
                             destroy_border_thumb_cache();
-                        } else if (clicked && bdr_env && bdr_env[0]) {
+                        } else if (clicked && !del_hovered && bdr_env && bdr_env[0]) {
                             std::error_code ec;
                             fs::create_directories(fs::path(bdr_env).parent_path(), ec);
                             fs::copy_file(item.second, fs::path(bdr_env),
@@ -3720,6 +3765,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                             destroy_custom_border_texture();
                             if (ensure_custom_border_loaded()) {
                                 g_sgb_border_enabled = true;
+                                save_runtime_preferences();
                             }
                             g_border_browser_open = false;
                         }

@@ -1204,7 +1204,7 @@ impl BlueOrbGbaUi {
                                                     actions.push(UiAction::BorderDeleteFromLibrary(
                                                         path.clone(),
                                                     ));
-                                                } else if resp.clicked() {
+                                                } else if resp.clicked() && !del_resp.hovered() {
                                                     actions.push(UiAction::BorderApplyFromLibrary(
                                                         path.clone(),
                                                     ));
