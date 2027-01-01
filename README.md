@@ -29,9 +29,9 @@ Install automatically via **[RecompLauncher](https://recomplauncher.com/game/blu
 
 | System | Package | Quick Setup |
 | :--- | :--- | :--- |
-| **Windows (x64)** | [**`BlueOrb-Windows-x64.exe`**](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-Windows-x64.exe) · [`.zip`](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-Windows-x64.zip) | Single portable executable — download and run. |
-| **macOS (Apple Silicon)** | [**`BlueOrb-macOS-AppleSilicon.dmg`**](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-macOS-AppleSilicon.dmg) · [`.zip`](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-macOS-AppleSilicon.zip) | Drag `BlueOrb` to `Applications`. On first launch: **System Settings → Privacy & Security → Open Anyway**. |
-| **Linux (x64 / Steam Deck)** | [**`BlueOrb-Linux-x86_64.AppImage`**](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-Linux-x86_64.AppImage) | `chmod +x BlueOrb-Linux-x86_64.AppImage && ./BlueOrb-Linux-x86_64.AppImage` |
+| **Windows (x64)** | [**`BlueOrb-Windows-x64.exe`**](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-Windows-x64.exe) | Single portable executable — download and run. |
+| **macOS (Apple Silicon)** | [**`BlueOrb-macOS-AppleSilicon.zip`**](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-macOS-AppleSilicon.zip) | Unzip and drag `BlueOrb.app` to `Applications`. On first launch: **System Settings → Privacy & Security → Open Anyway**. |
+| **Linux (x64 / Steam Deck / Bazzite)** | [**`BlueOrb-Linux-x86_64.AppImage`**](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-Linux-x86_64.AppImage) | `chmod +x BlueOrb-Linux-x86_64.AppImage && ./BlueOrb-Linux-x86_64.AppImage` |
 
 > [!NOTE]
 > **Zero-ROM Policy:** BlueOrb includes **no** ROMs, BIOS files, game code, or copyrighted Nintendo / Pokémon assets. Supply your own legally dumped, decrypted `.gb`, `.gbc`, `.gba`, or `.3ds` files (plus optional decrypted `.cia` updates for 3DS).

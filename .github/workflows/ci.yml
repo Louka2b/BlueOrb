@@ -326,21 +326,9 @@ jobs:
           codesign --force --deep --sign - "dist/BlueOrb.app"
           codesign --verify --deep --strict "dist/BlueOrb.app"
           "dist/BlueOrb.app/Contents/MacOS/BlueOrb" --test-pattern --headless 1 --mute
-          ditto -c -k "gbrecomp-pack" "release-assets/BlueOrb-gbrecomp-macos-arm64.zip"
           ditto "dist/BlueOrb.app" "zip-stage/BlueOrb.app"
           cp recomplauncher.json zip-stage/recomplauncher.json
           ditto -c -k "zip-stage" "release-assets/BlueOrb-macOS-AppleSilicon.zip"
-          ditto "dist/BlueOrb.app" "dmg-stage/BlueOrb.app"
-          ln -s /Applications "dmg-stage/Applications"
-          cat > "dmg-stage/HOW TO OPEN ON MACOS.txt" << 'EOF'
-          BlueOrb — How to Open on macOS
-          ==============================
-
-          1. Drag BlueOrb into the Applications folder (do not launch it from inside the DMG).
-          2. Open BlueOrb from Applications. If macOS shows "BlueOrb Not Opened", click Done (do NOT click Move to Trash).
-          3. Open System Settings -> Privacy & Security, scroll down, and click Open Anyway.
-          EOF
-          hdiutil create -volname "BlueOrb" -srcfolder "dmg-stage" -ov -format UDZO "release-assets/BlueOrb-macOS-AppleSilicon.dmg"
 
       - name: Package AppImage (Linux x86_64)
         if: runner.os == 'Linux'
@@ -349,7 +337,6 @@ jobs:
           mkdir -p release-assets BlueOrb.AppDir/usr/bin BlueOrb.AppDir/usr/lib BlueOrb.AppDir/usr/share
           cp -a gbrecomp-pack BlueOrb.AppDir/usr/share/gbrecomp
           cp -a gbarecomp-pack BlueOrb.AppDir/usr/share/gbarecomp
-          (cd gbrecomp-pack && zip -r -q ../release-assets/BlueOrb-gbrecomp-linux-x64.zip .)
           cp dist/BlueOrb/BlueOrb BlueOrb.AppDir/usr/bin/BlueOrb
           chmod +x BlueOrb.AppDir/usr/bin/BlueOrb
           # Bundle runtime-dlopen'd XKB/X11 helper libs so the AppImage runs on minimal Linux systems (AppImageHub / SteamOS)
@@ -421,14 +408,6 @@ jobs:
           if (-not (Test-Path "release-assets\BlueOrb-Windows-x64.exe")) {
             throw "release-assets\BlueOrb-Windows-x64.exe missing after copy!"
           }
-          if (Test-Path "win-zip-stage") { Remove-Item -Recurse -Force "win-zip-stage" }
-          New-Item -ItemType Directory -Force -Path "win-zip-stage" | Out-Null
-          Copy-Item -Path ".\dist\BlueOrb\BlueOrb.exe" -Destination "win-zip-stage\BlueOrb.exe" -Force
-          Copy-Item -Path ".\recomplauncher.json" -Destination "win-zip-stage\recomplauncher.json" -Force
-          Copy-Item -Recurse -Force "gbrecomp-pack" "win-zip-stage\gbrecomp"
-          Copy-Item -Recurse -Force "gbarecomp-pack" "win-zip-stage\gbarecomp"
-          Compress-Archive -Path "win-zip-stage\*" -DestinationPath "release-assets\BlueOrb-Windows-x64.zip" -Force
-          Compress-Archive -Path "gbrecomp-pack\*" -DestinationPath "release-assets\BlueOrb-gbrecomp-windows-x64.zip" -Force
           Get-Item "release-assets\BlueOrb-*" | Format-List Name, Length
 
       - name: Upload Legal Standalone App Artifact
@@ -460,13 +439,8 @@ jobs:
           ls -lh release-files/
           for f in \
             "release-files/BlueOrb-Windows-x64.exe" \
-            "release-files/BlueOrb-Windows-x64.zip" \
-            "release-files/BlueOrb-macOS-AppleSilicon.dmg" \
             "release-files/BlueOrb-macOS-AppleSilicon.zip" \
-            "release-files/BlueOrb-Linux-x86_64.AppImage" \
-            "release-files/BlueOrb-gbrecomp-windows-x64.zip" \
-            "release-files/BlueOrb-gbrecomp-macos-arm64.zip" \
-            "release-files/BlueOrb-gbrecomp-linux-x64.zip"; do
+            "release-files/BlueOrb-Linux-x86_64.AppImage"; do
             if [[ ! -s "$f" ]]; then
               echo "ERROR: Missing or empty release asset: $f" >&2
               exit 1
@@ -532,25 +506,20 @@ jobs:
           ## BlueOrb — Native AOT Recompiler & HD / Ultrawide Runtime
 
           Download the build for your system:
-          - **Windows (x64)**: `BlueOrb-Windows-x64.exe` — portable single-file executable (download and run directly), or `BlueOrb-Windows-x64.zip` with the same program inside
-          - **macOS (Apple Silicon M1–M5)**: `BlueOrb-macOS-AppleSilicon.dmg` (open the DMG and **drag `BlueOrb` to `Applications` first**; on first launch, click **Done** — do *not* click *Move to Trash* — then open **System Settings → Privacy & Security → Open Anyway**) or `BlueOrb-macOS-AppleSilicon.zip`
-          - **Linux (x64 / Steam Deck)**: `BlueOrb-Linux-x86_64.AppImage` — `chmod +x` and run directly
+          - **Windows (x64)**: `BlueOrb-Windows-x64.exe` — portable single-file executable (everything bundled inside, download and run directly)
+          - **macOS (Apple Silicon M1–M5)**: `BlueOrb-macOS-AppleSilicon.zip` (unzip and drag `BlueOrb.app` to `Applications`; on first launch, click **Done** — do *not* click *Move to Trash* — then open **System Settings → Privacy & Security → Open Anyway**)
+          - **Linux (x64 / Steam Deck / Bazzite)**: `BlueOrb-Linux-x86_64.AppImage` — `chmod +x` and run directly
 
           ### Quick Notes
-          - **100% Legal**: Contains zero ROM bytes, game code, or copyrighted assets. Supply your own decrypted `.3ds` ROM on first launch.
+          - **100% Legal**: Contains zero ROM bytes, game code, or copyrighted assets. Supply your own legally dumped ROMs on first launch.
           - **Saves Preserved**: Upgrading BlueOrb never touches your save files.
           - **Hotkeys**: `F1` / `Esc` Settings • `F5`/`F8` Save/Load State • `F6` Ultrawide (`5:3` → `16:9` → `21:9` → `32:9`) • `F7` Dual Screen • `F11` Fullscreen
           EOF
 
           gh release create "${TAG}" \
             release-files/BlueOrb-Windows-x64.exe \
-            release-files/BlueOrb-Windows-x64.zip \
-            release-files/BlueOrb-macOS-AppleSilicon.dmg \
             release-files/BlueOrb-macOS-AppleSilicon.zip \
             release-files/BlueOrb-Linux-x86_64.AppImage \
-            release-files/BlueOrb-gbrecomp-windows-x64.zip \
-            release-files/BlueOrb-gbrecomp-macos-arm64.zip \
-            release-files/BlueOrb-gbrecomp-linux-x64.zip \
             release-files/update-manifest.json \
             recomplauncher.json \
             --repo "${GITHUB_REPOSITORY}" \
