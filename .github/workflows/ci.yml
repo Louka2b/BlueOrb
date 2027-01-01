@@ -408,6 +408,11 @@ jobs:
           if (-not (Test-Path "release-assets\BlueOrb-Windows-x64.exe")) {
             throw "release-assets\BlueOrb-Windows-x64.exe missing after copy!"
           }
+          if (Test-Path "win-zip-stage") { Remove-Item -Recurse -Force "win-zip-stage" }
+          New-Item -ItemType Directory -Force -Path "win-zip-stage" | Out-Null
+          Copy-Item -Path ".\dist\BlueOrb\BlueOrb.exe" -Destination "win-zip-stage\BlueOrb.exe" -Force
+          Copy-Item -Path ".\recomplauncher.json" -Destination "win-zip-stage\recomplauncher.json" -Force
+          Compress-Archive -Path "win-zip-stage\*" -DestinationPath "release-assets\BlueOrb-Windows-x64.zip" -Force
           Get-Item "release-assets\BlueOrb-*" | Format-List Name, Length
 
       - name: Upload Legal Standalone App Artifact
@@ -439,6 +444,7 @@ jobs:
           ls -lh release-files/
           for f in \
             "release-files/BlueOrb-Windows-x64.exe" \
+            "release-files/BlueOrb-Windows-x64.zip" \
             "release-files/BlueOrb-macOS-AppleSilicon.zip" \
             "release-files/BlueOrb-Linux-x86_64.AppImage"; do
             if [[ ! -s "$f" ]]; then
@@ -518,6 +524,7 @@ jobs:
 
           gh release create "${TAG}" \
             release-files/BlueOrb-Windows-x64.exe \
+            release-files/BlueOrb-Windows-x64.zip \
             release-files/BlueOrb-macOS-AppleSilicon.zip \
             release-files/BlueOrb-Linux-x86_64.AppImage \
             release-files/update-manifest.json \
