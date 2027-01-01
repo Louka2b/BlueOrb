@@ -23,6 +23,33 @@ Windows · macOS (Apple Silicon) · Linux & Steam Deck
 
 ---
 
+> [!IMPORTANT]
+> **This is an unofficial fork of [Louka2b/BlueOrb](https://github.com/Louka2b/BlueOrb)** with changes, not affiliated with or endorsed by its author, Nintendo, Game Freak or The Pokémon Company.
+> It adds LAN co-op for **Pokémon Alpha Sapphire (Europe, Rev 2)**. Everything below this section is the original README, and its downloads are the original BlueOrb, without these changes.
+
+## What this fork adds
+
+- **LAN co-op:** see your partner walk on your map, and fight wild Pokémon, trainers and gym leaders together in the same double battle. `F2` joins or separates battles.
+- **Characters:** play as the protagonist, Steven or N (`F3`). The models are built from your own dump with [`tools/oras-characters`](tools/oras-characters).
+- **60 / 120 / 180 FPS:** the game keeps its speed and the engine draws the pictures in between.
+- **Texture packs:** Citra / Azahar PNG packs (`.zip`, `.7z` or a folder), swapped while playing.
+- **In-game menu (`F1`, in Spanish):** graphics, textures, screens, sound, controls, co-op and quick saves.
+
+**Build:** source only, no binaries. See [`engine/README.md`](engine/README.md).
+
+**Play together** (same version on both PCs, each with their own dump):
+
+```bash
+zakuro "Alpha Sapphire.3ds" --data data --crear-sala --nombre=Ana     # opens the room
+zakuro "Alpha Sapphire.3ds" --data data --unirse --nombre=Luis        # finds it on the LAN (or --unirse=ADDRESS:PORT)
+```
+
+**Tested** with two windows on one Windows PC. Not tested yet on two separate PCs, on Linux or macOS, or through a whole playthrough. Other games and regions have no co-op. Much of this code was written with AI help (Claude).
+
+Non-commercial, like the original: see [Credits & License](#credits--license).
+
+---
+
 ## Download
 
 Install automatically via **[RecompLauncher](https://recomplauncher.com/game/blueorb)**, or download a standalone build (all recompilers and runtimes are bundled offline):

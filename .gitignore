@@ -18,3 +18,7 @@ tools/installer/target/
 .DS_Store
 .cargo/
 .rustup/
+
+/engine/*/target/
+/tools/oras-characters/*.png
+/tools/oras-characters/__pycache__/
