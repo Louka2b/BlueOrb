@@ -1090,6 +1090,9 @@ impl ApplicationHandler for PlayApp {
                         crate::blueorb_ui::UiAction::SetBorderInnerFit(pct) => {
                             presenter.set_border_inner_fit_pct(pct as f32);
                         }
+                        crate::blueorb_ui::UiAction::BorderAutoFit => {
+                            presenter.auto_fit_border();
+                        }
                         crate::blueorb_ui::UiAction::BorderAutoDownload => {
                             run_blueorb_border_cli("--border-download");
                             presenter.reload_border();

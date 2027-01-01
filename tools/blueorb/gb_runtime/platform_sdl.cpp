@@ -301,6 +301,46 @@ static void run_blueorb_border_cli(const char* verb) {
         g_sgb_border_enabled = true;
     }
 }
+
+static void save_runtime_preferences(void);
+
+static void apply_auto_fit_border(void) {
+    if (!g_renderer) {
+        return;
+    }
+    int out_w = 0, out_h = 0;
+    SDL_GetRendererOutputSize(g_renderer, &out_w, &out_h);
+    if (out_w <= 0 || out_h <= 0) {
+        return;
+    }
+    float bw = 0.0f, bh = 0.0f, iw = 0.0f, ih = 0.0f;
+    if (g_custom_border_texture && g_custom_border_w > 0 && g_custom_border_h > 0) {
+        bw = (float)g_custom_border_w;
+        bh = (float)g_custom_border_h;
+        iw = g_custom_border_iw;
+        ih = g_custom_border_ih;
+    } else if (gb_sgb_has_border()) {
+        bw = (float)GB_SGB_BORDER_WIDTH;
+        bh = (float)GB_SGB_BORDER_HEIGHT;
+        iw = (float)GB_SCREEN_WIDTH / bw;
+        ih = (float)GB_SCREEN_HEIGHT / bh;
+    } else {
+        return;
+    }
+    float sx = (float)out_w / bw;
+    float sy = (float)out_h / bh;
+    float s_fit = std::min(sx, sy);
+    float s_cover = std::max(sx, sy);
+    float s_max_game = std::min((float)out_w / (bw * iw), (float)out_h / (bh * ih));
+    float s_auto = std::min(s_cover, s_max_game);
+    if (s_fit > 0.0f && s_auto > 0.0f) {
+        float zoom = s_auto / s_fit;
+        g_border_thickness_pct = std::max(25.0f, std::min(150.0f, 100.0f / zoom));
+        g_border_inner_fit_pct = 0.0f;
+        g_sgb_border_enabled = true;
+        save_runtime_preferences();
+    }
+}
 static int g_scale = 5;
 static int g_windowed_width = GB_SCREEN_WIDTH * 5;
 static int g_windowed_height = GB_SCREEN_HEIGHT * 5;
@@ -2805,13 +2845,17 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
             }
 
             ImGui::Spacing();
-            if (ImGui::Button("Reset", ImVec2(64.0f, 24.0f))) {
+            if (ImGui::Button("Auto-Fit", ImVec2(76.0f, 24.0f))) {
+                apply_auto_fit_border();
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (ImGui::Button("Reset", ImVec2(60.0f, 24.0f))) {
                 g_border_thickness_pct = 100.0f;
                 g_border_inner_fit_pct = 0.0f;
                 save_runtime_preferences();
             }
             ImGui::SameLine(0.0f, 10.0f);
-            ImGui::TextColored(BO_TEXT_SEC, "Drag sliders to hide black edges");
+            ImGui::TextColored(BO_TEXT_SEC, "Hide black edges");
             ImGui::SameLine(bar_w - 94.0f);
             ImGui::PushStyleColor(ImGuiCol_Button, BO_SAPPHIRE);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, BO_SAPPHIRE_HV);
@@ -3174,7 +3218,11 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
                         g_border_adjust_mode = true;
                     }
                     ImGui::SameLine(0.0f, 8.0f);
-                    if (ImGui::Button("Adjust Live", ImVec2(92.0f, 22.0f))) {
+                    if (ImGui::Button("Auto-Fit", ImVec2(74.0f, 22.0f))) {
+                        apply_auto_fit_border();
+                    }
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (ImGui::Button("Adjust Live", ImVec2(88.0f, 22.0f))) {
                         g_border_adjust_mode = true;
                     }
                     ImGui::SameLine(0.0f, 6.0f);

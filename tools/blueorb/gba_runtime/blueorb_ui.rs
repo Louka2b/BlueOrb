@@ -276,6 +276,7 @@ pub enum UiAction {
     SetBorderEnabled(bool),
     SetBorderThickness(i32),
     SetBorderInnerFit(i32),
+    BorderAutoFit,
     BorderAutoDownload,
     BorderImport,
     BorderRemove,
@@ -522,12 +523,15 @@ impl BlueOrbGbaUi {
                                 });
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
-                                    if secondary_button(ui, 62.0, 24.0, "Reset", true) {
+                                    if secondary_button(ui, 74.0, 24.0, "Auto-Fit", true) {
+                                        actions.push(UiAction::BorderAutoFit);
+                                    }
+                                    if secondary_button(ui, 58.0, 24.0, "Reset", true) {
                                         actions.push(UiAction::SetBorderThickness(100));
                                         actions.push(UiAction::SetBorderInnerFit(0));
                                     }
                                     ui.label(
-                                        RichText::new("Drag sliders to hide black edges")
+                                        RichText::new("Hide black edges")
                                             .size(11.5)
                                             .color(TEXT_SECONDARY),
                                     );
@@ -910,10 +914,13 @@ impl BlueOrbGbaUi {
                     if resp.dragged() {
                         self.border_adjust_mode = true;
                     }
-                    if secondary_button(ui, 88.0, 22.0, "Adjust Live", true) {
+                    if secondary_button(ui, 72.0, 22.0, "Auto-Fit", true) {
+                        actions.push(UiAction::BorderAutoFit);
+                    }
+                    if secondary_button(ui, 84.0, 22.0, "Adjust Live", true) {
                         self.border_adjust_mode = true;
                     }
-                    if secondary_button(ui, 54.0, 22.0, "Reset", true) {
+                    if secondary_button(ui, 52.0, 22.0, "Reset", true) {
                         actions.push(UiAction::SetBorderThickness(100));
                         actions.push(UiAction::SetBorderInnerFit(0));
                     }
