@@ -569,31 +569,20 @@ impl Presenter {
         save_border_prefs(self.border_enabled, self.border_thickness_pct, self.border_inner_fit_pct);
     }
 
-    /// Computes the exact border thickness that hides outer black bars for the current
-    /// window aspect ratio without cropping the 240×160 GBA game screen.
-    pub fn auto_fit_border(&mut self) {
-        let Some(ref b) = self.border else {
-            return;
-        };
-        let (w, h) = (self.config.width.max(1) as f32, self.config.height.max(1) as f32);
-        let (bw, bh) = (b.width.max(1) as f32, b.height.max(1) as f32);
-        let sx = w / bw;
-        let sy = h / bh;
-        let s_fit = sx.min(sy);
-        let s_cover = sx.max(sy);
-        let s_max_game = (w / (bw * b.iw)).min(h / (bh * b.ih));
-        let s_auto = s_cover.min(s_max_game);
-        if s_fit > 0.0 && s_auto > 0.0 {
-            let zoom = s_auto / s_fit;
-            self.border_thickness_pct = (100.0 / zoom).clamp(25.0, 150.0);
-            self.border_inner_fit_pct = 0.0;
-            self.border_enabled = true;
-            save_border_prefs(
-                self.border_enabled,
-                self.border_thickness_pct,
-                self.border_inner_fit_pct,
-            );
-        }
+    /// Resets border zoom/fit to 100% / 0% (showing 100% of the border artwork) and
+    /// returns the border's `(width, height)` so the window can resize to its exact aspect ratio
+    /// with zero black bars.
+    pub fn auto_fit_border(&mut self) -> Option<(u32, u32)> {
+        let (bw, bh) = self.border.as_ref().map(|b| (b.width, b.height))?;
+        self.border_thickness_pct = 100.0;
+        self.border_inner_fit_pct = 0.0;
+        self.border_enabled = true;
+        save_border_prefs(
+            self.border_enabled,
+            self.border_thickness_pct,
+            self.border_inner_fit_pct,
+        );
+        Some((bw, bh))
     }
 
     pub fn reload_border(&mut self) {

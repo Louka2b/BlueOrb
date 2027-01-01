@@ -1091,7 +1091,39 @@ impl ApplicationHandler for PlayApp {
                             presenter.set_border_inner_fit_pct(pct as f32);
                         }
                         crate::blueorb_ui::UiAction::BorderAutoFit => {
-                            presenter.auto_fit_border();
+                            if let Some((bw, bh)) = presenter.auto_fit_border() {
+                                if window.fullscreen().is_none() && bw > 0 && bh > 0 {
+                                    let cur = window.inner_size();
+                                    let mut target_h = cur.height.max(360);
+                                    let mut target_w =
+                                        ((target_h as f64) * (bw as f64) / (bh as f64)).round() as u32;
+                                    if let Some(mon) = window.current_monitor() {
+                                        let msz = mon.size();
+                                        let max_w = ((msz.width as f64) * 0.94) as u32;
+                                        let max_h = ((msz.height as f64) * 0.88) as u32;
+                                        if target_w > max_w {
+                                            target_w = max_w;
+                                            target_h =
+                                                ((target_w as f64) * (bh as f64) / (bw as f64))
+                                                    .round()
+                                                    as u32;
+                                        }
+                                        if target_h > max_h {
+                                            target_h = max_h;
+                                            target_w =
+                                                ((target_h as f64) * (bw as f64) / (bh as f64))
+                                                    .round()
+                                                    as u32;
+                                        }
+                                    }
+                                    let _ = window.request_inner_size(
+                                        winit::dpi::PhysicalSize::new(
+                                            target_w.max(320),
+                                            target_h.max(240),
+                                        ),
+                                    );
+                                }
+                            }
                         }
                         crate::blueorb_ui::UiAction::BorderAutoDownload => {
                             run_blueorb_border_cli("--border-download");
