@@ -13,6 +13,8 @@ use gilrs::Button;
 use crate::pro_controller::Report;
 
 pub const VALVE_VID: u16 = 0x28DE;
+// Steam Deck built-in controller (Neptune)
+pub const STEAM_DECK_PID: u16 = 0x1205;
 // Original Steam Controller (v1)
 pub const STEAM_CONTROLLER_WIRED_PID: u16 = 0x1102;
 pub const STEAM_CONTROLLER_BLE_PID: u16 = 0x1106;
@@ -46,7 +48,8 @@ pub fn is_steam_controller_v2(vendor: Option<u16>, product: Option<u16>) -> bool
         )
 }
 
-/// Returns `true` when the HID/gamepad device is a Valve Steam Controller (2026 v2 or v1).
+/// Returns `true` when the HID/gamepad device is a Valve Steam Controller (2026 v2 or v1),
+/// or a generic Steam Input virtual pad when direct HID SteamController reports are active.
 pub fn is_steam_controller(vendor: Option<u16>, product: Option<u16>, name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     is_steam_controller_v2(vendor, product)
@@ -57,8 +60,35 @@ pub fn is_steam_controller(vendor: Option<u16>, product: Option<u16>, name: &str
             ))
         || lower.contains("steam controller")
         || lower.contains("steamcontroller")
+        || lower.contains("steam virtual")
         || lower.contains("triton")
         || lower.contains("ibex")
+        || (vendor.is_none()
+            && (lower.contains("x-box 360")
+                || lower.contains("xbox 360")
+                || lower.contains("xinput")))
+}
+
+/// Returns `true` for the Steam Deck's raw physical evdev/HID controller (`0x28DE:0x1205`),
+/// which Linux/SteamOS exposes alongside Steam Input's virtual Xbox 360 gamepad — causing
+/// every button press to fire twice if both pads are read simultaneously.
+pub fn is_steam_deck_raw_pad(vendor: Option<u16>, product: Option<u16>, name: &str) -> bool {
+    if vendor == Some(VALVE_VID) && product == Some(STEAM_DECK_PID) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.contains("steam deck")
+        || lower.contains("steamdeck")
+        || lower.contains("neptune")
+        || (lower.contains("valve software") && !lower.contains("virtual"))
+}
+
+/// Returns `true` for Steam Input's virtual XInput / Xbox 360 gamepad on SteamOS / Linux.
+pub fn is_steam_virtual_gamepad(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("steam virtual")
+        || lower.contains("microsoft x-box 360 pad")
+        || lower.contains("x-box 360 pad")
 }
 
 /// Digital button bit-table from Linux `drivers/hid/hid-steam.c`.
@@ -688,6 +718,12 @@ mod tests {
     #[test]
     fn steam_controller_ids_are_detected() {
         assert!(is_steam_controller(Some(0x28DE), Some(0x1302), ""));
+        assert!(is_steam_controller(None, None, "Steam Virtual Gamepad"));
+        assert!(is_steam_deck_raw_pad(Some(VALVE_VID), Some(STEAM_DECK_PID), ""));
+        assert!(is_steam_deck_raw_pad(None, None, "Valve Software Steam Deck Controller"));
+        assert!(is_steam_virtual_gamepad("Microsoft X-Box 360 pad"));
+        assert!(is_steam_virtual_gamepad("Steam Virtual Gamepad"));
+        assert!(!is_steam_deck_raw_pad(Some(0x045E), Some(0x02EA), "Xbox One Controller"));
         assert!(is_steam_controller(Some(0x28DE), Some(0x1303), ""));
         assert!(is_steam_controller(Some(0x28DE), Some(0x1304), ""));
         assert!(is_steam_controller(Some(0x28DE), Some(0x1102), ""));

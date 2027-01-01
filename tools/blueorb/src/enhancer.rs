@@ -1820,7 +1820,7 @@ impl Hotkeys {
         if !gsrc.contains("BLUEORB_DUALSENSE_HID_V1") {
             gsrc = gsrc.replace(
                 "// BLUEORB_CONTROLLER_UI_V1\nuse crate::pro_controller::{is_pro_controller, Controllers, Report};\nuse crate::steam_controller::{is_steam_controller, SteamControllers};",
-                "// BLUEORB_CONTROLLER_UI_V1\n// BLUEORB_DUALSENSE_HID_V1\nuse crate::pro_controller::{is_pro_controller, Controllers, Report};\nuse crate::steam_controller::{is_sony_hid_controller, is_steam_controller, SonyHidControllers, SonyHidEntry, SteamControllers};",
+                "// BLUEORB_CONTROLLER_UI_V1\n// BLUEORB_DUALSENSE_HID_V1\n// BLUEORB_STEAMDECK_DEDUP_V1\nuse crate::pro_controller::{is_pro_controller, Controllers, Report};\nuse crate::steam_controller::{is_sony_hid_controller, is_steam_controller, is_steam_deck_raw_pad, is_steam_virtual_gamepad, SonyHidControllers, SonyHidEntry, SteamControllers};",
             );
             gsrc = gsrc.replace(
                 "    steam: SteamControllers,\n    steam_held: Vec<Button>,\n    gc: crate::macos_gc::MacGameControllers,",
@@ -1828,7 +1828,7 @@ impl Hotkeys {
             );
             gsrc = gsrc.replace(
                 "fn left_out(pad: &Gamepad, reports: &[Report], steam_reports: &[Report]) -> bool {\n    (!reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!steam_reports.is_empty() && is_steam_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n}",
-                "fn left_out(pad: &Gamepad, reports: &[Report], steam_reports: &[Report], sony_reports: &[SonyHidEntry]) -> bool {\n    (!reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!steam_reports.is_empty() && is_steam_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!sony_reports.is_empty() && is_sony_hid_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n}",
+                "fn left_out(pad: &Gamepad, reports: &[Report], steam_reports: &[Report], sony_reports: &[SonyHidEntry], has_steam_virtual: bool) -> bool {\n    (!reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!steam_reports.is_empty() && is_steam_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (!sony_reports.is_empty() && is_sony_hid_controller(pad.vendor_id(), pad.product_id(), pad.name()))\n        || (has_steam_virtual && is_steam_deck_raw_pad(pad.vendor_id(), pad.product_id(), pad.name()))\n}\n\nfn gilrs_has_steam_virtual(gilrs: &Gilrs) -> bool {\n    gilrs.gamepads().any(|(_, p)| p.is_connected() && is_steam_virtual_gamepad(p.name()))\n}",
             );
             gsrc = gsrc.replace(
                 "steam: SteamControllers::new(), steam_held: Vec::new(), gc: crate::macos_gc::MacGameControllers::new()",
@@ -1859,12 +1859,28 @@ impl Hotkeys {
                 "    pub fn apply(&self, mut state: InputState) -> InputState {\n        let reports = self.pro.reports();\n        let steam_reports = self.steam.reports();\n        let sony_reports = self.sony.reports();\n        for s in &sony_reports {\n            if !self.device_allowed(&s.id) { continue; }\n            for (button, bound) in self.buttons.map() {\n                if s.report.buttons.contains(&bound) {\n                    state.buttons.set(button, true);\n                }\n            }\n            sticks(&mut state, s.report.left, s.report.right, self.deadzone);\n        }",
             );
             gsrc = gsrc.replace(
+                "        if let Some(gilrs) = &self.gilrs {\n            for (gid, pad) in gilrs.gamepads() {",
+                "        if let Some(gilrs) = &self.gilrs {\n            let has_sv = gilrs_has_steam_virtual(gilrs);\n            for (gid, pad) in gilrs.gamepads() {",
+            );
+            gsrc = gsrc.replace(
+                "        if let Some(gilrs) = &mut self.gilrs {\n            while let Some(event) = gilrs.next_event() {",
+                "        if let Some(gilrs) = &mut self.gilrs {\n            let has_sv = gilrs_has_steam_virtual(gilrs);\n            while let Some(event) = gilrs.next_event() {",
+            );
+            gsrc = gsrc.replace(
+                "            || self.gilrs.as_ref().is_some_and(|gilrs| {\n                gilrs.gamepads().any(|(_, pad)| !left_out(&pad, &reports, &steam_reports) && pad.is_pressed(button))\n            })",
+                "            || self.gilrs.as_ref().is_some_and(|gilrs| {\n                let has_sv = gilrs_has_steam_virtual(gilrs);\n                gilrs.gamepads().any(|(_, pad)| !left_out(&pad, &reports, &steam_reports, &sony_reports, has_sv) && pad.is_pressed(button))\n            })",
+            );
+            gsrc = gsrc.replace(
+                "        let Some(gilrs) = &self.gilrs else { return state };\n        for (gid, pad) in gilrs.gamepads() {",
+                "        let Some(gilrs) = &self.gilrs else { return state };\n        let has_sv = gilrs_has_steam_virtual(gilrs);\n        for (gid, pad) in gilrs.gamepads() {",
+            );
+            gsrc = gsrc.replace(
                 "left_out(&pad, &reports, &steam_reports)",
-                "left_out(&pad, &reports, &steam_reports, &sony_reports)",
+                "left_out(&pad, &reports, &steam_reports, &sony_reports, has_sv)",
             );
             gsrc = gsrc.replace(
                 "left_out(&gilrs.gamepad(event.id), &reports, &steam_reports)",
-                "left_out(&gilrs.gamepad(event.id), &reports, &steam_reports, &sony_reports)",
+                "left_out(&gilrs.gamepad(event.id), &reports, &steam_reports, &sony_reports, has_sv)",
             );
             fs::write(&gamepad_rs, gsrc).map_err(|e| e.to_string())?;
         }
@@ -4401,7 +4417,7 @@ impl Hotkeys {
             src = src.replace(two_arms, "");
             src = src.replace(
                 "                KeyCode::Escape if self.game.is_some() => {",
-                "                KeyCode::Escape if self.game.is_none() => {\n                    if self.menus.mods_open || self.menus.feedback_open || self.menus.install_loc_open || self.menus.recompile_prompt.is_some() || launcher_ui::is_any_modal_open() {\n                        return;\n                    }\n                    self.menus.settings_open = !self.menus.settings_open;\n                    return;\n                }\n                KeyCode::Escape if self.game.is_some() => {",
+                "                KeyCode::Escape if self.game.is_none() => {\n                    if self.menus.mods_open || self.menus.feedback_open || self.menus.install_loc_open || self.menus.recompile_prompt.is_some() || launcher_ui::is_any_modal_open() {\n                        return;\n                    }\n                    self.menus.settings_open = !self.menus.settings_open;\n                    return;\n                }\n                KeyCode::Escape if self.game.is_some() && !self.settings.keys.binds(KeyCode::Escape) => {",
             );
             src = src.replace(
                 "if settings.coop_enabled && (!menus.menu_open || coop_frame.room_connected || !coop_frame.peers.is_empty()) {",
@@ -4443,8 +4459,8 @@ impl Hotkeys {
                 "        self.menus.connected_controllers = self.gamepads.connected_devices();\n        let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);",
             );
             src = src.replace(
-                "        for button in self.gamepads.poll() {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((_, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                }\n                self.apply_settings();\n            } else if button == gilrs::Button::Mode && self.game.is_some() {\n                self.menus.menu_open = !self.menus.menu_open;\n                self.keyboard.release();\n            }\n        }",
-                "        let rebinding_pad_now = self.menus.rebinding_pad.is_some();\n        for button in self.gamepads.poll_with_rebind(rebinding_pad_now) {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((action_name, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                    self.menus.toast = Some((format!(\"Bound {action_name} -> {}\", gamepad::button_name(button)), Instant::now()));\n                }\n                self.apply_settings();\n            } else if button == gilrs::Button::Mode && self.game.is_some() {\n                self.menus.menu_open = !self.menus.menu_open;\n                self.keyboard.release();\n            } else if self.game.is_none() {\n                launcher_ui::handle_gamepad_button(\n                    button,\n                    &mut self.settings,\n                    &mut self.menus.settings_open,\n                    &mut self.menus.mods_open,\n                    &mut self.menus.feedback_open,\n                    &mut self.menus.install_loc_open,\n                );\n            }\n        }\n        if self.game.is_none() && !rebinding_pad_now {\n            let pad_state = self.gamepads.apply(zakuro_core::services::hid::InputState::default());\n            let modal_open = self.menus.settings_open || self.menus.mods_open || self.menus.feedback_open || self.menus.install_loc_open;\n            launcher_ui::handle_gamepad_stick(pad_state.circle_x, pad_state.circle_y, &mut self.settings, modal_open);\n        }",
+                "        for button in self.gamepads.poll() {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((_, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                }\n                self.apply_settings();\n            } else if button == gilrs::Button::Mode && self.game.is_some() && !self.settings.pad.clone().all_mut().into_iter().any(|(_, b)| *b == button) {\n                self.menus.menu_open = !self.menus.menu_open;\n                self.keyboard.release();\n            }\n        }",
+                "        let rebinding_pad_now = self.menus.rebinding_pad.is_some();\n        for button in self.gamepads.poll_with_rebind(rebinding_pad_now) {\n            if let Some(index) = self.menus.rebinding_pad.take() {\n                if let Some((action_name, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {\n                    *bound = button;\n                    self.menus.toast = Some((format!(\"Bound {action_name} -> {}\", gamepad::button_name(button)), Instant::now()));\n                }\n                self.apply_settings();\n            } else if button == gilrs::Button::Mode && self.game.is_some() && !self.settings.pad.clone().all_mut().into_iter().any(|(_, b)| *b == button) {\n                self.menus.menu_open = !self.menus.menu_open;\n                self.keyboard.release();\n            } else if self.game.is_none() {\n                launcher_ui::handle_gamepad_button(\n                    button,\n                    &mut self.settings,\n                    &mut self.menus.settings_open,\n                    &mut self.menus.mods_open,\n                    &mut self.menus.feedback_open,\n                    &mut self.menus.install_loc_open,\n                );\n            }\n        }\n        if self.game.is_none() && !rebinding_pad_now {\n            let pad_state = self.gamepads.apply(zakuro_core::services::hid::InputState::default());\n            let modal_open = self.menus.settings_open || self.menus.mods_open || self.menus.feedback_open || self.menus.install_loc_open;\n            launcher_ui::handle_gamepad_stick(pad_state.circle_x, pad_state.circle_y, &mut self.settings, modal_open);\n        }",
             );
             src = src.replace(
                 "                if let Some((_, key)) = self.settings.keys.all_mut().into_iter().nth(index) {\n                    *key = code;\n                }\n                self.apply_settings();",
