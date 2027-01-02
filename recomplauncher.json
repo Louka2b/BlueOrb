@@ -334,7 +334,7 @@
       "opens": "game"
     },
     {
-      "id": "pmd_red",
+      "id": "pmdred",
       "name": "Pokémon Mystery Dungeon: Red Rescue Team",
       "console": "gba",
       "inputs": ["rom_pmd_red"],
@@ -342,7 +342,7 @@
       "opens": "game"
     },
     {
-      "id": "pinball_rs",
+      "id": "pinballrs",
       "name": "Pokémon Pinball: Ruby & Sapphire",
       "console": "gba",
       "inputs": ["rom_pinball_rs"],
