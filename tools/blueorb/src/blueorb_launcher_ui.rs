@@ -50,6 +50,7 @@ static LAST_SEEN_COVER_GEN: AtomicU64 = AtomicU64::new(0);
 /// Tracks `(program_id, compile_start_instant, baseline_done_after_cache)` for accurate ETA even on resumed builds.
 static BUILD_ETA_STATE: OnceLock<Mutex<Option<(u64, std::time::Instant, usize)>>> = OnceLock::new();
 static BANK_FOCUSED: AtomicBool = AtomicBool::new(false);
+static SEMI_AOT_INFO_OPEN: AtomicBool = AtomicBool::new(false);
 static PENDING_GAMEPAD_ACTIONS: OnceLock<Mutex<Vec<Action>>> = OnceLock::new();
 static LAST_STICK_NAV: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
 
@@ -568,7 +569,11 @@ fn open_gb_recomp_prompt(title_id: u64, rom_path: PathBuf) {
 pub fn is_any_modal_open() -> bool {
     let game_open = game_settings_modal().lock().ok().is_some_and(|g| g.is_some());
     let gb_prompt_open = gb_recomp_modal().lock().ok().is_some_and(|g| g.is_some());
-    game_open || gb_prompt_open || crate::pokebank::is_pokebank_open() || crate::gb3d::is_gb3d_open()
+    game_open
+        || gb_prompt_open
+        || SEMI_AOT_INFO_OPEN.load(Ordering::Relaxed)
+        || crate::pokebank::is_pokebank_open()
+        || crate::gb3d::is_gb3d_open()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2312,7 +2317,17 @@ pub fn draw_multi_pokemon_launcher(
                                 let cover_tex = get_or_request_cover(ui.ctx(), icons, spec, allow_covers);
 
                                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
-                                if resp.clicked() {
+                                let semi_aot_hit = Rect::from_min_size(
+                                    Pos2::new(rect.left() + 10.0, rect.top() + 10.0),
+                                    Vec2::new(92.0, 26.0),
+                                );
+                                let clicked_semi_aot = spec.is_beta()
+                                    && resp
+                                        .interact_pointer_pos()
+                                        .is_some_and(|p| semi_aot_hit.contains(p));
+                                if resp.clicked() && clicked_semi_aot {
+                                    SEMI_AOT_INFO_OPEN.store(true, Ordering::Relaxed);
+                                } else if resp.clicked() {
                                     BANK_FOCUSED.store(false, Ordering::Relaxed);
                                     settings.selected_title_id = spec.title_id;
                                     if let Some(ref rom_path) = rom {
@@ -2460,16 +2475,21 @@ pub fn draw_multi_pokemon_launcher(
                                     } else if spec.is_beta() {
                                         let badge_rect = paint_beta_banner(&cp, cover_box);
                                         let info_tip = if fr {
-                                            "Semi-AOT : seul le BIOS (FreeBIOS ARM9/ARM7) est recompilé AOT pour le moment.\nLe code du jeu DS tourne encore via l'interpréteur nds_runner."
+                                            "Semi-AOT : seul le BIOS (FreeBIOS ARM9/ARM7) est recompilé AOT pour le moment.\nClique pour plus d'infos."
                                         } else {
-                                            "Semi-AOT: only the BIOS (FreeBIOS ARM9/ARM7) is recompiled AOT for now.\nDS game code currently runs via the nds_runner interpreter."
+                                            "Semi-AOT: only the BIOS (FreeBIOS ARM9/ARM7) is recompiled AOT for now.\nClick for more details."
                                         };
-                                        ui.interact(
-                                            badge_rect,
-                                            ui.id().with(("nds_semi_aot_info", spec.title_id)),
-                                            Sense::hover(),
-                                        )
-                                        .on_hover_text(info_tip);
+                                        let bresp = ui
+                                            .interact(
+                                                badge_rect,
+                                                ui.id().with(("nds_semi_aot_info", spec.title_id)),
+                                                Sense::click(),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(info_tip);
+                                        if bresp.clicked() {
+                                            SEMI_AOT_INFO_OPEN.store(true, Ordering::Relaxed);
+                                        }
                                     }
 
                                     ui.painter().rect_stroke(
@@ -3255,6 +3275,89 @@ pub fn draw_multi_pokemon_launcher(
                     });
             });
         });
+
+        // Semi-AOT Info Modal (opened by clicking the "SEMI-AOT (i)" badge on any DS cover)
+        if SEMI_AOT_INFO_OPEN.load(Ordering::Relaxed) {
+            let ctx = ui.ctx().clone();
+            let mut close_info = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            egui::Area::new(egui::Id::new("nds_semi_aot_scrim"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(full_rect.min)
+                .show(&ctx, |ui| {
+                    let (r, resp) = ui.allocate_exact_size(full_rect.size(), Sense::click());
+                    ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(6, 9, 16, 178));
+                    if resp.clicked() {
+                        close_info = true;
+                    }
+                });
+            egui::Area::new(egui::Id::new("nds_semi_aot_modal"))
+                .order(egui::Order::Tooltip)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(20, 24, 36, 248))
+                        .stroke(Stroke::new(1.2, Color32::from_rgba_unmultiplied(235, 146, 22, 180)))
+                        .corner_radius(CornerRadius::same(16))
+                        .inner_margin(egui::Margin::same(22))
+                        .show(ui, |ui| {
+                            ui.set_max_width(430.0);
+                            ui.horizontal(|ui| {
+                                egui::Frame::NONE
+                                    .fill(Color32::from_rgba_unmultiplied(235, 146, 22, 238))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(8, 3))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("SEMI-AOT")
+                                                .monospace()
+                                                .strong()
+                                                .size(11.0)
+                                                .color(Color32::from_rgb(18, 12, 6)),
+                                        );
+                                    });
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(if fr {
+                                        "Nintendo DS · Recompilation partielle"
+                                    } else {
+                                        "Nintendo DS · Partial Recompilation"
+                                    })
+                                    .strong()
+                                    .size(15.5)
+                                    .color(TEXT_PRIMARY),
+                                );
+                            });
+                            ui.add_space(12.0);
+                            ui.label(
+                                RichText::new(if fr {
+                                    "Pour les jeux Nintendo DS, seul le BIOS (FreeBIOS ARM9 & ARM7) est recompilé statiquement en AOT pour le moment.\n\nLe code du jeu DS tourne encore via l'interpréteur de nds_runner, contrairement aux jeux Game Boy, GBC, GBA et 3DS qui sont 100% recompilés AOT."
+                                } else {
+                                    "For Nintendo DS games, only the BIOS (FreeBIOS ARM9 & ARM7) is statically recompiled AOT for now.\n\nDS game code currently runs via the nds_runner interpreter, unlike Game Boy, GBC, GBA, and 3DS games which are 100% AOT recompiled."
+                                })
+                                .size(13.0)
+                                .color(TEXT_SECONDARY),
+                            );
+                            ui.add_space(16.0);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let btn = egui::Button::new(
+                                    RichText::new(if fr { "Compris" } else { "Got it" })
+                                        .strong()
+                                        .size(13.0)
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(30, 144, 255))
+                                .corner_radius(CornerRadius::same(10))
+                                .min_size(Vec2::new(96.0, 32.0));
+                                if ui.add(btn).clicked() {
+                                    close_info = true;
+                                }
+                            });
+                        });
+                });
+            if close_info {
+                SEMI_AOT_INFO_OPEN.store(false, Ordering::Relaxed);
+            }
+        }
 
         // Floating Toast
         if let Some((text, since)) = toast.as_ref() {
