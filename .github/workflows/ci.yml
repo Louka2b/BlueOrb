@@ -333,16 +333,21 @@ jobs:
             $env:CHERE_INVOKING = "1"
             & $msysBash -lc "pacman -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2 mingw-w64-x86_64-zlib"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $msysBash -lc "set -euo pipefail
-              export PATH=/mingw64/bin:\$PATH
-              cmake -G Ninja -S build/recomp_sdk/ndsrecomp/recompiler -B build/recomp_sdk/ndsrecomp/build-recomp -DCMAKE_BUILD_TYPE=Release
-              cmake --build build/recomp_sdk/ndsrecomp/build-recomp --target nds_recompile --parallel
-              ./build/recomp_sdk/ndsrecomp/build-recomp/nds_recompile.exe --config build/recomp_sdk/ndsrecomp/bios/freebios9.toml --bin build/recomp_sdk/ndsrecomp/third_party/freebios/drastic_bios_arm9.bin --out build/recomp_sdk/ndsrecomp/build-freebios --bank freebios_arm9
-              ./build/recomp_sdk/ndsrecomp/build-recomp/nds_recompile.exe --config build/recomp_sdk/ndsrecomp/bios/freebios7.toml --bin build/recomp_sdk/ndsrecomp/third_party/freebios/drastic_bios_arm7.bin --out build/recomp_sdk/ndsrecomp/build-freebios --bank freebios_arm7
-              cmake -G Ninja -S build/recomp_sdk/ndsrecomp/runner -B build/recomp_sdk/ndsrecomp/build-runner-rel -DCMAKE_BUILD_TYPE=Release -DNDS_RETAIL_BIOS_BANKS=OFF -DNDS_BOOTSTRAP_FIRMWARE=ON -DNDS_ENABLE_COMPUTE_RENDERER=OFF -DNDS_SDL_BACKEND=SDL2 -DNDS_GENERATED_DIR=\"\$(pwd)/build/recomp_sdk/ndsrecomp/build-freebios\" -DCMAKE_EXE_LINKER_FLAGS=\"-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic\"
-              cmake --build build/recomp_sdk/ndsrecomp/build-runner-rel --target nds_runner --parallel
-            "
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $winScript = @(
+              'set -euo pipefail',
+              'export PATH="/mingw64/bin:$PATH"',
+              'cmake -G Ninja -S build/recomp_sdk/ndsrecomp/recompiler -B build/recomp_sdk/ndsrecomp/build-recomp -DCMAKE_BUILD_TYPE=Release',
+              'cmake --build build/recomp_sdk/ndsrecomp/build-recomp --target nds_recompile --parallel',
+              './build/recomp_sdk/ndsrecomp/build-recomp/nds_recompile.exe --config build/recomp_sdk/ndsrecomp/bios/freebios9.toml --bin build/recomp_sdk/ndsrecomp/third_party/freebios/drastic_bios_arm9.bin --out build/recomp_sdk/ndsrecomp/build-freebios --bank freebios_arm9',
+              './build/recomp_sdk/ndsrecomp/build-recomp/nds_recompile.exe --config build/recomp_sdk/ndsrecomp/bios/freebios7.toml --bin build/recomp_sdk/ndsrecomp/third_party/freebios/drastic_bios_arm7.bin --out build/recomp_sdk/ndsrecomp/build-freebios --bank freebios_arm7',
+              'cmake -G Ninja -S build/recomp_sdk/ndsrecomp/runner -B build/recomp_sdk/ndsrecomp/build-runner-rel -DCMAKE_BUILD_TYPE=Release -DNDS_RETAIL_BIOS_BANKS=OFF -DNDS_BOOTSTRAP_FIRMWARE=ON -DNDS_ENABLE_COMPUTE_RENDERER=OFF -DNDS_SDL_BACKEND=SDL2 -DNDS_GENERATED_DIR="$(pwd)/build/recomp_sdk/ndsrecomp/build-freebios" -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic"',
+              'cmake --build build/recomp_sdk/ndsrecomp/build-runner-rel --target nds_runner --parallel'
+            ) -join "`n"
+            [System.IO.File]::WriteAllText("$PWD\build_nds_win.sh", $winScript)
+            & $msysBash -lc "./build_nds_win.sh"
+            $rc = $LASTEXITCODE
+            Remove-Item -Force -ErrorAction SilentlyContinue "$PWD\build_nds_win.sh"
+            if ($rc -ne 0) { exit $rc }
           } else {
             cmake -S "$ndsRepo/recompiler" -B "$ndsRepo/build-recomp" -DCMAKE_BUILD_TYPE=Release
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
