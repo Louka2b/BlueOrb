@@ -2876,8 +2876,29 @@ impl Hotkeys {
 
             let set_layout_needle = "    fn set_layout(&mut self, layout: Screens) {";
             let set_layout_rep = r#"    fn accept_rom_file(&mut self, path: PathBuf, expected_title: Option<u64>) {
-        let fallback_tid = expected_title.unwrap_or_else(|| launcher_ui::active_selected_title(&self.settings));
-        if let Some(handheld_tid) = launcher_ui::detect_handheld_rom_title(&path, fallback_tid) {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(ext.as_str(), "gb" | "gbc" | "gba" | "nds") {
+            let Some(handheld_tid) = launcher_ui::identify_handheld_rom_strict(&path) else {
+                self.menus.message = Some(
+                    "Unsupported or invalid ROM!\n\nThis file does not match any supported Pokémon Game Boy, GBC, GBA, or Nintendo DS title.".to_owned()
+                );
+                return;
+            };
+            if let Some(exp) = expected_title {
+                if exp != handheld_tid {
+                    let det_spec = launcher_ui::spec_for_title(handheld_tid);
+                    let exp_spec = launcher_ui::spec_for_title(exp);
+                    self.menus.message = Some(format!(
+                        "Wrong ROM selected!\n\nYou selected {} ({}), but the active game slot is {}.\n\nPlease pick the matching ROM or select {} first.",
+                        det_spec.full_name, det_spec.generation, exp_spec.full_name, det_spec.full_name
+                    ));
+                    return;
+                }
+            }
             let tid_hex = format!("{handheld_tid:016X}");
             self.settings.selected_title_id = handheld_tid;
             self.settings.blueorb_rom = Some(path.clone());
@@ -2896,16 +2917,24 @@ impl Hotkeys {
                     ));
                 } else {
                     self.menus.message = Some(format!(
-                        "Could not open ROM ({err_s}).\n\nPlease select a valid Pokémon ROM (.gb, .gbc, .gba, or decrypted .3ds / .cci / .cxi)."
+                        "Could not open ROM ({err_s}).\n\nPlease select a valid Pokémon ROM (.gb, .gbc, .gba, .nds, or decrypted .3ds / .cci / .cxi)."
                     ));
                 }
                 return;
             }
         };
-        let program_id = title.program_id();
-        let Some(spec) = launcher_ui::POKEMON_3DS_GAMES.iter().find(|g| g.title_id == program_id) else {
+        let raw_program_id = title.program_id();
+        let program_id = match raw_program_id {
+            launcher_ui::TITLE_PSMD_EUR | launcher_ui::TITLE_PSMD_JPN => launcher_ui::TITLE_PSMD,
+            other => other,
+        };
+        let Some(spec) = launcher_ui::POKEMON_3DS_GAMES
+            .iter()
+            .chain(launcher_ui::LAUNCHER_WIP_GAMES.iter())
+            .find(|g| g.title_id == program_id)
+        else {
             self.menus.message = Some(format!(
-                "Unsupported 3DS ROM (Title ID {program_id:016X}).\n\nBlueOrb supports Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun & Ultra Moon (.3ds)."
+                "Unsupported 3DS ROM (Title ID {raw_program_id:016X}).\n\nBlueOrb supports Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon & Super Mystery Dungeon (.3ds)."
             ));
             return;
         };
@@ -3319,6 +3348,8 @@ impl Hotkeys {
                     let _ = launcher_ui::pick_gb_rom(&mut self.settings, sel_tid);
                 } else if self.game.is_none() && launcher_ui::is_gba_gen3_title(sel_tid) {
                     let _ = launcher_ui::pick_gba_rom(&mut self.settings, sel_tid);
+                } else if self.game.is_none() && launcher_ui::is_nds_gen45_title(sel_tid) {
+                    let _ = launcher_ui::pick_nds_rom(&mut self.settings, sel_tid);
                 } else {
                     let picked = rfd::FileDialog::new()
                         .set_title("Select Decrypted Nintendo 3DS ROM (.3ds)")

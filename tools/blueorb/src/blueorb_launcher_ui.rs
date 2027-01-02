@@ -396,11 +396,39 @@ pub fn is_nds_gen45_title(title_id: u64) -> bool {
     crate::nds_recomp::is_nds_title(title_id)
 }
 
+pub fn verify_handheld_rom_for_title(path: &Path, expected_title_id: u64) -> Result<(), String> {
+    let exp_spec = spec_for_title(expected_title_id);
+    match identify_handheld_rom_strict(path) {
+        Some(detected) if detected == expected_title_id => Ok(()),
+        Some(detected) => {
+            let det_spec = spec_for_title(detected);
+            Err(format!(
+                "Wrong ROM selected!\n\nThis file is {} ({}), but the selected game is {}.\n\nPlease select a valid {} ROM.",
+                det_spec.full_name, det_spec.generation, exp_spec.full_name, exp_spec.full_name
+            ))
+        }
+        None => Err(format!(
+            "Unrecognized or invalid ROM!\n\nThe selected file does not match {} ({}).\n\nPlease select a valid, uncorrupted {} ROM.",
+            exp_spec.full_name, exp_spec.generation, exp_spec.full_name
+        )),
+    }
+}
+
 pub fn pick_gba_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
+    let exp_spec = spec_for_title(title_id);
     let path = rfd::FileDialog::new()
-        .set_title("Select Game Boy Advance Pokémon ROM (.gba)")
+        .set_title(format!("Select {} ROM (.gba)", exp_spec.full_name))
         .add_filter("Game Boy Advance ROM", &["gba", "GBA"])
         .pick_file()?;
+    if let Err(msg) = verify_handheld_rom_for_title(&path, title_id) {
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("BlueOrb — Wrong ROM")
+            .set_description(&msg)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+        return None;
+    }
     settings
         .blueorb_library_roms
         .insert(title_key(title_id), path.clone());
@@ -409,10 +437,20 @@ pub fn pick_gba_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
 }
 
 pub fn pick_nds_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
+    let exp_spec = spec_for_title(title_id);
     let path = rfd::FileDialog::new()
-        .set_title("Select Nintendo DS Pokémon ROM (.nds)")
+        .set_title(format!("Select {} ROM (.nds)", exp_spec.full_name))
         .add_filter("Nintendo DS ROM", &["nds", "NDS"])
         .pick_file()?;
+    if let Err(msg) = verify_handheld_rom_for_title(&path, title_id) {
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("BlueOrb — Wrong ROM")
+            .set_description(&msg)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+        return None;
+    }
     settings
         .blueorb_library_roms
         .insert(title_key(title_id), path.clone());
@@ -420,133 +458,132 @@ pub fn pick_nds_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Auto-detects a dropped `.gb`, `.gbc`, `.gba`, or `.nds` ROM's BlueOrb Title ID from its internal
-/// cartridge header, falling back to `fallback_selected` when the user has a compatible card selected
-/// (ideal for ROM hacks or localized/JP headers).
-pub fn detect_handheld_rom_title(path: &Path, fallback_selected: u64) -> Option<u64> {
+/// Strictly identifies a `.gb`, `.gbc`, `.gba`, or `.nds` ROM's BlueOrb Title ID from its
+/// internal cartridge header across all regions (USA/EUR/JPN/FR/DE/ES/IT/KR). Returns `None`
+/// if the file is not one of BlueOrb's supported Pokémon titles.
+pub fn identify_handheld_rom_strict(path: &Path) -> Option<u64> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())?
         .to_ascii_lowercase();
     if ext == "nds" {
-        if let Ok(mut f) = fs::File::open(path) {
-            let mut hdr = [0u8; 32];
-            if std::io::Read::read_exact(&mut f, &mut hdr).is_ok() {
-                let code = String::from_utf8_lossy(&hdr[0x0C..0x10]).to_ascii_uppercase();
-                if code.starts_with("ADA") {
-                    return Some(crate::nds_recomp::TITLE_NDS_DIAMOND);
-                }
-                if code.starts_with("APA") {
-                    return Some(crate::nds_recomp::TITLE_NDS_PEARL);
-                }
-                if code.starts_with("CPU") {
-                    return Some(crate::nds_recomp::TITLE_NDS_PLATINUM);
-                }
-                if code.starts_with("IPK") {
-                    return Some(crate::nds_recomp::TITLE_NDS_HEARTGOLD);
-                }
-                if code.starts_with("IPG") {
-                    return Some(crate::nds_recomp::TITLE_NDS_SOULSILVER);
-                }
-                if code.starts_with("IRB") {
-                    return Some(crate::nds_recomp::TITLE_NDS_BLACK);
-                }
-                if code.starts_with("IRA") {
-                    return Some(crate::nds_recomp::TITLE_NDS_WHITE);
-                }
-                if code.starts_with("IRE") {
-                    return Some(crate::nds_recomp::TITLE_NDS_BLACK2);
-                }
-                if code.starts_with("IRD") {
-                    return Some(crate::nds_recomp::TITLE_NDS_WHITE2);
-                }
-            }
+        let mut f = fs::File::open(path).ok()?;
+        let mut hdr = [0u8; 32];
+        std::io::Read::read_exact(&mut f, &mut hdr).ok()?;
+        let code = String::from_utf8_lossy(&hdr[0x0C..0x10]).to_ascii_uppercase();
+        if code.starts_with("ADA") {
+            return Some(crate::nds_recomp::TITLE_NDS_DIAMOND);
         }
-        if is_nds_gen45_title(fallback_selected) {
-            return Some(fallback_selected);
+        if code.starts_with("APA") {
+            return Some(crate::nds_recomp::TITLE_NDS_PEARL);
         }
-        return Some(crate::nds_recomp::TITLE_NDS_PLATINUM);
+        if code.starts_with("CPU") {
+            return Some(crate::nds_recomp::TITLE_NDS_PLATINUM);
+        }
+        if code.starts_with("IPK") {
+            return Some(crate::nds_recomp::TITLE_NDS_HEARTGOLD);
+        }
+        if code.starts_with("IPG") {
+            return Some(crate::nds_recomp::TITLE_NDS_SOULSILVER);
+        }
+        if code.starts_with("IRB") {
+            return Some(crate::nds_recomp::TITLE_NDS_BLACK);
+        }
+        if code.starts_with("IRA") {
+            return Some(crate::nds_recomp::TITLE_NDS_WHITE);
+        }
+        if code.starts_with("IRE") {
+            return Some(crate::nds_recomp::TITLE_NDS_BLACK2);
+        }
+        if code.starts_with("IRD") {
+            return Some(crate::nds_recomp::TITLE_NDS_WHITE2);
+        }
+        return None;
     }
     if ext == "gba" {
-        if let Ok(bytes) = fs::read(path) {
-            if bytes.len() >= 0xB0 {
-                let title = String::from_utf8_lossy(&bytes[0xA0..0xAC]).to_ascii_uppercase();
-                let code = String::from_utf8_lossy(&bytes[0xAC..0xB0]).to_ascii_uppercase();
-                if code.starts_with("AXV") || title.contains("RUBY") {
-                    return Some(0xFFFF_0003_0000_0001);
-                }
-                if code.starts_with("AXP") || title.contains("SAPP") {
-                    return Some(0xFFFF_0003_0000_0002);
-                }
-                if code.starts_with("BPR") || title.contains("FIRE") {
-                    return Some(0xFFFF_0003_0000_0003);
-                }
-                if code.starts_with("BPG") || title.contains("LEAF") {
-                    return Some(0xFFFF_0003_0000_0004);
-                }
-                if code.starts_with("BPE") || title.contains("EMER") {
-                    return Some(0xFFFF_0003_0000_0005);
-                }
-                if code.starts_with("B24") || title.contains("MYSTERY") || title.contains("DUNGEON") {
-                    return Some(0xFFFF_0099_0000_0007);
-                }
-                if code.starts_with("BPP") || title.contains("PINBALL") {
-                    return Some(0xFFFF_0099_0000_000E);
-                }
-            }
+        let mut f = fs::File::open(path).ok()?;
+        let mut hdr = [0u8; 0xB0];
+        std::io::Read::read_exact(&mut f, &mut hdr).ok()?;
+        let title = String::from_utf8_lossy(&hdr[0xA0..0xAC]).to_ascii_uppercase();
+        let code = String::from_utf8_lossy(&hdr[0xAC..0xB0]).to_ascii_uppercase();
+        if code.starts_with("AXV") || title.contains("POKEMON RUBY") {
+            return Some(0xFFFF_0003_0000_0001);
         }
-        if is_gba_gen3_title(fallback_selected) {
-            return Some(fallback_selected);
+        if code.starts_with("AXP") || title.contains("POKEMON SAPP") {
+            return Some(0xFFFF_0003_0000_0002);
         }
-        return Some(0xFFFF_0003_0000_0005);
+        if code.starts_with("BPR") || title.contains("POKEMON FIRE") {
+            return Some(0xFFFF_0003_0000_0003);
+        }
+        if code.starts_with("BPG") || title.contains("POKEMON LEAF") {
+            return Some(0xFFFF_0003_0000_0004);
+        }
+        if code.starts_with("BPE") || title.contains("POKEMON EMER") {
+            return Some(0xFFFF_0003_0000_0005);
+        }
+        if code.starts_with("B24") || (title.contains("POKE") && title.contains("DUNGEON")) {
+            return Some(0xFFFF_0099_0000_0007);
+        }
+        if code.starts_with("BPP") || (title.contains("POKE") && title.contains("PINBALL")) {
+            return Some(0xFFFF_0099_0000_000E);
+        }
+        return None;
     }
     if ext == "gb" || ext == "gbc" {
-        if let Ok(bytes) = fs::read(path) {
-            if bytes.len() >= 0x144 {
-                let title = String::from_utf8_lossy(&bytes[0x134..0x144]).to_ascii_uppercase();
-                if title.contains("POKECARD") || title.contains("TCG") || title.contains("CARD") {
-                    return Some(0xFFFF_0099_0000_000F);
-                }
-                if title.contains("CRYSTAL") || title.contains("XTAL") {
-                    return Some(0xFFFF_0002_0000_0003);
-                }
-                if title.contains("GOLD") || title.contains("_GLD") {
-                    return Some(0xFFFF_0002_0000_0001);
-                }
-                if title.contains("SILVER") || title.contains("_SLV") {
-                    return Some(0xFFFF_0002_0000_0002);
-                }
-                if title.contains("YELLOW") {
-                    return Some(0xFFFF_0001_0000_0004);
-                }
-                if title.contains("GREEN") || title.contains("MIDORI") {
-                    return Some(0xFFFF_0001_0000_0002);
-                }
-                if title.contains("BLUE") {
-                    return Some(0xFFFF_0001_0000_0003);
-                }
-                if title.contains("RED") {
-                    return Some(0xFFFF_0001_0000_0001);
-                }
-            }
+        let mut f = fs::File::open(path).ok()?;
+        let mut hdr = [0u8; 0x150];
+        std::io::Read::read_exact(&mut f, &mut hdr).ok()?;
+        let title = String::from_utf8_lossy(&hdr[0x134..0x144]).to_ascii_uppercase();
+        if title.contains("POKECARD") || title.contains("POKEMON CARD") || title.contains("POKE CARD") {
+            return Some(0xFFFF_0099_0000_000F);
         }
-        if is_gb_gen1_title(fallback_selected) {
-            return Some(fallback_selected);
+        if title.contains("CRYSTAL") || title.contains("CRISTAL") || title.contains("XTAL") {
+            return Some(0xFFFF_0002_0000_0003);
         }
-        return Some(if ext == "gbc" {
-            0xFFFF_0002_0000_0003
-        } else {
-            0xFFFF_0001_0000_0001
-        });
+        if title.contains("_GLD") || title.contains("POKEMON GOLD") || title.contains("POKEMON OR") {
+            return Some(0xFFFF_0002_0000_0001);
+        }
+        if title.contains("_SLV") || title.contains("POKEMON SILV") || title.contains("POKEMON ARG") {
+            return Some(0xFFFF_0002_0000_0002);
+        }
+        if title.contains("YELLOW") || title.contains("JAUNE") || title.contains("PIKACHU") {
+            return Some(0xFFFF_0001_0000_0004);
+        }
+        if title.contains("GREEN") || title.contains("MIDORI") || title.contains("POKEMON VERT") {
+            return Some(0xFFFF_0001_0000_0002);
+        }
+        if title.contains("BLUE") || title.contains("BLEU") {
+            return Some(0xFFFF_0001_0000_0003);
+        }
+        if title.contains("POKEMON RED") || title.contains("PM_RED") || title.contains("ROUGE") {
+            return Some(0xFFFF_0001_0000_0001);
+        }
+        return None;
     }
     None
 }
 
+/// Auto-detects a dropped `.gb`, `.gbc`, `.gba`, or `.nds` ROM's BlueOrb Title ID strictly
+/// from its internal cartridge header.
+pub fn detect_handheld_rom_title(path: &Path, _fallback_selected: u64) -> Option<u64> {
+    identify_handheld_rom_strict(path)
+}
+
 pub fn pick_gb_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
+    let exp_spec = spec_for_title(title_id);
     let path = rfd::FileDialog::new()
-        .set_title("Select Game Boy Pokémon ROM (.gb / .gbc)")
+        .set_title(format!("Select {} ROM (.gb / .gbc)", exp_spec.full_name))
         .add_filter("Game Boy ROM", &["gb", "gbc", "GB", "GBC"])
         .pick_file()?;
+    if let Err(msg) = verify_handheld_rom_for_title(&path, title_id) {
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("BlueOrb — Wrong ROM")
+            .set_description(&msg)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+        return None;
+    }
     settings
         .blueorb_library_roms
         .insert(title_key(title_id), path.clone());
