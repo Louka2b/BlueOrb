@@ -1232,62 +1232,72 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 37] = [
     },
 ];
 
-/// Chronological original release order (1996 Red/Green .. 2017 Ultra Sun/Ultra Moon).
+/// Chronological original release order across all 45 games (1996 Red/Green .. 2017 Ultra Sun/Ultra Moon).
 pub fn release_order(title_id: u64) -> u16 {
     match title_id {
-        // Gen 1 (1996–1998)
-        0xFFFF_0001_0000_0001 => 1,  // Red
-        0xFFFF_0001_0000_0002 => 2,  // Green (JP)
-        0xFFFF_0001_0000_0003 => 3,  // Blue
-        0xFFFF_0001_0000_0004 => 4,  // Yellow
-        // Gen 2 (1999–2000)
-        0xFFFF_0002_0000_0001 => 5,  // Gold
-        0xFFFF_0002_0000_0002 => 6,  // Silver
-        0xFFFF_0002_0000_0003 => 7,  // Crystal
-        // Gen 3 (2002–2004)
-        0xFFFF_0003_0000_0001 => 8,  // Ruby
-        0xFFFF_0003_0000_0002 => 9,  // Sapphire
-        0xFFFF_0003_0000_0003 => 10, // FireRed
-        0xFFFF_0003_0000_0004 => 11, // LeafGreen
-        0xFFFF_0003_0000_0005 => 12, // Emerald
-        // Gen 4 (2006–2009)
-        0xFFFF_0004_0000_0001 => 13, // Diamond
-        0xFFFF_0004_0000_0002 => 14, // Pearl
-        0xFFFF_0004_0000_0003 => 15, // Platinum
-        0xFFFF_0004_0000_0004 => 16, // HeartGold
-        0xFFFF_0004_0000_0005 => 17, // SoulSilver
-        // Gen 5 (2010–2012)
-        0xFFFF_0005_0000_0001 => 18, // Black
-        0xFFFF_0005_0000_0002 => 19, // White
-        0xFFFF_0005_0000_0003 => 20, // Black 2
-        0xFFFF_0005_0000_0004 => 21, // White 2
-        // Gen 6 (2013–2014)
-        TITLE_X => 22,
-        TITLE_Y => 23,
-        TITLE_OR => 24,
-        TITLE_AS => 25,
-        // Gen 7 (2016–2017)
-        TITLE_SUN => 26,
-        TITLE_MOON => 27,
-        TITLE_USUN => 28,
-        TITLE_UMOON => 29,
-        // Side Games (Soon)
-        0xFFFF_0099_0000_0001 => 30, // Colosseum
-        0xFFFF_0099_0000_0002 => 31, // XD: Gale of Darkness
-        0xFFFF_0099_0000_0003 => 32, // Stadium
-        0xFFFF_0099_0000_0004 => 33, // Stadium 2
-        0xFFFF_0099_0000_0005 => 34, // Snap
-        0xFFFF_0099_0000_0006 => 35, // Battle Revolution
-        0xFFFF_0099_0000_0007 => 36, // Mystery Dungeon Red
-        0xFFFF_0099_0000_0008 => 37, // Explorers of Sky
-        TITLE_PSMD | TITLE_PSMD_EUR | TITLE_PSMD_JPN => 38, // Super Mystery Dungeon
-        0xFFFF_0099_0000_000A => 39, // Ranger
-        0xFFFF_0099_0000_000B => 40, // Ranger: Shadows of Almia
-        0xFFFF_0099_0000_000C => 41, // Ranger: Guardian Signs
-        0xFFFF_0099_0000_000D => 42, // Conquest
-        0xFFFF_0099_0000_000E => 43, // Pinball R&S
-        0xFFFF_0099_0000_000F => 44, // Trading Card Game
-        0xFFFF_0099_0000_0010 => 45, // PokéPark Wii
+        // 1996
+        0xFFFF_0001_0000_0001 => 1,  // Red (Feb 1996)
+        0xFFFF_0001_0000_0002 => 2,  // Green (Feb 1996)
+        0xFFFF_0001_0000_0003 => 3,  // Blue (Oct 1996)
+        // 1998
+        0xFFFF_0001_0000_0004 => 4,  // Yellow (Sep 1998)
+        0xFFFF_0099_0000_000F => 5,  // Trading Card Game (Dec 1998)
+        // 1999
+        0xFFFF_0099_0000_0005 => 6,  // Pokémon Snap (Mar 1999)
+        0xFFFF_0099_0000_0003 => 7,  // Pokémon Stadium (Apr 1999)
+        0xFFFF_0002_0000_0001 => 8,  // Gold (Nov 1999)
+        0xFFFF_0002_0000_0002 => 9,  // Silver (Nov 1999)
+        // 2000
+        0xFFFF_0002_0000_0003 => 10, // Crystal (Dec 2000)
+        0xFFFF_0099_0000_0004 => 11, // Pokémon Stadium 2 (Dec 2000)
+        // 2002
+        0xFFFF_0003_0000_0001 => 12, // Ruby (Nov 2002)
+        0xFFFF_0003_0000_0002 => 13, // Sapphire (Nov 2002)
+        // 2003
+        0xFFFF_0099_0000_000E => 14, // Pinball: Ruby & Sapphire (Jul 2003)
+        0xFFFF_0099_0000_0001 => 15, // Pokémon Colosseum (Nov 2003)
+        // 2004
+        0xFFFF_0003_0000_0003 => 16, // FireRed (Jan 2004)
+        0xFFFF_0003_0000_0004 => 17, // LeafGreen (Jan 2004)
+        0xFFFF_0003_0000_0005 => 18, // Emerald (Sep 2004)
+        // 2005
+        0xFFFF_0099_0000_0002 => 19, // Pokémon XD: Gale of Darkness (Aug 2005)
+        0xFFFF_0099_0000_0007 => 20, // Mystery Dungeon: Red Rescue Team (Nov 2005)
+        // 2006
+        0xFFFF_0099_0000_000A => 21, // Pokémon Ranger (Mar 2006)
+        0xFFFF_0004_0000_0001 => 22, // Diamond (Sep 2006)
+        0xFFFF_0004_0000_0002 => 23, // Pearl (Sep 2006)
+        0xFFFF_0099_0000_0006 => 24, // Battle Revolution (Dec 2006)
+        // 2008
+        0xFFFF_0099_0000_000B => 25, // Ranger: Shadows of Almia (Mar 2008)
+        0xFFFF_0004_0000_0003 => 26, // Platinum (Sep 2008)
+        // 2009
+        0xFFFF_0099_0000_0008 => 27, // Mystery Dungeon: Explorers of Sky (Apr 2009)
+        0xFFFF_0004_0000_0004 => 28, // HeartGold (Sep 2009)
+        0xFFFF_0004_0000_0005 => 29, // SoulSilver (Sep 2009)
+        0xFFFF_0099_0000_0010 => 30, // PokéPark Wii (Dec 2009)
+        // 2010
+        0xFFFF_0099_0000_000C => 31, // Ranger: Guardian Signs (Mar 2010)
+        0xFFFF_0005_0000_0001 => 32, // Black (Sep 2010)
+        0xFFFF_0005_0000_0002 => 33, // White (Sep 2010)
+        // 2012
+        0xFFFF_0099_0000_000D => 34, // Pokémon Conquest (Mar 2012)
+        0xFFFF_0005_0000_0003 => 35, // Black 2 (Jun 2012)
+        0xFFFF_0005_0000_0004 => 36, // White 2 (Jun 2012)
+        // 2013
+        TITLE_X => 37,               // X (Oct 2013)
+        TITLE_Y => 38,               // Y (Oct 2013)
+        // 2014
+        TITLE_OR => 39,              // Omega Ruby (Nov 2014)
+        TITLE_AS => 40,              // Alpha Sapphire (Nov 2014)
+        // 2015
+        TITLE_PSMD | TITLE_PSMD_EUR | TITLE_PSMD_JPN => 41, // Super Mystery Dungeon (Sep 2015)
+        // 2016
+        TITLE_SUN => 42,             // Sun (Nov 2016)
+        TITLE_MOON => 43,            // Moon (Nov 2016)
+        // 2017
+        TITLE_USUN => 44,            // Ultra Sun (Nov 2017)
+        TITLE_UMOON => 45,           // Ultra Moon (Nov 2017)
         _ => 999,
     }
 }
@@ -2683,9 +2693,9 @@ pub fn draw_multi_pokemon_launcher(
                     Pos2::new(text_x, bank_rect.center().y + 8.0),
                     Align2::LEFT_CENTER,
                     if fr {
-                        "Transfère & stocke tes Pokémon sur les 20 jeux (GB · GBC · GBA · 3DS)"
+                        "Transfère & stocke tes Pokémon sur les 29 jeux (GB · GBC · GBA · DS · 3DS)"
                     } else {
-                        "Transfer & store Pokémon across all 20 titles (GB · GBC · GBA · 3DS)"
+                        "Transfer & store Pokémon across all 29 titles (GB · GBC · GBA · DS · 3DS)"
                     },
                     FontId::proportional(11.0),
                     TEXT_SECONDARY,
