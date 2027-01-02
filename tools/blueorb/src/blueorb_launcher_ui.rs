@@ -1936,10 +1936,12 @@ fn paint_bank_icon_tile(painter: &egui::Painter, rect: Rect) {
     );
 }
 
-/// Paints a sleek frosted amber "WIP" banner pill in the top-left of experimental NDS game covers.
-fn paint_beta_banner(painter: &egui::Painter, cover_rect: Rect) {
-    let badge_w = 44.0;
-    let badge_h = 18.0;
+/// Paints a sleek frosted amber "SEMI-AOT (i)" banner pill in the top-left of NDS game covers
+/// and returns its bounding rect so the caller can attach a hover tooltip explaining that
+/// only FreeBIOS is statically recompiled AOT for now.
+fn paint_beta_banner(painter: &egui::Painter, cover_rect: Rect) -> Rect {
+    let badge_w = 84.0;
+    let badge_h = 20.0;
     let badge = Rect::from_min_size(
         Pos2::new(cover_rect.left() + 7.0, cover_rect.top() + 7.0),
         Vec2::new(badge_w, badge_h),
@@ -1947,27 +1949,38 @@ fn paint_beta_banner(painter: &egui::Painter, cover_rect: Rect) {
     // Subtle drop shadow for contrast over bright boxart
     painter.rect_filled(
         badge.translate(Vec2::new(0.0, 1.5)),
-        CornerRadius::same(6),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+        CornerRadius::same(7),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 150),
     );
     painter.rect_filled(
         badge,
-        CornerRadius::same(6),
-        Color32::from_rgba_unmultiplied(235, 138, 18, 238),
+        CornerRadius::same(7),
+        Color32::from_rgba_unmultiplied(235, 146, 22, 240),
     );
     painter.rect_stroke(
         badge,
-        CornerRadius::same(6),
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 226, 150, 210)),
+        CornerRadius::same(7),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 228, 156, 215)),
         StrokeKind::Inside,
     );
     painter.text(
-        badge.center(),
-        Align2::CENTER_CENTER,
-        "WIP",
-        FontId::monospace(10.0),
+        Pos2::new(badge.left() + 7.0, badge.center().y),
+        Align2::LEFT_CENTER,
+        "SEMI-AOT",
+        FontId::monospace(9.5),
         Color32::from_rgb(18, 12, 6),
     );
+    // Crisp circular "i" icon on the right side of the pill
+    let info_c = Pos2::new(badge.right() - 10.5, badge.center().y);
+    painter.circle_filled(info_c, 6.2, Color32::from_rgba_unmultiplied(24, 16, 8, 215));
+    painter.text(
+        info_c,
+        Align2::CENTER_CENTER,
+        "i",
+        FontId::proportional(9.5),
+        Color32::from_rgb(255, 228, 156),
+    );
+    badge
 }
 
 /// Paints a sleek diagonal WIP strike-through + centered frosted WIP badge over non-ORAS titles.
@@ -2445,7 +2458,18 @@ pub fn draw_multi_pokemon_launcher(
                                     if spec.wip {
                                         paint_wip_overlay(&cp, cover_box);
                                     } else if spec.is_beta() {
-                                        paint_beta_banner(&cp, cover_box);
+                                        let badge_rect = paint_beta_banner(&cp, cover_box);
+                                        let info_tip = if fr {
+                                            "Semi-AOT : seul le BIOS (FreeBIOS ARM9/ARM7) est recompilé AOT pour le moment.\nLe code du jeu DS tourne encore via l'interpréteur nds_runner."
+                                        } else {
+                                            "Semi-AOT: only the BIOS (FreeBIOS ARM9/ARM7) is recompiled AOT for now.\nDS game code currently runs via the nds_runner interpreter."
+                                        };
+                                        ui.interact(
+                                            badge_rect,
+                                            ui.id().with(("nds_semi_aot_info", spec.title_id)),
+                                            Sense::hover(),
+                                        )
+                                        .on_hover_text(info_tip);
                                     }
 
                                     ui.painter().rect_stroke(
@@ -3011,19 +3035,19 @@ pub fn draw_multi_pokemon_launcher(
                                             let compiled = crate::nds_recomp::is_compiled_at(selected_tid, r, &dock_data_dir);
                                             if compiled {
                                                 if fr {
-                                                    format!("{}  ·  Prêt à jouer (WIP)  ·  ndsrecomp + FreeBIOS", selected_spec.generation)
+                                                    format!("{}  ·  Prêt à jouer (Semi-AOT · BIOS recompilé)", selected_spec.generation)
                                                 } else {
-                                                    format!("{}  ·  Ready to Play (WIP)  ·  ndsrecomp + FreeBIOS", selected_spec.generation)
+                                                    format!("{}  ·  Ready to Play (Semi-AOT · BIOS recompiled)", selected_spec.generation)
                                                 }
                                             } else if fr {
-                                                format!("{}  ·  ROM ajoutée (WIP)  ·  Clique sur Compiler & Jouer", selected_spec.generation)
+                                                format!("{}  ·  ROM ajoutée (Semi-AOT)  ·  Clique sur Compiler & Jouer", selected_spec.generation)
                                             } else {
-                                                format!("{}  ·  ROM Added (WIP)  ·  Click Compile & Play", selected_spec.generation)
+                                                format!("{}  ·  ROM Added (Semi-AOT)  ·  Click Compile & Play", selected_spec.generation)
                                             }
                                         } else if fr {
-                                            format!("{}  ·  WIP  ·  Dépose ou choisis ta ROM .nds", selected_spec.generation)
+                                            format!("{}  ·  Semi-AOT (seul le BIOS est recompilé)  ·  Dépose ta ROM .nds", selected_spec.generation)
                                         } else {
-                                            format!("{}  ·  WIP  ·  Drop or select your .nds ROM to play", selected_spec.generation)
+                                            format!("{}  ·  Semi-AOT (BIOS-only recompiled)  ·  Drop your .nds ROM", selected_spec.generation)
                                         }
                                     } else if selected_rom.is_some() && is_recompiled {
                                         if fr {
