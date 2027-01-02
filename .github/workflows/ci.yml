@@ -315,17 +315,26 @@ jobs:
           }
           git -C $ndsRepo checkout --force e566a986650273e310ac07446b49b777530b3336
           git -C $ndsRepo clean -fd
+          git -C $ndsRepo submodule update --init --depth 1 third_party/freebios
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C $ndsRepo apply --ignore-whitespace (Resolve-Path "tools/blueorb/nds_runtime/ndsrecomp.patch").Path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -Force "tools/blueorb/nds_runtime/blueorb_nds_hud.h" "$ndsRepo/runner/src/blueorb_nds_hud.h"
           Copy-Item -Force "tools/blueorb/nds_runtime/blueorb_nds_hud.cpp" "$ndsRepo/runner/src/blueorb_nds_hud.cpp"
 
-          # Generate BSD-2-Clause FreeBIOS ARM9/ARM7 C banks (zero copyrighted Nintendo BIOS)
-          $fbDir = "$ndsRepo/build-freebios"
-          New-Item -ItemType Directory -Force -Path $fbDir | Out-Null
-          python3 "$ndsRepo/recompiler/recomp_arm.py" "$ndsRepo/freebios/arm9/freebios9.bin" --arch armv5te --base 0xFFFF0000 --prefix freebios_arm9 --out "$fbDir/freebios_arm9.c"
+          # Build nds_recompile at CI build time ONLY to generate BSD-2-Clause FreeBIOS C banks (never distributed)
+          cmake -S "$ndsRepo/recompiler" -B "$ndsRepo/build-recomp" -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python3 "$ndsRepo/recompiler/recomp_arm.py" "$ndsRepo/freebios/arm7/freebios7.bin" --arch armv4t --base 0x00000000 --prefix freebios_arm7 --out "$fbDir/freebios_arm7.c"
+          cmake --build "$ndsRepo/build-recomp" --target nds_recompile --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $recompBin = Get-ChildItem -Path "$ndsRepo/build-recomp" -Recurse -File | Where-Object { $_.Name -eq "nds_recompile" -or $_.Name -eq "nds_recompile.exe" } | Select-Object -First 1
+          if (-not $recompBin) { throw "nds_recompile binary not found after build!" }
+
+          $fbDir = (Resolve-Path "$ndsRepo").Path + "/build-freebios"
+          New-Item -ItemType Directory -Force -Path $fbDir | Out-Null
+          & $recompBin.FullName --config "$ndsRepo/bios/freebios9.toml" --bin "$ndsRepo/third_party/freebios/drastic_bios_arm9.bin" --out $fbDir --bank freebios_arm9
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $recompBin.FullName --config "$ndsRepo/bios/freebios7.toml" --bin "$ndsRepo/third_party/freebios/drastic_bios_arm7.bin" --out $fbDir --bank freebios_arm7
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $cmakeArgs = @(
@@ -336,8 +345,7 @@ jobs:
             "-DNDS_BOOTSTRAP_FIRMWARE=ON",
             "-DNDS_ENABLE_COMPUTE_RENDERER=OFF",
             "-DNDS_SDL_BACKEND=SDL2",
-            "-DNDS_FREEBIOS_ARM9_C=$fbDir/freebios_arm9.c",
-            "-DNDS_FREEBIOS_ARM7_C=$fbDir/freebios_arm7.c"
+            "-DNDS_GENERATED_DIR=$fbDir"
           )
           if ($IsWindows -and (Test-Path "gbrecomp-pack/sdl2")) {
             $sdlRoot = (Resolve-Path "gbrecomp-pack/sdl2").Path
