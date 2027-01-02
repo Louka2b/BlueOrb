@@ -29,6 +29,8 @@ namespace {
 bool g_hud_ready = false;
 bool g_hud_open = false;
 bool g_show_fps = false;
+bool g_settings_loaded = false;
+bool g_settings_dirty = false;
 int g_active_tab = 0; // 0=Game, 1=Video, 2=Audio, 3=Controllers, 4=Cheats, 5=General
 SDL_Window* g_hud_window = nullptr;
 SDL_Renderer* g_hud_renderer = nullptr;
@@ -503,6 +505,7 @@ bool blueorb_nds_hud_process_event(const SDL_Event& event) {
             if (!g_rebind_is_pad && g_last_key_binds) {
                 g_last_key_binds[g_rebind_idx] = static_cast<int>(sc);
                 g_rebind_idx = -1;
+                g_settings_dirty = true;
                 return true;
             }
         }
@@ -512,6 +515,7 @@ bool blueorb_nds_hud_process_event(const SDL_Event& event) {
                 g_last_pad_binds[g_rebind_idx] = btn + 1;
                 if (g_last_custom_pad) *g_last_custom_pad = true;
                 g_rebind_idx = -1;
+                g_settings_dirty = true;
                 return true;
             }
         }
@@ -541,10 +545,116 @@ bool blueorb_nds_hud_process_event(const SDL_Event& event) {
     return false;
 }
 
+void save_hud_settings(const BlueOrbNdsHudOptions& opts) {
+    FILE* f = std::fopen("blueorb_nds_settings.ini", "wb");
+    if (!f) return;
+    if (opts.screen_layout) std::fprintf(f, "screen_layout=%d\n", *opts.screen_layout);
+    if (opts.swap_screens) std::fprintf(f, "swap_screens=%d\n", *opts.swap_screens ? 1 : 0);
+    if (opts.fullscreen) std::fprintf(f, "fullscreen=%d\n", *opts.fullscreen ? 1 : 0);
+    if (opts.window_scale) std::fprintf(f, "window_scale=%d\n", *opts.window_scale);
+    if (opts.screen_gap) std::fprintf(f, "screen_gap=%d\n", *opts.screen_gap ? 1 : 0);
+    if (opts.screen_gap_size) std::fprintf(f, "screen_gap_size=%d\n", *opts.screen_gap_size);
+    if (opts.tab_turbo) std::fprintf(f, "tab_turbo=%d\n", *opts.tab_turbo ? 1 : 0);
+    std::fprintf(f, "show_fps=%d\n", g_show_fps ? 1 : 0);
+    if (opts.internal_resolution) std::fprintf(f, "internal_resolution=%d\n", *opts.internal_resolution);
+    if (opts.texture_upscale) std::fprintf(f, "texture_upscale=%d\n", *opts.texture_upscale);
+    if (opts.antialiasing) std::fprintf(f, "antialiasing=%d\n", *opts.antialiasing);
+    if (opts.frame_interpolation) std::fprintf(f, "frame_interpolation=%d\n", *opts.frame_interpolation ? 1 : 0);
+    if (opts.audio_mute) std::fprintf(f, "audio_mute=%d\n", *opts.audio_mute ? 1 : 0);
+    if (opts.audio_volume) std::fprintf(f, "audio_volume=%.3f\n", *opts.audio_volume);
+    std::fprintf(f, "glyph_style=%d\n", g_glyph_style);
+    std::fprintf(f, "ctrl_profile=%d\n", g_ctrl_profile);
+    if (opts.custom_gamepad_bindings) std::fprintf(f, "custom_gamepad=%d\n", *opts.custom_gamepad_bindings ? 1 : 0);
+    if (opts.keyboard_bindings) {
+        std::fprintf(f, "keys=");
+        for (int i = 0; i < 12; ++i) std::fprintf(f, "%s%d", i ? "," : "", opts.keyboard_bindings[i]);
+        std::fprintf(f, "\n");
+    }
+    if (opts.gamepad_bindings) {
+        std::fprintf(f, "pad=");
+        for (int i = 0; i < 12; ++i) std::fprintf(f, "%s%d", i ? "," : "", opts.gamepad_bindings[i]);
+        std::fprintf(f, "\n");
+    }
+    std::fclose(f);
+}
+
+void load_hud_settings_once(const BlueOrbNdsHudOptions& opts) {
+    if (g_settings_loaded) return;
+    g_settings_loaded = true;
+    FILE* f = std::fopen("blueorb_nds_settings.ini", "rb");
+    if (!f) return;
+    bool apply_disp = false, apply_fs = false, apply_scale = false, apply_audio = false;
+    char line[256];
+    while (std::fgets(line, sizeof(line), f)) {
+        char* eq = std::strchr(line, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        const char* k = line;
+        const char* v = eq + 1;
+        if (std::strcmp(k, "screen_layout") == 0 && opts.screen_layout) {
+            *opts.screen_layout = std::clamp(std::atoi(v), 0, 5); apply_disp = true;
+        } else if (std::strcmp(k, "swap_screens") == 0 && opts.swap_screens) {
+            *opts.swap_screens = (std::atoi(v) != 0); apply_disp = true;
+        } else if (std::strcmp(k, "fullscreen") == 0 && opts.fullscreen) {
+            *opts.fullscreen = (std::atoi(v) != 0); apply_fs = true;
+        } else if (std::strcmp(k, "window_scale") == 0 && opts.window_scale) {
+            *opts.window_scale = std::clamp(std::atoi(v), 1, 5); apply_scale = true;
+        } else if (std::strcmp(k, "screen_gap") == 0 && opts.screen_gap) {
+            *opts.screen_gap = (std::atoi(v) != 0); apply_disp = true;
+        } else if (std::strcmp(k, "screen_gap_size") == 0 && opts.screen_gap_size) {
+            *opts.screen_gap_size = std::clamp(std::atoi(v), 0, 192); apply_disp = true;
+        } else if (std::strcmp(k, "tab_turbo") == 0 && opts.tab_turbo) {
+            *opts.tab_turbo = (std::atoi(v) != 0);
+        } else if (std::strcmp(k, "show_fps") == 0) {
+            g_show_fps = (std::atoi(v) != 0);
+        } else if (std::strcmp(k, "internal_resolution") == 0 && opts.internal_resolution) {
+            *opts.internal_resolution = std::clamp(std::atoi(v), 1, 6); apply_disp = true;
+        } else if (std::strcmp(k, "texture_upscale") == 0 && opts.texture_upscale) {
+            *opts.texture_upscale = std::clamp(std::atoi(v), 1, 4); apply_disp = true;
+        } else if (std::strcmp(k, "antialiasing") == 0 && opts.antialiasing) {
+            *opts.antialiasing = std::clamp(std::atoi(v), 0, 8); apply_disp = true;
+        } else if (std::strcmp(k, "frame_interpolation") == 0 && opts.frame_interpolation) {
+            *opts.frame_interpolation = (std::atoi(v) != 0); apply_disp = true;
+        } else if (std::strcmp(k, "audio_mute") == 0 && opts.audio_mute) {
+            *opts.audio_mute = (std::atoi(v) != 0); apply_audio = true;
+        } else if (std::strcmp(k, "audio_volume") == 0 && opts.audio_volume) {
+            *opts.audio_volume = std::clamp(static_cast<float>(std::atof(v)), 0.0f, 1.0f); apply_audio = true;
+        } else if (std::strcmp(k, "glyph_style") == 0) {
+            g_glyph_style = std::clamp(std::atoi(v), 0, 4);
+        } else if (std::strcmp(k, "ctrl_profile") == 0) {
+            g_ctrl_profile = std::clamp(std::atoi(v), 0, 2);
+        } else if (std::strcmp(k, "custom_gamepad") == 0 && opts.custom_gamepad_bindings) {
+            *opts.custom_gamepad_bindings = (std::atoi(v) != 0);
+        } else if (std::strcmp(k, "keys") == 0 && opts.keyboard_bindings) {
+            const char* p = v;
+            for (int i = 0; i < 12 && *p; ++i) {
+                opts.keyboard_bindings[i] = std::atoi(p);
+                p = std::strchr(p, ',');
+                if (!p) break;
+                ++p;
+            }
+        } else if (std::strcmp(k, "pad") == 0 && opts.gamepad_bindings) {
+            const char* p = v;
+            for (int i = 0; i < 12 && *p; ++i) {
+                opts.gamepad_bindings[i] = std::atoi(p);
+                p = std::strchr(p, ',');
+                if (!p) break;
+                ++p;
+            }
+        }
+    }
+    std::fclose(f);
+    if (apply_disp && opts.request_apply_display) *opts.request_apply_display = true;
+    if (apply_fs && opts.request_apply_fullscreen) *opts.request_apply_fullscreen = true;
+    if (apply_scale && opts.request_apply_scale) *opts.request_apply_scale = true;
+    if (apply_audio && opts.request_apply_audio) *opts.request_apply_audio = true;
+}
+
 void blueorb_nds_hud_render(SDL_Renderer* renderer,
                             unsigned window_index,
                             const BlueOrbNdsHudOptions& opts) {
     if (!g_hud_ready || window_index != 0 || renderer != g_hud_renderer) return;
+    load_hud_settings_once(opts);
 
     ++g_fps_frames;
     const auto now = std::chrono::steady_clock::now();
@@ -618,8 +728,8 @@ void blueorb_nds_hud_render(SDL_Renderer* renderer,
                           ImVec2((float)win_w, (float)win_h),
                           IM_COL32(6, 9, 16, 184));
 
-        const float modal_w = std::max(300.0f, std::min((float)win_w - 24.0f, 780.0f));
-        const float modal_h = std::max(300.0f, std::min((float)win_h - 24.0f, 540.0f));
+        const float modal_w = std::clamp((float)win_w * 0.84f, 340.0f, std::max(340.0f, (float)win_w - 32.0f));
+        const float modal_h = std::clamp((float)win_h * 0.86f, 320.0f, std::max(320.0f, (float)win_h - 32.0f));
         ImGui::SetNextWindowPos(ImVec2(win_w * 0.5f, win_h * 0.5f),
                                 ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(modal_w, modal_h), ImGuiCond_Always);
@@ -1180,6 +1290,32 @@ void blueorb_nds_hud_render(SDL_Renderer* renderer,
         ImGui::Spacing();
         ImGui::TextColored(kTextMuted, "FPS: %.1f   ·   Esc / Home: Resume Game", g_fps_value);
         ImGui::End();
+
+        static bool s_prev_fps = false;
+        static int s_prev_glyph = 0;
+        static int s_prev_prof = 0;
+        static bool s_prev_turbo = true;
+        const bool cur_turbo = opts.tab_turbo ? *opts.tab_turbo : true;
+        const bool any_req =
+            g_settings_dirty ||
+            (opts.request_apply_display && *opts.request_apply_display) ||
+            (opts.request_apply_fullscreen && *opts.request_apply_fullscreen) ||
+            (opts.request_apply_scale && *opts.request_apply_scale) ||
+            (opts.request_apply_audio && *opts.request_apply_audio) ||
+            (opts.request_reset_keys && *opts.request_reset_keys) ||
+            (opts.request_reset_pad && *opts.request_reset_pad) ||
+            (g_show_fps != s_prev_fps) ||
+            (g_glyph_style != s_prev_glyph) ||
+            (g_ctrl_profile != s_prev_prof) ||
+            (cur_turbo != s_prev_turbo);
+        if (any_req) {
+            g_settings_dirty = false;
+            s_prev_fps = g_show_fps;
+            s_prev_glyph = g_glyph_style;
+            s_prev_prof = g_ctrl_profile;
+            s_prev_turbo = cur_turbo;
+            save_hud_settings(opts);
+        }
     }
 
     ImGui::Render();
