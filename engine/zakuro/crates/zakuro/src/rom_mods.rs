@@ -518,7 +518,7 @@ pub fn patch_encounters_garc_gen7(garc_bytes: &[u8], is_moon_base: bool) -> Resu
     Ok(pack_garc(&archive))
 }
 
-fn read_romfs_file(title: &zakuro_fs::Title, romfs_path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_romfs_file(title: &zakuro_fs::Title, romfs_path: &str) -> Result<Vec<u8>, String> {
     let romfs = title
         .romfs
         .as_ref()

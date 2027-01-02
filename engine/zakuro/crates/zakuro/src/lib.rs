@@ -31,6 +31,7 @@ mod present;
 // BLUEORB_STEAM_CONTROLLER_V1
 mod pro_controller;
 mod steam_controller;
+mod personajes_crear;
 mod rom_mods;
 mod controller_ui;
 mod launcher_ui;
@@ -905,6 +906,10 @@ impl App {
             };
             if let Err(err) = sync_res {
                 log::warn!("mods sync skipped: {err}");
+            }
+            if let Some(Err(error)) = program_id.map(|id| personajes_crear::ensure(path, id, dir)) {
+                log::warn!("people: the characters can't be made: {error}");
+                self.menus.toast = Some(("No se pudieron crear Máximo y N, se juega con el protagonista".to_owned(), Instant::now()));
             }
         }
         if let Some(pid) = program_id {

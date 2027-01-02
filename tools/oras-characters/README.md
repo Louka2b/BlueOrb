@@ -1,5 +1,8 @@
 # Extra characters for the co-op mode
 
+**You do not need this to play.** The game now makes these models by itself on the first start
+(`engine/zakuro/crates/zakuro/src/personajes_crear.rs`). The scripts stay as the reference it was written from.
+
 These scripts read **your own** decrypted Alpha Sapphire dump (Europe, Rev 2) and build the Steven and N
 models the character picker uses. No model, texture or portrait from the game is in this repository.
 

@@ -156,7 +156,7 @@ fn paint_choice(ctx: &egui::Context, top: Rect, place: u8) {
         let card = Rect::from_min_size(at, size);
         at.x += size.x + gap;
         let picture = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)).or_else(|| {
-            let image = image::load_from_memory(PICTURES[i]).ok()?.to_rgba8();
+            let image = crate::personajes_crear::portrait(i).and_then(|made| image::load_from_memory(&made).ok()).or_else(|| image::load_from_memory(PICTURES[i]).ok())?.to_rgba8();
             let pixels = egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
             let handle = ctx.load_texture(format!("choice-{i}"), pixels, egui::TextureOptions::LINEAR);
             ctx.data_mut(|data| data.insert_temp(id, handle.clone()));

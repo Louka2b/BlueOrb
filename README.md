@@ -30,7 +30,7 @@ Windows · macOS (Apple Silicon) · Linux & Steam Deck
 ## What this fork adds
 
 - **LAN co-op:** see your partner walk on your map, and fight wild Pokémon, trainers and gym leaders together in the same double battle. `F2` joins or separates battles.
-- **Characters:** play as the protagonist, Steven or N (`F3`). The models are built from your own dump with [`tools/oras-characters`](tools/oras-characters).
+- **Characters:** play as the protagonist, Steven or N (`F3`). The game makes their models by itself from your own dump the first time you play (Alpha Sapphire, Europe, Rev 2); nothing to install or run. With any other version you play as the protagonist.
 - **60 / 120 / 180 FPS:** the game keeps its speed and the engine draws the pictures in between.
 - **Texture packs:** Citra / Azahar PNG packs (`.zip`, `.7z` or a folder), swapped while playing.
 - **In-game menu (`F1`, in Spanish):** graphics, textures, screens, sound, controls, co-op and quick saves.

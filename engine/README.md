@@ -26,6 +26,7 @@ The upstream `blueorb` scripts at the top of the repository build the original B
 - `zakuro/crates/zakuro/src/coop.rs`: the room, seeing the partner, going to them
 - `zakuro/crates/zakuro-core/src/combate.rs`: both players in the same battle
 - `zakuro/crates/zakuro-core/src/personajes.rs`: characters, and the partner as a person of the map
+- `zakuro/crates/zakuro/src/personajes_crear.rs`: makes the models and portraits of the characters from the player's own dump, on the first start
 - `zakuro/crates/zakuro/src/menu.rs`: the F1 menu
 - `zakuro/crates/zakuro/src/texturas.rs`: texture packs
 - `zakuro/crates/zakuro-gpu/src/interpolation.rs`: 60 / 120 / 180 pictures a second
