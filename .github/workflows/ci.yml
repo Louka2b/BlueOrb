@@ -347,9 +347,23 @@ jobs:
             "-DNDS_SDL_BACKEND=SDL2",
             "-DNDS_GENERATED_DIR=$fbDir"
           )
-          if ($IsWindows -and (Test-Path "gbrecomp-pack/sdl2")) {
-            $sdlRoot = (Resolve-Path "gbrecomp-pack/sdl2").Path
-            $cmakeArgs += "-DCMAKE_PREFIX_PATH=$sdlRoot"
+          if ($IsWindows) {
+            $vcpkgExe = "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe"
+            if (Test-Path $vcpkgExe) {
+              & $vcpkgExe install zlib:x64-windows-static
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $zlibPrefix = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static"
+              $cmakeArgs += "-DZLIB_ROOT=$zlibPrefix"
+              $cmakeArgs += "-DZLIB_USE_STATIC_LIBS=ON"
+              $prefixList = @($zlibPrefix)
+              if (Test-Path "gbrecomp-pack/sdl2") {
+                $prefixList += (Resolve-Path "gbrecomp-pack/sdl2").Path
+              }
+              $cmakeArgs += "-DCMAKE_PREFIX_PATH=$($prefixList -join ';')"
+            } elseif (Test-Path "gbrecomp-pack/sdl2") {
+              $sdlRoot = (Resolve-Path "gbrecomp-pack/sdl2").Path
+              $cmakeArgs += "-DCMAKE_PREFIX_PATH=$sdlRoot"
+            }
           }
           cmake @cmakeArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
