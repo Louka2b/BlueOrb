@@ -40,7 +40,7 @@ index d7e9d88..5d38802 100644
        src/dispatch_timing.cpp
        src/emu_profile.cpp
 diff --git a/runner/src/cart_backup.cpp b/runner/src/cart_backup.cpp
-index f893433..80568cb 100644
+index f893433..b746a7d 100644
 --- a/runner/src/cart_backup.cpp
 +++ b/runner/src/cart_backup.cpp
 @@ -1,5 +1,7 @@
@@ -86,59 +86,25 @@ index f893433..80568cb 100644
              return 0xFF;
          case 0xD8:
          case 0xDB: {
-@@ -155,11 +165,39 @@ void nds_cart_backup_reset_command(NdsCartBackup& chip) {
-     chip.cmd = 0;
-     chip.status = 0;
-     chip.addr = 0;
-+    chip.ir_passthrough = false;
-+    chip.ir_cmd = 0;
- }
- 
+@@ -135,8 +145,8 @@ uint8_t flash_spi_write(NdsCartBackup& chip, uint8_t val, uint32_t pos,
+                 const uint32_t length = chip.cmd == 0xD8 ? 0x10000u : 0x100u;
+                 for (uint32_t i = 0; i < length; ++i) {
+                     uint8_t& destination = chip.sram[(chip.addr + i) & mask];
+-                    if (destination != 0u) {
+-                        destination = 0u;
++                    if (destination != 0xFFu) {
++                        destination = 0xFFu;
+                         chip.dirty = true;
+                     }
+                 }
+@@ -160,6 +170,7 @@ void nds_cart_backup_reset_command(NdsCartBackup& chip) {
  uint8_t nds_cart_backup_spi_write(NdsCartBackup& chip, uint8_t value,
                                    uint32_t pos, bool last) {
      if (chip.sram.empty()) return 0;
 +
-+    // NTR-031 Infrared cartridge pass-through (Pokémon HGSS / Black / White / B2 / W2):
-+    // byte 0 == 0x00 routes the remaining bytes to the SPI Flash chip;
-+    // byte 0 == 0x08 probes the IR transceiver (returns 0xAA).
-+    static const bool ir_cart_enabled = [] {
-+        const char* v = std::getenv("BLUEORB_NDS_IR_CART");
-+        return v && v[0] == '1';
-+    }();
-+    if (ir_cart_enabled) {
-+        if (pos == 0) {
-+            chip.ir_cmd = value;
-+            chip.ir_passthrough = (value == 0x00);
-+            if (!chip.ir_passthrough) {
-+                return 0x00;
-+            }
-+            return 0x00;
-+        }
-+        if (!chip.ir_passthrough) {
-+            if (chip.ir_cmd == 0x08) {
-+                return 0xAA;
-+            }
-+            return 0x00;
-+        }
-+        pos -= 1;
-+    }
-+
      if (pos == 0) {
          switch (value) {
              case 0x04: chip.status &= ~0x02u; return 0;  // WRDI
-diff --git a/runner/src/cart_backup.h b/runner/src/cart_backup.h
-index 4ccbb75..16b4e75 100644
---- a/runner/src/cart_backup.h
-+++ b/runner/src/cart_backup.h
-@@ -14,6 +14,8 @@ struct NdsCartBackup {
-     uint8_t cmd = 0;
-     uint8_t status = 0;
-     uint32_t addr = 0;
-+    bool ir_passthrough = false;
-+    uint8_t ir_cmd = 0;
-     // Set whenever a command actually changed a byte of `sram`; the caller owns
-     // deciding when to write the image out and when to clear this.
-     bool dirty = false;
 diff --git a/runner/src/frontend.cpp b/runner/src/frontend.cpp
 index 733cb39..a53068c 100644
 --- a/runner/src/frontend.cpp

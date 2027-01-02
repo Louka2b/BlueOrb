@@ -260,17 +260,6 @@ pub fn launch_compiled(
     );
 
     let mut cmd = hidden_command(&runner);
-    if matches!(
-        title_id,
-        TITLE_NDS_HEARTGOLD
-            | TITLE_NDS_SOULSILVER
-            | TITLE_NDS_BLACK
-            | TITLE_NDS_WHITE
-            | TITLE_NDS_BLACK2
-            | TITLE_NDS_WHITE2
-    ) {
-        cmd.env("BLUEORB_NDS_IR_CART", "1");
-    }
     if !game_name.is_empty() {
         cmd.env("BLUEORB_GAME_TITLE", game_name);
     }
