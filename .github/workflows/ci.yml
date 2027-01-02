@@ -315,7 +315,7 @@ jobs:
           }
           git -C $ndsRepo checkout --force e566a986650273e310ac07446b49b777530b3336
           git -C $ndsRepo clean -fd
-          git -C $ndsRepo submodule update --init --depth 1 third_party/freebios
+          git -C $ndsRepo submodule update --init --recursive --depth 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C $ndsRepo apply --ignore-whitespace (Resolve-Path "tools/blueorb/nds_runtime/ndsrecomp.patch").Path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
