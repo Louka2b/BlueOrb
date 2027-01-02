@@ -303,6 +303,72 @@ jobs:
             chmod +x "$packDir/recomp"
           }
 
+      - name: Build & Stage Nintendo DS Runtime (nds_runner + FreeBIOS + Controllers)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ndsRepo = "build/recomp_sdk/ndsrecomp"
+          New-Item -ItemType Directory -Force -Path "build/recomp_sdk" | Out-Null
+          if (-not (Test-Path $ndsRepo)) {
+            git clone https://github.com/RetroPortingToolKit/ndsrecomp.git $ndsRepo
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          git -C $ndsRepo checkout --force e566a986650273e310ac07446b49b777530b3336
+          git -C $ndsRepo clean -fd
+          git -C $ndsRepo apply --ignore-whitespace (Resolve-Path "tools/blueorb/nds_runtime/ndsrecomp.patch").Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Force "tools/blueorb/nds_runtime/blueorb_nds_hud.h" "$ndsRepo/runner/src/blueorb_nds_hud.h"
+          Copy-Item -Force "tools/blueorb/nds_runtime/blueorb_nds_hud.cpp" "$ndsRepo/runner/src/blueorb_nds_hud.cpp"
+
+          # Generate BSD-2-Clause FreeBIOS ARM9/ARM7 C banks (zero copyrighted Nintendo BIOS)
+          $fbDir = "$ndsRepo/build-freebios"
+          New-Item -ItemType Directory -Force -Path $fbDir | Out-Null
+          python3 "$ndsRepo/recompiler/recomp_arm.py" "$ndsRepo/freebios/arm9/freebios9.bin" --arch armv5te --base 0xFFFF0000 --prefix freebios_arm9 --out "$fbDir/freebios_arm9.c"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 "$ndsRepo/recompiler/recomp_arm.py" "$ndsRepo/freebios/arm7/freebios7.bin" --arch armv4t --base 0x00000000 --prefix freebios_arm7 --out "$fbDir/freebios_arm7.c"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $cmakeArgs = @(
+            "-S", "$ndsRepo/runner",
+            "-B", "$ndsRepo/build-runner-rel",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DNDS_RETAIL_BIOS_BANKS=OFF",
+            "-DNDS_BOOTSTRAP_FIRMWARE=ON",
+            "-DNDS_ENABLE_COMPUTE_RENDERER=OFF",
+            "-DNDS_SDL_BACKEND=SDL2",
+            "-DNDS_FREEBIOS_ARM9_C=$fbDir/freebios_arm9.c",
+            "-DNDS_FREEBIOS_ARM7_C=$fbDir/freebios_arm7.c"
+          )
+          if ($IsWindows -and (Test-Path "gbrecomp-pack/sdl2")) {
+            $sdlRoot = (Resolve-Path "gbrecomp-pack/sdl2").Path
+            $cmakeArgs += "-DCMAKE_PREFIX_PATH=$sdlRoot"
+          }
+          cmake @cmakeArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$ndsRepo/build-runner-rel" --target nds_runner --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $packDir = "ndsrecomp-pack"
+          if (Test-Path $packDir) { Remove-Item -Recurse -Force $packDir }
+          New-Item -ItemType Directory -Force -Path "$packDir/controllers" | Out-Null
+          Copy-Item -Force "tools/blueorb/src/controllers/*.png" "$packDir/controllers/"
+          if (Test-Path "$ndsRepo/LICENSE-GPL") {
+            Copy-Item -Force "$ndsRepo/LICENSE-GPL" "$packDir/LICENSE-GPL"
+          }
+          if ($IsWindows) {
+            $ndsExe = Get-ChildItem -Path "$ndsRepo/build-runner-rel" -Recurse -Filter "nds_runner.exe" | Select-Object -First 1
+            if (-not $ndsExe) { throw "nds_runner.exe not found after build!" }
+            Copy-Item -Force $ndsExe.FullName "$packDir/nds_runner.exe"
+            if (Test-Path "gbrecomp-pack/sdl2/bin/SDL2.dll") {
+              Copy-Item -Force "gbrecomp-pack/sdl2/bin/SDL2.dll" "$packDir/SDL2.dll"
+            }
+          } else {
+            $ndsBin = Get-ChildItem -Path "$ndsRepo/build-runner-rel" -Recurse -File | Where-Object { $_.Name -eq "nds_runner" } | Select-Object -First 1
+            if (-not $ndsBin) { throw "nds_runner binary not found after build!" }
+            Copy-Item -Force $ndsBin.FullName "$packDir/nds_runner"
+            chmod +x "$packDir/nds_runner"
+          }
+
       - name: Build 100% Legal Zero-ROM Standalone BlueOrb GUI App
         shell: pwsh
         env:
@@ -322,6 +388,12 @@ jobs:
           mkdir -p release-assets dmg-stage zip-stage
           cp -R gbrecomp-pack "dist/BlueOrb.app/Contents/Resources/gbrecomp"
           cp -R gbarecomp-pack "dist/BlueOrb.app/Contents/Resources/gbarecomp"
+          cp -R ndsrecomp-pack "dist/BlueOrb.app/Contents/Resources/ndsrecomp"
+          codesign --remove-signature "dist/BlueOrb.app/Contents/Resources/ndsrecomp/nds_runner" 2>/dev/null || true
+          SDL2_DEP=$(otool -L "dist/BlueOrb.app/Contents/Resources/ndsrecomp/nds_runner" | awk '/libSDL2/{print $1; exit}')
+          if [ -n "$SDL2_DEP" ]; then
+            install_name_tool -change "$SDL2_DEP" "@executable_path/../gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib" "dist/BlueOrb.app/Contents/Resources/ndsrecomp/nds_runner"
+          fi
           xattr -cr "dist/BlueOrb.app"
           codesign --force --deep --sign - "dist/BlueOrb.app"
           codesign --verify --deep --strict "dist/BlueOrb.app"
@@ -337,6 +409,7 @@ jobs:
           mkdir -p release-assets BlueOrb.AppDir/usr/bin BlueOrb.AppDir/usr/lib BlueOrb.AppDir/usr/share
           cp -a gbrecomp-pack BlueOrb.AppDir/usr/share/gbrecomp
           cp -a gbarecomp-pack BlueOrb.AppDir/usr/share/gbarecomp
+          cp -a ndsrecomp-pack BlueOrb.AppDir/usr/share/ndsrecomp
           cp dist/BlueOrb/BlueOrb BlueOrb.AppDir/usr/bin/BlueOrb
           chmod +x BlueOrb.AppDir/usr/bin/BlueOrb
           # Bundle runtime-dlopen'd XKB/X11 helper libs so the AppImage runs on minimal Linux systems (AppImageHub / SteamOS)
@@ -412,6 +485,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path "win-zip-stage" | Out-Null
           Copy-Item -Path ".\dist\BlueOrb\BlueOrb.exe" -Destination "win-zip-stage\BlueOrb.exe" -Force
           Copy-Item -Path ".\recomplauncher.json" -Destination "win-zip-stage\recomplauncher.json" -Force
+          if (Test-Path "ndsrecomp-pack") {
+            Copy-Item -Recurse -Force "ndsrecomp-pack" "win-zip-stage\ndsrecomp"
+          }
           Compress-Archive -Path "win-zip-stage\*" -DestinationPath "release-assets\BlueOrb-Windows-x64.zip" -Force
           Get-Item "release-assets\BlueOrb-*" | Format-List Name, Length
 

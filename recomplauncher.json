@@ -169,33 +169,112 @@
     },
     {
       "id": "rom_ruby",
-      "label": "Pokémon Ruby ROM (.gba · Beta)",
+      "label": "Pokémon Ruby ROM (.gba)",
       "help": "Your legally dumped Pokémon Ruby (.gba) ROM.",
       "formats": [{ "type": "file", "extensions": ["gba"] }]
     },
     {
       "id": "rom_sapphire",
-      "label": "Pokémon Sapphire ROM (.gba · Beta)",
+      "label": "Pokémon Sapphire ROM (.gba)",
       "help": "Your legally dumped Pokémon Sapphire (.gba) ROM.",
       "formats": [{ "type": "file", "extensions": ["gba"] }]
     },
     {
       "id": "rom_firered",
-      "label": "Pokémon FireRed ROM (.gba · Beta)",
+      "label": "Pokémon FireRed ROM (.gba)",
       "help": "Your legally dumped Pokémon FireRed (.gba) ROM.",
       "formats": [{ "type": "file", "extensions": ["gba"] }]
     },
     {
       "id": "rom_leafgreen",
-      "label": "Pokémon LeafGreen ROM (.gba · Beta)",
+      "label": "Pokémon LeafGreen ROM (.gba)",
       "help": "Your legally dumped Pokémon LeafGreen (.gba) ROM.",
       "formats": [{ "type": "file", "extensions": ["gba"] }]
     },
     {
       "id": "rom_emerald",
-      "label": "Pokémon Emerald ROM (.gba · Beta)",
+      "label": "Pokémon Emerald ROM (.gba)",
       "help": "Your legally dumped Pokémon Emerald (.gba) ROM.",
       "formats": [{ "type": "file", "extensions": ["gba"] }]
+    },
+    {
+      "id": "rom_tcg",
+      "label": "Pokémon Trading Card Game ROM (.gbc)",
+      "help": "Your legally dumped Pokémon Trading Card Game (.gbc) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gbc", "gb"] }]
+    },
+    {
+      "id": "rom_pmd_red",
+      "label": "Pokémon Mystery Dungeon: Red Rescue Team ROM (.gba)",
+      "help": "Your legally dumped Pokémon Mystery Dungeon: Red Rescue Team (.gba) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gba"] }]
+    },
+    {
+      "id": "rom_pinball_rs",
+      "label": "Pokémon Pinball: Ruby & Sapphire ROM (.gba)",
+      "help": "Your legally dumped Pokémon Pinball: Ruby & Sapphire (.gba) ROM.",
+      "formats": [{ "type": "file", "extensions": ["gba"] }]
+    },
+    {
+      "id": "rom_psmd",
+      "label": "Pokémon Super Mystery Dungeon ROM (.3ds / .cia)",
+      "help": "Your legally dumped decrypted Pokémon Super Mystery Dungeon (.3ds or .cia) ROM.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cia", "cxi"] }],
+      "check": { "ids": ["0004000000174600", "0004000000174400", "0004000000149B00"] }
+    },
+    {
+      "id": "rom_diamond",
+      "label": "Pokémon Diamond ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon Diamond (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_pearl",
+      "label": "Pokémon Pearl ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon Pearl (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_platinum",
+      "label": "Pokémon Platinum ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon Platinum (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_heartgold",
+      "label": "Pokémon HeartGold ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon HeartGold (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_soulsilver",
+      "label": "Pokémon SoulSilver ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon SoulSilver (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_black",
+      "label": "Pokémon Black ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon Black (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_white",
+      "label": "Pokémon White ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon White (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_black2",
+      "label": "Pokémon Black 2 ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon Black 2 (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
+    },
+    {
+      "id": "rom_white2",
+      "label": "Pokémon White 2 ROM (.nds · WIP)",
+      "help": "Your legally dumped Pokémon White 2 (.nds) ROM.",
+      "formats": [{ "type": "file", "extensions": ["nds"] }]
     }
   ],
   "start": {
@@ -262,7 +341,7 @@
     },
     {
       "id": "ruby",
-      "name": "Pokémon Ruby (Beta)",
+      "name": "Pokémon Ruby",
       "console": "gba",
       "inputs": ["rom_ruby"],
       "args": ["--gba-title=FFFF000300000001", "--gba-rom={input:rom_ruby}"],
@@ -270,7 +349,7 @@
     },
     {
       "id": "sapphire",
-      "name": "Pokémon Sapphire (Beta)",
+      "name": "Pokémon Sapphire",
       "console": "gba",
       "inputs": ["rom_sapphire"],
       "args": ["--gba-title=FFFF000300000002", "--gba-rom={input:rom_sapphire}"],
@@ -278,7 +357,7 @@
     },
     {
       "id": "firered",
-      "name": "Pokémon FireRed (Beta)",
+      "name": "Pokémon FireRed",
       "console": "gba",
       "inputs": ["rom_firered"],
       "args": ["--gba-title=FFFF000300000003", "--gba-rom={input:rom_firered}"],
@@ -286,7 +365,7 @@
     },
     {
       "id": "leafgreen",
-      "name": "Pokémon LeafGreen (Beta)",
+      "name": "Pokémon LeafGreen",
       "console": "gba",
       "inputs": ["rom_leafgreen"],
       "args": ["--gba-title=FFFF000300000004", "--gba-rom={input:rom_leafgreen}"],
@@ -294,10 +373,114 @@
     },
     {
       "id": "emerald",
-      "name": "Pokémon Emerald (Beta)",
+      "name": "Pokémon Emerald",
       "console": "gba",
       "inputs": ["rom_emerald"],
       "args": ["--gba-title=FFFF000300000005", "--gba-rom={input:rom_emerald}"],
+      "opens": "game"
+    },
+    {
+      "id": "tcg",
+      "name": "Pokémon Trading Card Game",
+      "console": "gbc",
+      "inputs": ["rom_tcg"],
+      "args": ["--gb-title=FFFF00990000000F", "--gb-rom={input:rom_tcg}"],
+      "opens": "game"
+    },
+    {
+      "id": "pmd_red",
+      "name": "Pokémon Mystery Dungeon: Red Rescue Team",
+      "console": "gba",
+      "inputs": ["rom_pmd_red"],
+      "args": ["--gba-title=FFFF009900000007", "--gba-rom={input:rom_pmd_red}"],
+      "opens": "game"
+    },
+    {
+      "id": "pinball_rs",
+      "name": "Pokémon Pinball: Ruby & Sapphire",
+      "console": "gba",
+      "inputs": ["rom_pinball_rs"],
+      "args": ["--gba-title=FFFF00990000000E", "--gba-rom={input:rom_pinball_rs}"],
+      "opens": "game"
+    },
+    {
+      "id": "psmd",
+      "name": "Pokémon Super Mystery Dungeon",
+      "console": "3ds",
+      "inputs": ["rom_psmd"],
+      "args": ["{input:rom_psmd}"],
+      "opens": "game"
+    },
+    {
+      "id": "diamond",
+      "name": "Pokémon Diamond (WIP)",
+      "console": "nds",
+      "inputs": ["rom_diamond"],
+      "args": ["--nds-title=FFFF000400000001", "--nds-rom={input:rom_diamond}"],
+      "opens": "game"
+    },
+    {
+      "id": "pearl",
+      "name": "Pokémon Pearl (WIP)",
+      "console": "nds",
+      "inputs": ["rom_pearl"],
+      "args": ["--nds-title=FFFF000400000002", "--nds-rom={input:rom_pearl}"],
+      "opens": "game"
+    },
+    {
+      "id": "platinum",
+      "name": "Pokémon Platinum (WIP)",
+      "console": "nds",
+      "inputs": ["rom_platinum"],
+      "args": ["--nds-title=FFFF000400000003", "--nds-rom={input:rom_platinum}"],
+      "opens": "game"
+    },
+    {
+      "id": "heartgold",
+      "name": "Pokémon HeartGold (WIP)",
+      "console": "nds",
+      "inputs": ["rom_heartgold"],
+      "args": ["--nds-title=FFFF000400000004", "--nds-rom={input:rom_heartgold}"],
+      "opens": "game"
+    },
+    {
+      "id": "soulsilver",
+      "name": "Pokémon SoulSilver (WIP)",
+      "console": "nds",
+      "inputs": ["rom_soulsilver"],
+      "args": ["--nds-title=FFFF000400000005", "--nds-rom={input:rom_soulsilver}"],
+      "opens": "game"
+    },
+    {
+      "id": "black",
+      "name": "Pokémon Black (WIP)",
+      "console": "nds",
+      "inputs": ["rom_black"],
+      "args": ["--nds-title=FFFF000500000001", "--nds-rom={input:rom_black}"],
+      "opens": "game"
+    },
+    {
+      "id": "white",
+      "name": "Pokémon White (WIP)",
+      "console": "nds",
+      "inputs": ["rom_white"],
+      "args": ["--nds-title=FFFF000500000002", "--nds-rom={input:rom_white}"],
+      "opens": "game"
+    },
+    {
+      "id": "black2",
+      "name": "Pokémon Black 2 (WIP)",
+      "console": "nds",
+      "inputs": ["rom_black2"],
+      "args": ["--nds-title=FFFF000500000003", "--nds-rom={input:rom_black2}"],
+      "opens": "game"
+    },
+    {
+      "id": "white2",
+      "name": "Pokémon White 2 (WIP)",
+      "console": "nds",
+      "inputs": ["rom_white2"],
+      "args": ["--nds-title=FFFF000500000004", "--nds-rom={input:rom_white2}"],
       "opens": "game"
     },
     {

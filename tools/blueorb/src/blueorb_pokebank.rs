@@ -45,7 +45,20 @@ pub const TITLE_GBA_SAPPHIRE: u64 = 0xFFFF_0003_0000_0002;
 pub const TITLE_GBA_FIRERED: u64 = 0xFFFF_0003_0000_0003;
 pub const TITLE_GBA_LEAFGREEN: u64 = 0xFFFF_0003_0000_0004;
 pub const TITLE_GBA_EMERALD: u64 = 0xFFFF_0003_0000_0005;
+pub const TITLE_NDS_DIAMOND: u64 = 0xFFFF_0004_0000_0001;
+pub const TITLE_NDS_PEARL: u64 = 0xFFFF_0004_0000_0002;
+pub const TITLE_NDS_PLATINUM: u64 = 0xFFFF_0004_0000_0003;
+pub const TITLE_NDS_HEARTGOLD: u64 = 0xFFFF_0004_0000_0004;
+pub const TITLE_NDS_SOULSILVER: u64 = 0xFFFF_0004_0000_0005;
+pub const TITLE_NDS_BLACK: u64 = 0xFFFF_0005_0000_0001;
+pub const TITLE_NDS_WHITE: u64 = 0xFFFF_0005_0000_0002;
+pub const TITLE_NDS_BLACK2: u64 = 0xFFFF_0005_0000_0003;
+pub const TITLE_NDS_WHITE2: u64 = 0xFFFF_0005_0000_0004;
 pub const GEN3_BOX_COUNT: usize = 14;
+pub const GEN4_BOX_COUNT: usize = 18;
+pub const GEN5_BOX_COUNT: usize = 24;
+const GEN45_SAV_SIZE: usize = 0x80000;
+const GEN45_PK_BOX_SIZE: usize = 136;
 const GEN3_SAV_SIZE: usize = 0x20000;
 const GEN3_SECTION_SIZE: usize = 0x1000;
 const GEN3_SLOT_SECTIONS: usize = 14;
@@ -96,7 +109,7 @@ const BLOCK_POS: [[usize; 4]; 24] = [
     [1, 2, 3, 0], [1, 3, 2, 0], [2, 1, 3, 0], [3, 1, 2, 0], [2, 3, 1, 0], [3, 2, 1, 0],
 ];
 
-const SUPPORTED_BANK_TITLES: [u64; 20] = [
+const SUPPORTED_BANK_TITLES: [u64; 29] = [
     TITLE_AS,
     TITLE_OR,
     TITLE_X,
@@ -105,6 +118,15 @@ const SUPPORTED_BANK_TITLES: [u64; 20] = [
     TITLE_MOON,
     TITLE_USUN,
     TITLE_UMOON,
+    TITLE_NDS_DIAMOND,
+    TITLE_NDS_PEARL,
+    TITLE_NDS_PLATINUM,
+    TITLE_NDS_HEARTGOLD,
+    TITLE_NDS_SOULSILVER,
+    TITLE_NDS_BLACK,
+    TITLE_NDS_WHITE,
+    TITLE_NDS_BLACK2,
+    TITLE_NDS_WHITE2,
     TITLE_GBA_RUBY,
     TITLE_GBA_SAPPHIRE,
     TITLE_GBA_FIRERED,
@@ -142,6 +164,31 @@ fn is_gen3_title(title_id: u64) -> bool {
 }
 
 #[inline]
+fn is_gen4_title(title_id: u64) -> bool {
+    matches!(
+        title_id,
+        TITLE_NDS_DIAMOND
+            | TITLE_NDS_PEARL
+            | TITLE_NDS_PLATINUM
+            | TITLE_NDS_HEARTGOLD
+            | TITLE_NDS_SOULSILVER
+    )
+}
+
+#[inline]
+fn is_gen5_title(title_id: u64) -> bool {
+    matches!(
+        title_id,
+        TITLE_NDS_BLACK | TITLE_NDS_WHITE | TITLE_NDS_BLACK2 | TITLE_NDS_WHITE2
+    )
+}
+
+#[inline]
+fn is_nds_title(title_id: u64) -> bool {
+    is_gen4_title(title_id) || is_gen5_title(title_id)
+}
+
+#[inline]
 fn is_gb_title(title_id: u64) -> bool {
     is_gen1_title(title_id) || is_gen2_title(title_id)
 }
@@ -176,6 +223,10 @@ fn box_count_for_title(title_id: u64) -> usize {
         GEN2_BOX_COUNT
     } else if is_gen3_title(title_id) {
         GEN3_BOX_COUNT
+    } else if is_gen4_title(title_id) {
+        GEN4_BOX_COUNT
+    } else if is_gen5_title(title_id) {
+        GEN5_BOX_COUNT
     } else if is_gen7_title(title_id) {
         GEN7_BOX_COUNT
     } else {
@@ -866,6 +917,22 @@ pub fn check_transfer_conflicts(dec: &[u8; PK6_STORED_SIZE], target_title_id: u6
     // Gen 3 (Ruby/Sapphire/FireRed/LeafGreen/Emerald) only supports #001..#386
     if is_gen3_title(target_title_id) {
         if species > 386 {
+            conflicts.push(TransferConflict::IncompatibleSpecies { species });
+        }
+        return conflicts;
+    }
+
+    // Gen 4 (Diamond/Pearl/Platinum/HeartGold/SoulSilver) only supports #001..#493
+    if is_gen4_title(target_title_id) {
+        if species > 493 {
+            conflicts.push(TransferConflict::IncompatibleSpecies { species });
+        }
+        return conflicts;
+    }
+
+    // Gen 5 (Black/White/Black 2/White 2) only supports #001..#649
+    if is_gen5_title(target_title_id) {
+        if species > 649 {
             conflicts.push(TransferConflict::IncompatibleSpecies { species });
         }
         return conflicts;
@@ -1644,6 +1711,16 @@ pub fn write_gen2_pc_boxes(
 // Gen 3 (GBA: Ruby, Sapphire, FireRed, LeafGreen, Emerald) 128 KB .sav & PK3 Engine
 // ---------------------------------------------------------------------------
 
+/// Gen 3 (`PK3`) 48-byte substructure permutation table indexed by `PID % 24` (`GAEM..MEAG`).
+/// Each entry maps physical slot `0..4` -> logical substructure (`0=Growth, 1=Attacks, 2=EVs, 3=Misc`).
+/// NOTE: Gen 3's permutation order differs from Gen 4–7's `BLOCK_POS` table!
+const GEN3_BLOCK_ORDER: [[usize; 4]; 24] = [
+    [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1],
+    [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0],
+    [2, 0, 1, 3], [2, 0, 3, 1], [2, 1, 0, 3], [2, 1, 3, 0], [2, 3, 0, 1], [2, 3, 1, 0],
+    [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0],
+];
+
 /// Maps Gen 3 internal Hoenn species indices (277..=411) to National Dex IDs (252..=386).
 const GEN3_HOENN_TO_NAT: [u16; 135] = [
     252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269,
@@ -1847,7 +1924,7 @@ fn pk3_to_pk6(raw: &[u8; GEN3_PK3_BOX_SIZE]) -> Option<[u8; PK6_STORED_SIZE]> {
         return None;
     }
 
-    let order = BLOCK_POS[(pid % 24) as usize];
+    let order = GEN3_BLOCK_ORDER[(pid % 24) as usize];
     let mut sub = [[0u8; 12]; 4];
     for (phys_pos, &sub_kind) in order.iter().enumerate() {
         sub[sub_kind].copy_from_slice(&dec48[phys_pos * 12..(phys_pos + 1) * 12]);
@@ -1991,8 +2068,8 @@ fn pk6_to_pk3(pk6: &[u8; PK6_STORED_SIZE]) -> Result<[u8; GEN3_PK3_BOX_SIZE], St
     let iv32 = read_u32(pk6, 0x74) & 0x3FFF_FFFF;
     sub[3][4..8].copy_from_slice(&iv32.to_le_bytes());
 
-    // Shuffle into 48 bytes according to PID % 24
-    let order = BLOCK_POS[(pid % 24) as usize];
+    // Shuffle into 48 bytes according to Gen 3 PID % 24 (GAEM..MEAG)
+    let order = GEN3_BLOCK_ORDER[(pid % 24) as usize];
     let mut dec48 = [0u8; 48];
     for (phys_pos, &sub_kind) in order.iter().enumerate() {
         dec48[phys_pos * 12..(phys_pos + 1) * 12].copy_from_slice(&sub[sub_kind]);
@@ -2045,6 +2122,32 @@ pub fn read_gen3_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED
     Ok(slots)
 }
 
+pub fn read_gen3_box_names(save_path: &Path) -> Vec<String> {
+    let Ok(bytes) = fs::read(save_path) else {
+        return Vec::new();
+    };
+    let Ok(secs) = locate_gen3_active_sections(&bytes) else {
+        return Vec::new();
+    };
+    let mut pc_buf = Vec::with_capacity(8 * 3968 + 2000);
+    for sec_id in 5..=13 {
+        let off = secs[sec_id];
+        let len = gen3_section_data_len(sec_id as u16);
+        pc_buf.extend_from_slice(&bytes[off..off + len]);
+    }
+    let names_off = 4 + GEN3_BOX_COUNT * SLOTS_PER_BOX * GEN3_PK3_BOX_SIZE;
+    let mut names = Vec::with_capacity(GEN3_BOX_COUNT);
+    for b in 0..GEN3_BOX_COUNT {
+        let start = names_off + b * 9;
+        if start + 9 <= pc_buf.len() {
+            names.push(gen3_decode_str(&pc_buf[start..start + 9]));
+        } else {
+            names.push(String::new());
+        }
+    }
+    names
+}
+
 pub fn write_gen3_pc_boxes(
     save_path: &Path,
     slots: &[Option<[u8; PK6_STORED_SIZE]>],
@@ -2056,7 +2159,8 @@ pub fn write_gen3_pc_boxes(
         return Err("Invalid Gen 3 PC slot count.".to_owned());
     }
 
-    // Read existing PC buffer to preserve current_box, box names, and box wallpapers
+    // Read existing PC buffer to preserve current_box, box names, box wallpapers,
+    // and untouched 80-byte Pokémon slots bit-for-bit.
     let mut pc_buf = Vec::with_capacity(8 * 3968 + 2000);
     for sec_id in 5..=13 {
         let off = secs[sec_id];
@@ -2066,6 +2170,11 @@ pub fn write_gen3_pc_boxes(
 
     for (idx, slot) in slots.iter().enumerate() {
         let start = 4 + idx * GEN3_PK3_BOX_SIZE;
+        let mut existing_raw = [0u8; GEN3_PK3_BOX_SIZE];
+        existing_raw.copy_from_slice(&pc_buf[start..start + GEN3_PK3_BOX_SIZE]);
+        if pk3_to_pk6(&existing_raw) == *slot {
+            continue;
+        }
         match slot {
             Some(pk6) => {
                 let raw = pk6_to_pk3(pk6)?;
@@ -2101,7 +2210,605 @@ pub fn write_gen3_pc_boxes(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Gen 4 (DP / Pt / HGSS) & Gen 5 (BW / B2W2) Nintendo DS 512 KiB .sav Support
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+struct Gen4Layout {
+    storage_off: usize,
+    storage_size: usize,
+    footer_size: usize,
+    box_start: usize,
+    box_stride: usize,
+    box_names_off: usize,
+}
+
+const GEN4_DP_LAYOUT: Gen4Layout = Gen4Layout {
+    storage_off: 0x0C100,
+    storage_size: 0x121E0,
+    footer_size: 0x14,
+    box_start: 4,
+    box_stride: SLOTS_PER_BOX * GEN45_PK_BOX_SIZE, // 0x0FF0
+    box_names_off: 0x11F44,
+};
+
+const GEN4_PT_LAYOUT: Gen4Layout = Gen4Layout {
+    storage_off: 0x0CF2C,
+    storage_size: 0x121E4,
+    footer_size: 0x14,
+    box_start: 4,
+    box_stride: SLOTS_PER_BOX * GEN45_PK_BOX_SIZE, // 0x0FF0
+    box_names_off: 0x11F44,
+};
+
+const GEN4_HGSS_LAYOUT: Gen4Layout = Gen4Layout {
+    storage_off: 0x0F700,
+    storage_size: 0x12310,
+    footer_size: 0x10,
+    box_start: 0,
+    box_stride: 0x1000, // 0x0FF0 + 0x10 padding per box
+    box_names_off: 0x12008,
+};
+
+#[derive(Clone, Copy, Debug)]
+enum NdsSaveKind {
+    Gen4(Gen4Layout),
+    Gen5 { chk_off: usize, chk_len: usize, chk_crc_off: usize },
+}
+
+fn detect_nds_save_kind(save_path: &Path) -> Option<NdsSaveKind> {
+    let s = save_path.to_string_lossy().to_ascii_uppercase();
+    if s.contains("FFFF000400000001") || s.contains("FFFF000400000002") {
+        Some(NdsSaveKind::Gen4(GEN4_DP_LAYOUT))
+    } else if s.contains("FFFF000400000003") {
+        Some(NdsSaveKind::Gen4(GEN4_PT_LAYOUT))
+    } else if s.contains("FFFF000400000004") || s.contains("FFFF000400000005") {
+        Some(NdsSaveKind::Gen4(GEN4_HGSS_LAYOUT))
+    } else if s.contains("FFFF000500000001") || s.contains("FFFF000500000002") {
+        Some(NdsSaveKind::Gen5 {
+            chk_off: 0x23F00,
+            chk_len: 0x008C,
+            chk_crc_off: 0x23F9A,
+        })
+    } else if s.contains("FFFF000500000003") || s.contains("FFFF000500000004") {
+        Some(NdsSaveKind::Gen5 {
+            chk_off: 0x25F00,
+            chk_len: 0x0094,
+            chk_crc_off: 0x25FA2,
+        })
+    } else {
+        None
+    }
+}
+
+fn gen4_decode_str(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    let mut off = 0;
+    while off + 2 <= bytes.len() {
+        let code = read_u16(bytes, off);
+        off += 2;
+        if code == 0xFFFF || code == 0x0000 {
+            break;
+        }
+        let ch = match code {
+            0x01DE => ' ',
+            0x0121..=0x012A => (b'0' + (code - 0x0121) as u8) as char,
+            0x012B..=0x0144 => (b'A' + (code - 0x012B) as u8) as char,
+            0x0145..=0x015E => (b'a' + (code - 0x0145) as u8) as char,
+            0x01AB => '!',
+            0x01AC => '?',
+            0x01AD => '.',
+            0x01AE => ',',
+            0x01B0 => '/',
+            0x01B4 => '\'',
+            0x01B8 => '-',
+            _ => ' ',
+        };
+        out.push(ch);
+    }
+    out.trim().to_owned()
+}
+
+fn gen4_encode_str(s: &str, out: &mut [u8]) {
+    let words = out.len() / 2;
+    for i in 0..words {
+        write_u16(out, i * 2, 0xFFFF);
+    }
+    let mut written = 0usize;
+    for ch in s.chars().take(words.saturating_sub(1)) {
+        let code: u16 = match ch {
+            ' ' => 0x01DE,
+            '0'..='9' => 0x0121 + (ch as u16 - '0' as u16),
+            'A'..='Z' => 0x012B + (ch as u16 - 'A' as u16),
+            'a'..='z' => 0x0145 + (ch as u16 - 'a' as u16),
+            '!' => 0x01AB,
+            '?' => 0x01AC,
+            '.' => 0x01AD,
+            ',' => 0x01AE,
+            '/' => 0x01B0,
+            '\'' => 0x01B4,
+            '-' => 0x01B8,
+            _ => 0x01DE,
+        };
+        write_u16(out, written * 2, code);
+        written += 1;
+    }
+    if written < words {
+        write_u16(out, written * 2, 0xFFFF);
+    }
+}
+
+fn gen5_decode_str(bytes: &[u8]) -> String {
+    let mut u16s = Vec::with_capacity(bytes.len() / 2);
+    let mut off = 0;
+    while off + 2 <= bytes.len() {
+        let ch = read_u16(bytes, off);
+        off += 2;
+        if ch == 0xFFFF || ch == 0x0000 {
+            break;
+        }
+        u16s.push(ch);
+    }
+    String::from_utf16_lossy(&u16s).trim().to_owned()
+}
+
+fn gen5_encode_str(s: &str, out: &mut [u8]) {
+    let words = out.len() / 2;
+    for i in 0..words {
+        write_u16(out, i * 2, 0xFFFF);
+    }
+    let mut written = 0usize;
+    for ch in s.encode_utf16().take(words.saturating_sub(1)) {
+        write_u16(out, written * 2, ch);
+        written += 1;
+    }
+    if written < words {
+        write_u16(out, written * 2, 0xFFFF);
+    }
+}
+
+fn pk45_checksum(dec: &[u8; GEN45_PK_BOX_SIZE]) -> u16 {
+    let mut sum = 0u16;
+    let mut off = 8;
+    while off < GEN45_PK_BOX_SIZE {
+        sum = sum.wrapping_add(read_u16(dec, off));
+        off += 2;
+    }
+    sum
+}
+
+/// Decrypts a 136-byte stored Gen 4 (`PK4`) or Gen 5 (`PK5`) Pokémon and converts it to `PK6`.
+fn pk45_to_pk6(raw: &[u8; GEN45_PK_BOX_SIZE], is_gen5: bool) -> Option<[u8; PK6_STORED_SIZE]> {
+    let pid = read_u32(raw, 0x00);
+    let stored_csum = read_u16(raw, 0x06);
+    if pid == 0 && stored_csum == 0 {
+        return None;
+    }
+
+    // Decrypt 0x08..0x88 with LCRNG seeded by checksum
+    let mut buf = *raw;
+    let mut seed = stored_csum as u32;
+    let mut off = 8;
+    while off < GEN45_PK_BOX_SIZE {
+        seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x0000_6073);
+        let v = read_u16(&buf, off) ^ ((seed >> 16) as u16);
+        write_u16(&mut buf, off, v);
+        off += 2;
+    }
+
+    // Unshuffle four 32-byte blocks using BLOCK_POS[((pid >> 13) & 31) % 24]
+    let sv = (((pid >> 13) & 31) % 24) as usize;
+    let order = BLOCK_POS[sv];
+    let mut dec = [0u8; GEN45_PK_BOX_SIZE];
+    dec[0..8].copy_from_slice(&buf[0..8]);
+    for i in 0..4 {
+        let src = 8 + order[i] * 32;
+        let dst = 8 + i * 32;
+        dec[dst..dst + 32].copy_from_slice(&buf[src..src + 32]);
+    }
+
+    if pk45_checksum(&dec) != stored_csum {
+        return None;
+    }
+
+    let max_species = if is_gen5 { 649u16 } else { 493u16 };
+    let species = read_u16(&dec, 0x08);
+    if species == 0 || species > max_species {
+        return None;
+    }
+
+    let exp = read_u32(&dec, 0x10);
+    let mut pk6 = [0u8; PK6_STORED_SIZE];
+    pk6[0x00..0x04].copy_from_slice(&pid.to_le_bytes()); // EC = PID
+    write_u16(&mut pk6, 0x08, species);
+    write_u16(&mut pk6, 0x0A, read_u16(&dec, 0x0A)); // Held item
+    write_u16(&mut pk6, 0x0C, read_u16(&dec, 0x0C)); // TID
+    write_u16(&mut pk6, 0x0E, read_u16(&dec, 0x0E)); // SID
+    pk6[0x10..0x14].copy_from_slice(&exp.to_le_bytes());
+    pk6[0x14] = dec[0x15]; // Ability
+    pk6[0x18..0x1C].copy_from_slice(&pid.to_le_bytes());
+    pk6[0x1C] = if is_gen5 { dec[0x41] % 25 } else { (pid % 25) as u8 };
+    pk6[0x1D] = dec[0x40]; // Fateful / gender / form
+    pk6[0x1E..0x24].copy_from_slice(&dec[0x18..0x1E]); // EVs (HP/Atk/Def/Spe/SpA/SpD)
+    pk6[0xCA] = dec[0x14]; // Friendship
+    pk6[0xDC] = if dec[0x83] > 0 { dec[0x83] } else { 4 }; // Poké Ball
+    pk6[0xDD] = gen3_estimate_level(exp);
+    pk6[0xDF] = if dec[0x5F] > 0 { dec[0x5F] } else if is_gen5 { 21 } else { 10 };
+    pk6[0xE3] = dec[0x17].clamp(1, 8);
+
+    // Moves & PP
+    for i in 0..4 {
+        write_u16(&mut pk6, 0x5A + i * 2, read_u16(&dec, 0x28 + i * 2));
+        pk6[0x62 + i] = dec[0x30 + i];
+    }
+
+    // IVs (same 30-bit packing + egg/nick flags)
+    pk6[0x74..0x78].copy_from_slice(&dec[0x38..0x3C]);
+
+    let nick = if is_gen5 {
+        gen5_decode_str(&dec[0x48..0x5E])
+    } else {
+        gen4_decode_str(&dec[0x48..0x5E])
+    };
+    let nick_final = if nick.is_empty() {
+        format!("POKEMON #{species:03}")
+    } else {
+        nick
+    };
+    gen3_write_utf16(&mut pk6, 0x40, 12, &nick_final);
+
+    let ot = if is_gen5 {
+        gen5_decode_str(&dec[0x68..0x78])
+    } else {
+        gen4_decode_str(&dec[0x68..0x78])
+    };
+    gen3_write_utf16(&mut pk6, 0xB0, 12, if ot.is_empty() { "TRAINER" } else { &ot });
+
+    let csum = pk6_checksum(&pk6);
+    write_u16(&mut pk6, 0x06, csum);
+    Some(pk6)
+}
+
+/// Converts a `PK6` into an encrypted 136-byte stored Gen 4 (`PK4`) or Gen 5 (`PK5`).
+fn pk6_to_pk45(pk6: &[u8; PK6_STORED_SIZE], is_gen5: bool) -> Result<[u8; GEN45_PK_BOX_SIZE], String> {
+    let species = read_u16(pk6, 0x08);
+    let max_species = if is_gen5 { 649u16 } else { 493u16 };
+    if species == 0 || species > max_species {
+        return Err(format!(
+            "Species #{species} is not supported in Gen {} DS games (only #001–#{max_species}).",
+            if is_gen5 { 5 } else { 4 }
+        ));
+    }
+
+    let mut pid = read_u32(pk6, 0x18);
+    if pid == 0 {
+        pid = read_u32(pk6, 0x00);
+    }
+    if pid == 0 {
+        pid = 0x2468_ACE1 ^ ((species as u32) << 8);
+    }
+
+    let mut dec = [0u8; GEN45_PK_BOX_SIZE];
+    dec[0x00..0x04].copy_from_slice(&pid.to_le_bytes());
+    write_u16(&mut dec, 0x08, species);
+    write_u16(&mut dec, 0x0A, 0); // Clear held item across gens
+    write_u16(&mut dec, 0x0C, read_u16(pk6, 0x0C));
+    write_u16(&mut dec, 0x0E, read_u16(pk6, 0x0E));
+    let exp = read_u32(pk6, 0x10).max((pk6[0xDD].max(1) as u32).pow(3));
+    dec[0x10..0x14].copy_from_slice(&exp.to_le_bytes());
+    dec[0x14] = pk6[0xCA]; // Friendship
+    let max_ability = if is_gen5 { 164u8 } else { 123u8 };
+    dec[0x15] = if pk6[0x14] <= max_ability { pk6[0x14] } else { 0 };
+    dec[0x17] = pk6[0xE3].clamp(1, 8);
+    dec[0x18..0x1E].copy_from_slice(&pk6[0x1E..0x24]); // EVs
+
+    let max_move = if is_gen5 { 559u16 } else { 467u16 };
+    let mut mv_cnt = 0usize;
+    for i in 0..4 {
+        let mv = read_u16(pk6, 0x5A + i * 2);
+        if mv > 0 && mv <= max_move {
+            write_u16(&mut dec, 0x28 + mv_cnt * 2, mv);
+            dec[0x30 + mv_cnt] = pk6[0x62 + i].max(5);
+            mv_cnt += 1;
+        }
+    }
+    if mv_cnt == 0 {
+        write_u16(&mut dec, 0x28, 33); // Tackle fallback
+        dec[0x30] = 35;
+    }
+
+    dec[0x38..0x3C].copy_from_slice(&pk6[0x74..0x78]);
+    dec[0x40] = pk6[0x1D];
+    if is_gen5 {
+        dec[0x41] = pk6[0x1C] % 25;
+    }
+
+    let nick = gen3_read_utf16(pk6, 0x40, 12);
+    let nick_clean = if nick.is_empty() {
+        format!("PKMN{species:03}")
+    } else {
+        nick
+    };
+    if is_gen5 {
+        gen5_encode_str(&nick_clean, &mut dec[0x48..0x5E]);
+    } else {
+        gen4_encode_str(&nick_clean, &mut dec[0x48..0x5E]);
+    }
+
+    dec[0x5F] = if is_gen5 { 21 } else { 10 }; // Black / Diamond origin
+    let ot = gen3_read_utf16(pk6, 0xB0, 12);
+    let ot_clean = if ot.is_empty() { "BLUEORB" } else { &ot };
+    if is_gen5 {
+        gen5_encode_str(ot_clean, &mut dec[0x68..0x78]);
+    } else {
+        gen4_encode_str(ot_clean, &mut dec[0x68..0x78]);
+    }
+
+    dec[0x83] = pk6[0xDC].clamp(1, 16);
+    dec[0x84] = pk6[0xDD].clamp(1, 100);
+
+    let csum = pk45_checksum(&dec);
+    write_u16(&mut dec, 0x06, csum);
+
+    // Shuffle blocks (inverse of decrypt) and encrypt with LCRNG(csum)
+    let sv = (((pid >> 13) & 31) % 24) as usize;
+    let order = BLOCK_POS[sv];
+    let mut shuf = [0u8; GEN45_PK_BOX_SIZE];
+    shuf[0..8].copy_from_slice(&dec[0..8]);
+    for i in 0..4 {
+        let src = 8 + i * 32;
+        let dst = 8 + order[i] * 32;
+        shuf[dst..dst + 32].copy_from_slice(&dec[src..src + 32]);
+    }
+
+    let mut seed = csum as u32;
+    let mut off = 8;
+    while off < GEN45_PK_BOX_SIZE {
+        seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x0000_6073);
+        let v = read_u16(&shuf, off) ^ ((seed >> 16) as u16);
+        write_u16(&mut shuf, off, v);
+        off += 2;
+    }
+    Ok(shuf)
+}
+
+fn locate_gen4_active_storage(bytes: &[u8], layout: Gen4Layout) -> Result<usize, String> {
+    if bytes.len() < GEN45_SAV_SIZE {
+        return Err("Nintendo DS save file is smaller than 512 KB.".to_owned());
+    }
+    let mut best: Option<(u32, usize)> = None;
+    for half in 0..2 {
+        let base = half * 0x40000 + layout.storage_off;
+        let end = base + layout.storage_size;
+        if end > bytes.len() {
+            continue;
+        }
+        let data_end = end - layout.footer_size;
+        let stored_crc = read_u16(bytes, end - 2);
+        let calc_crc = crc16_ccitt(&bytes[base..data_end]);
+        if stored_crc == calc_crc {
+            let save_count = read_u32(bytes, data_end);
+            let take = match best {
+                None => true,
+                Some((prev, _)) => save_count >= prev,
+            };
+            if take {
+                best = Some((save_count, base));
+            }
+        }
+    }
+    best.map(|(_, off)| off)
+        .ok_or_else(|| "No valid Gen 4 PC Storage block found in this DS .sav file.".to_owned())
+}
+
+fn read_gen4_pc_boxes(
+    save_path: &Path,
+    layout: Gen4Layout,
+) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
+    let bytes = fs::read(save_path).map_err(|e| format!("Failed reading DS save: {e}"))?;
+    let base = locate_gen4_active_storage(&bytes, layout)?;
+    let mut slots = vec![None; GEN4_BOX_COUNT * SLOTS_PER_BOX];
+    for b in 0..GEN4_BOX_COUNT {
+        let box_off = base + layout.box_start + b * layout.box_stride;
+        for s in 0..SLOTS_PER_BOX {
+            let off = box_off + s * GEN45_PK_BOX_SIZE;
+            let mut raw = [0u8; GEN45_PK_BOX_SIZE];
+            raw.copy_from_slice(&bytes[off..off + GEN45_PK_BOX_SIZE]);
+            slots[b * SLOTS_PER_BOX + s] = pk45_to_pk6(&raw, false);
+        }
+    }
+    Ok(slots)
+}
+
+fn read_gen4_box_names(save_path: &Path, layout: Gen4Layout) -> Vec<String> {
+    let Ok(bytes) = fs::read(save_path) else {
+        return Vec::new();
+    };
+    let Ok(base) = locate_gen4_active_storage(&bytes, layout) else {
+        return Vec::new();
+    };
+    let mut names = Vec::with_capacity(GEN4_BOX_COUNT);
+    for b in 0..GEN4_BOX_COUNT {
+        let off = base + layout.box_names_off + b * 40;
+        if off + 40 <= bytes.len() {
+            names.push(gen4_decode_str(&bytes[off..off + 40]));
+        } else {
+            names.push(String::new());
+        }
+    }
+    names
+}
+
+fn write_gen4_pc_boxes(
+    save_path: &Path,
+    layout: Gen4Layout,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) -> Result<(), String> {
+    if slots.len() != GEN4_BOX_COUNT * SLOTS_PER_BOX {
+        return Err("Invalid Gen 4 PC slot count.".to_owned());
+    }
+    let mut bytes = fs::read(save_path).map_err(|e| format!("Failed reading DS save: {e}"))?;
+    let base = locate_gen4_active_storage(&bytes, layout)?;
+    let end = base + layout.storage_size;
+    let data_end = end - layout.footer_size;
+
+    for b in 0..GEN4_BOX_COUNT {
+        let box_off = base + layout.box_start + b * layout.box_stride;
+        for s in 0..SLOTS_PER_BOX {
+            let off = box_off + s * GEN45_PK_BOX_SIZE;
+            let mut existing = [0u8; GEN45_PK_BOX_SIZE];
+            existing.copy_from_slice(&bytes[off..off + GEN45_PK_BOX_SIZE]);
+            let want = &slots[b * SLOTS_PER_BOX + s];
+            if pk45_to_pk6(&existing, false) == *want {
+                continue;
+            }
+            match want {
+                Some(pk6) => {
+                    let raw = pk6_to_pk45(pk6, false)?;
+                    bytes[off..off + GEN45_PK_BOX_SIZE].copy_from_slice(&raw);
+                }
+                None => {
+                    bytes[off..off + GEN45_PK_BOX_SIZE].fill(0);
+                }
+            }
+        }
+    }
+
+    let crc = crc16_ccitt(&bytes[base..data_end]);
+    write_u16(&mut bytes, end - 2, crc);
+
+    let backup = save_path.with_extension("bank.bak");
+    if !backup.exists() {
+        let _ = fs::copy(save_path, &backup);
+    }
+    let tmp = save_path.with_extension("sav.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Failed writing DS temp save: {e}"))?;
+    if fs::rename(&tmp, save_path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(save_path, &bytes).map_err(|e| format!("Failed replacing DS save: {e}"))?;
+    }
+    Ok(())
+}
+
+pub fn read_gen5_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
+    let bytes = fs::read(save_path).map_err(|e| format!("Failed reading DS save: {e}"))?;
+    if bytes.len() < GEN45_SAV_SIZE {
+        return Err("Nintendo DS save file is smaller than 512 KB.".to_owned());
+    }
+    let mut slots = vec![None; GEN5_BOX_COUNT * SLOTS_PER_BOX];
+    for b in 0..GEN5_BOX_COUNT {
+        let box_off = 0x00400 + b * 0x1000;
+        for s in 0..SLOTS_PER_BOX {
+            let off = box_off + s * GEN45_PK_BOX_SIZE;
+            let mut raw = [0u8; GEN45_PK_BOX_SIZE];
+            raw.copy_from_slice(&bytes[off..off + GEN45_PK_BOX_SIZE]);
+            slots[b * SLOTS_PER_BOX + s] = pk45_to_pk6(&raw, true);
+        }
+    }
+    Ok(slots)
+}
+
+pub fn read_gen5_box_names(save_path: &Path) -> Vec<String> {
+    let Ok(bytes) = fs::read(save_path) else {
+        return Vec::new();
+    };
+    if bytes.len() < 0x00400 {
+        return Vec::new();
+    }
+    let mut names = Vec::with_capacity(GEN5_BOX_COUNT);
+    for b in 0..GEN5_BOX_COUNT {
+        let off = 0x00004 + b * 40;
+        if off + 40 <= 0x003E0 {
+            names.push(gen5_decode_str(&bytes[off..off + 40]));
+        } else {
+            names.push(String::new());
+        }
+    }
+    names
+}
+
+pub fn write_gen5_pc_boxes(
+    save_path: &Path,
+    chk_off: usize,
+    chk_len: usize,
+    chk_crc_off: usize,
+    slots: &[Option<[u8; PK6_STORED_SIZE]>],
+) -> Result<(), String> {
+    if slots.len() != GEN5_BOX_COUNT * SLOTS_PER_BOX {
+        return Err("Invalid Gen 5 PC slot count.".to_owned());
+    }
+    let mut bytes = fs::read(save_path).map_err(|e| format!("Failed reading DS save: {e}"))?;
+    if bytes.len() < GEN45_SAV_SIZE {
+        return Err("Nintendo DS save file is smaller than 512 KB.".to_owned());
+    }
+
+    for b in 0..GEN5_BOX_COUNT {
+        let box_off = 0x00400 + b * 0x1000;
+        let mut modified = false;
+        for s in 0..SLOTS_PER_BOX {
+            let off = box_off + s * GEN45_PK_BOX_SIZE;
+            let mut existing = [0u8; GEN45_PK_BOX_SIZE];
+            existing.copy_from_slice(&bytes[off..off + GEN45_PK_BOX_SIZE]);
+            let want = &slots[b * SLOTS_PER_BOX + s];
+            if pk45_to_pk6(&existing, true) == *want {
+                continue;
+            }
+            modified = true;
+            match want {
+                Some(pk6) => {
+                    let raw = pk6_to_pk45(pk6, true)?;
+                    bytes[off..off + GEN45_PK_BOX_SIZE].copy_from_slice(&raw);
+                }
+                None => {
+                    bytes[off..off + GEN45_PK_BOX_SIZE].fill(0);
+                }
+            }
+        }
+        if modified {
+            let box_crc = crc16_ccitt(&bytes[box_off..box_off + 0x0FF0]);
+            write_u16(&mut bytes, box_off + 0x0FF2, box_crc);
+            write_u16(&mut bytes, chk_off + 2 + b * 2, box_crc);
+        }
+    }
+
+    // Recompute master Checksum Block CRC-16-CCITT
+    let master_crc = crc16_ccitt(&bytes[chk_off..chk_off + chk_len]);
+    write_u16(&mut bytes, chk_crc_off, master_crc);
+
+    let backup = save_path.with_extension("bank.bak");
+    if !backup.exists() {
+        let _ = fs::copy(save_path, &backup);
+    }
+    let tmp = save_path.with_extension("sav.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Failed writing DS temp save: {e}"))?;
+    if fs::rename(&tmp, save_path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(save_path, &bytes).map_err(|e| format!("Failed replacing DS save: {e}"))?;
+    }
+    Ok(())
+}
+
 pub fn save_path_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
+    if is_nds_title(title_id) {
+        let dir = data_dir
+            .join("user")
+            .join("nds_saves")
+            .join(format!("{title_id:016X}"));
+        let preferred = dir.join(format!("nds_{title_id:016X}.sav"));
+        if preferred.is_file() {
+            return preferred;
+        }
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+                    return p;
+                }
+            }
+        }
+        return preferred;
+    }
     if is_gen3_title(title_id) {
         let dir = data_dir
             .join("user")
@@ -2148,6 +2855,12 @@ pub fn save_path_for_title(data_dir: &Path, title_id: u64) -> PathBuf {
 
 pub fn read_game_pc_boxes(save_path: &Path) -> Result<Vec<Option<[u8; PK6_STORED_SIZE]>>, String> {
     if save_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+        if let Some(nds) = detect_nds_save_kind(save_path) {
+            return match nds {
+                NdsSaveKind::Gen4(layout) => read_gen4_pc_boxes(save_path, layout),
+                NdsSaveKind::Gen5 { .. } => read_gen5_pc_boxes(save_path),
+            };
+        }
         let bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
         let s = save_path.to_string_lossy().to_ascii_uppercase();
         if s.contains("FFFF00030000000") || bytes.len() >= 0x1C000 {
@@ -2177,6 +2890,14 @@ pub fn write_game_pc_boxes(
     slots: &[Option<[u8; PK6_STORED_SIZE]>],
 ) -> Result<(), String> {
     if save_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+        if let Some(nds) = detect_nds_save_kind(save_path) {
+            return match nds {
+                NdsSaveKind::Gen4(layout) => write_gen4_pc_boxes(save_path, layout, slots),
+                NdsSaveKind::Gen5 { chk_off, chk_len, chk_crc_off } => {
+                    write_gen5_pc_boxes(save_path, chk_off, chk_len, chk_crc_off, slots)
+                }
+            };
+        }
         let bytes = fs::read(save_path).map_err(|e| format!("Failed reading save: {e}"))?;
         let s = save_path.to_string_lossy().to_ascii_uppercase();
         if s.contains("FFFF00030000000") || bytes.len() >= 0x1C000 {
@@ -2746,6 +3467,7 @@ struct BankUiState {
     game_box: usize,
     bank_box: usize,
     game_slots: Option<Vec<Option<[u8; PK6_STORED_SIZE]>>>,
+    game_box_names: Vec<String>,
     game_err: Option<String>,
     bank_slots: Vec<Option<[u8; PK6_STORED_SIZE]>>,
     selected_game_slot: Option<usize>,
@@ -2766,6 +3488,7 @@ impl Default for BankUiState {
             game_box: 0,
             bank_box: 0,
             game_slots: None,
+            game_box_names: Vec::new(),
             game_err: None,
             bank_slots: Vec::new(),
             selected_game_slot: None,
@@ -2855,16 +3578,28 @@ fn reload_selected_game(st: &mut BankUiState, data_dir: &Path) {
     let sp = save_path_for_title(data_dir, st.selected_game);
     if !sp.is_file() {
         st.game_slots = None;
+        st.game_box_names.clear();
         st.game_err = Some("__NO_SAVE__".to_owned());
         return;
     }
     match read_game_pc_boxes(&sp) {
         Ok(slots) => {
             st.game_slots = Some(slots);
+            st.game_box_names = if is_gen3_title(st.selected_game) {
+                read_gen3_box_names(&sp)
+            } else if let Some(nds) = detect_nds_save_kind(&sp) {
+                match nds {
+                    NdsSaveKind::Gen4(layout) => read_gen4_box_names(&sp, layout),
+                    NdsSaveKind::Gen5 { .. } => read_gen5_box_names(&sp),
+                }
+            } else {
+                Vec::new()
+            };
             st.game_err = None;
         }
         Err(err) => {
             st.game_slots = None;
+            st.game_box_names.clear();
             st.game_err = Some(err);
         }
     }
@@ -3000,19 +3735,21 @@ pub fn draw_pokebank_modal(
                             ui.set_min_width((cw - 22.0).max(200.0));
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 5.0;
-                                let filters: [(u8, &str); 6] = [
+                                let filters: [(u8, &str); 8] = [
                                     (0, if fr { "Tous" } else { "All" }),
                                     (1, "Gen 1 · GB"),
                                     (2, "Gen 2 · GBC"),
                                     (3, "Gen 3 · GBA"),
+                                    (4, "Gen 4 · DS"),
+                                    (5, "Gen 5 · DS"),
                                     (6, "Gen 6 · 3DS"),
                                     (7, "Gen 7 · 3DS"),
                                 ];
                                 for (code, label) in filters {
                                     let active = st.game_filter_gen == code;
-                                    let is_gba_tab = code == 3;
+                                    let is_wip_tab = code == 4 || code == 5;
                                     let fill = if active {
-                                        if is_gba_tab {
+                                        if is_wip_tab {
                                             Color32::from_rgb(218, 128, 22)
                                         } else {
                                             Color32::from_rgb(30, 126, 242)
@@ -3022,7 +3759,7 @@ pub fn draw_pokebank_modal(
                                     };
                                     let txt_col = if active {
                                         Color32::WHITE
-                                    } else if is_gba_tab {
+                                    } else if is_wip_tab {
                                         Color32::from_rgb(255, 206, 124)
                                     } else {
                                         TEXT_SECONDARY
@@ -3087,7 +3824,9 @@ pub fn draw_pokebank_modal(
                                     1 => is_gen1_title(tid),
                                     2 => is_gen2_title(tid),
                                     3 => is_gen3_title(tid),
-                                    6 => !is_gb_title(tid) && !is_gen3_title(tid) && !is_gen7_title(tid),
+                                    4 => is_gen4_title(tid),
+                                    5 => is_gen5_title(tid),
+                                    6 => !is_gb_title(tid) && !is_gen3_title(tid) && !is_nds_title(tid) && !is_gen7_title(tid),
                                     7 => is_gen7_title(tid),
                                     _ => true,
                                 })
@@ -3118,7 +3857,7 @@ pub fn draw_pokebank_modal(
                                             for (tid, has_save) in visible {
                                                 let spec = spec_for_title(tid);
                                                 let selected = st.selected_game == tid;
-                                                let is_beta = is_gen3_title(tid);
+                                                let is_beta = is_nds_title(tid);
                                                 let card_size = Vec2::new(146.0, 44.0);
                                                 let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
                                                 let hovered = resp.hovered();
@@ -3187,7 +3926,7 @@ pub fn draw_pokebank_modal(
                                                     ui.painter().text(
                                                         bpill.center(),
                                                         Align2::CENTER_CENTER,
-                                                        "BETA",
+                                                        "WIP",
                                                         FontId::monospace(7.5),
                                                         Color32::from_rgb(18, 12, 6),
                                                     );
@@ -3233,6 +3972,27 @@ pub fn draw_pokebank_modal(
                             st.game_box = 0;
                             reload_selected_game(&mut st, data_dir);
                         }
+                    }
+
+                    if is_nds_title(st.selected_game) {
+                        ui.add_space(6.0);
+                        egui::Frame::NONE
+                            .fill(Color32::from_rgb(64, 44, 14))
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(235, 162, 42)))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                ui.set_width((cw - 22.0).max(200.0));
+                                ui.label(
+                                    RichText::new(if fr {
+                                        "⚠ Nintendo DS (WIP) : la Pokémon Bank n'est pas encore entièrement testée sur les jeux DS (Gen 4 & Gen 5). Fais attention et garde une copie de ta sauvegarde .sav avant tout transfert (une sauvegarde auto .bank.bak est créée)."
+                                    } else {
+                                        "⚠ Nintendo DS (WIP): Pokémon Bank is not yet thoroughly tested for DS games (Gen 4 & Gen 5). Please be careful and keep a backup of your .sav file before transferring (an automatic .bank.bak backup is created)."
+                                    })
+                                    .size(11.3)
+                                    .color(Color32::from_rgb(255, 224, 152)),
+                                );
+                            });
                     }
 
                     // Status banner
@@ -3291,15 +4051,30 @@ pub fn draw_pokebank_modal(
                                         st.game_box += 1;
                                         st.selected_game_slot = None;
                                     }
-                                    ui.label(
-                                        RichText::new(if fr {
+                                    let box_custom_name = st
+                                        .game_box_names
+                                        .get(st.game_box)
+                                        .map(|s| s.trim())
+                                        .filter(|s| !s.is_empty());
+                                    let box_label = match box_custom_name {
+                                        Some(name) if fr => {
+                                            format!("Boîte {}/{} · {}", st.game_box + 1, max_boxes, name)
+                                        }
+                                        Some(name) => {
+                                            format!("Box {}/{} · {}", st.game_box + 1, max_boxes, name)
+                                        }
+                                        None if fr => {
                                             format!("Boîte {}/{}", st.game_box + 1, max_boxes)
-                                        } else {
+                                        }
+                                        None => {
                                             format!("Box {}/{}", st.game_box + 1, max_boxes)
-                                        })
-                                        .size(11.5)
-                                        .monospace()
-                                        .color(TEXT_PRIMARY),
+                                        }
+                                    };
+                                    ui.label(
+                                        RichText::new(box_label)
+                                            .size(11.5)
+                                            .monospace()
+                                            .color(TEXT_PRIMARY),
                                     );
                                     if controller_ui::secondary_button(ui, 28.0, 24.0, "<", st.game_box > 0) {
                                         st.game_box -= 1;
@@ -3462,6 +4237,25 @@ pub fn draw_pokebank_modal(
                                             .size(11.5)
                                             .color(TEXT_SECONDARY),
                                     );
+                                    if is_nds_title(st.selected_game) {
+                                        egui::Frame::NONE
+                                            .fill(Color32::from_rgb(76, 50, 14))
+                                            .stroke(Stroke::new(1.0, Color32::from_rgb(235, 162, 42)))
+                                            .corner_radius(CornerRadius::same(5))
+                                            .inner_margin(egui::Margin::symmetric(6, 1))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new(if fr {
+                                                        "⚠ DS WIP · Fais attention"
+                                                    } else {
+                                                        "⚠ DS WIP · Use caution"
+                                                    })
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(Color32::from_rgb(255, 214, 128)),
+                                                );
+                                            });
+                                    }
 
                                     // Right-aligned buttons: Transfer + See Stats
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3520,6 +4314,29 @@ pub fn draw_pokebank_modal(
                         });
                     if let Some(pk) = open_stats_for {
                         st.stats_modal = Some(pk);
+                    }
+
+                    // Confirm before every Nintendo DS transfer (WIP warning)
+                    if (do_deposit || do_withdraw) && is_nds_title(st.selected_game) {
+                        let gspec = crate::launcher_ui::spec_for_title(st.selected_game);
+                        let confirm = rfd::MessageDialog::new()
+                            .set_level(rfd::MessageLevel::Warning)
+                            .set_title(if fr {
+                                format!("Attention — {} (DS WIP)", gspec.full_name)
+                            } else {
+                                format!("Warning — {} (DS WIP)", gspec.full_name)
+                            })
+                            .set_description(if fr {
+                                "La Pokémon Bank n'est pas encore entièrement testée pour les jeux Nintendo DS (Gen 4 & Gen 5).\n\nFais attention et garde une copie de ta sauvegarde .sav avant de continuer (une copie .bank.bak est aussi créée automatiquement).\n\nVeux-tu quand même transférer ce Pokémon ?"
+                            } else {
+                                "Pokémon Bank is not yet thoroughly tested for Nintendo DS games (Gen 4 & Gen 5).\n\nPlease be careful and keep a backup of your .sav file before continuing (an automatic .bank.bak backup is also created).\n\nDo you still want to transfer this Pokémon?"
+                            })
+                            .set_buttons(rfd::MessageButtons::YesNo)
+                            .show();
+                        if confirm != rfd::MessageDialogResult::Yes {
+                            do_deposit = false;
+                            do_withdraw = false;
+                        }
                     }
 
                     // Execute Deposit (Game PC -> Bank)
@@ -4502,5 +5319,124 @@ mod tests {
 
         let _ = fs::remove_file(&tmp_path);
         let _ = fs::remove_file(tmp_path.with_extension("bank.bak"));
+    }
+
+    #[test]
+    fn gen3_pk3_substructure_order_matches_real_gba_layout() {
+        // Verify all 24 PID % 24 permutations against real Gen 3 GAEM..MEAG physical layout:
+        // e.g. PID=9 -> AEMG (Growth at physical slot 2, Attacks at 0, EVs at 1, Misc at 3).
+        for rem in 0..24u32 {
+            let pid = 0x1000_0000 - (0x1000_0000 % 24) + rem;
+            let otid = 0x1234_5678u32;
+            let mut raw = [0u8; GEN3_PK3_BOX_SIZE];
+            raw[0x00..0x04].copy_from_slice(&pid.to_le_bytes());
+            raw[0x04..0x08].copy_from_slice(&otid.to_le_bytes());
+            raw[0x12] = 2; // EN
+            raw[0x13] = 0x02; // has_species
+            gen3_encode_str("BULBA", &mut raw[0x08..0x12]);
+
+            let mut sub = [[0u8; 12]; 4];
+            sub[0][0..2].copy_from_slice(&1u16.to_le_bytes()); // Bulbasaur (#1)
+            sub[1][0..2].copy_from_slice(&33u16.to_le_bytes()); // Tackle
+
+            let order = GEN3_BLOCK_ORDER[rem as usize];
+            let mut dec48 = [0u8; 48];
+            for (phys, &kind) in order.iter().enumerate() {
+                dec48[phys * 12..(phys + 1) * 12].copy_from_slice(&sub[kind]);
+            }
+            let mut csum = 0u16;
+            for i in 0..24 {
+                csum = csum.wrapping_add(u16::from_le_bytes([dec48[i * 2], dec48[i * 2 + 1]]));
+            }
+            write_u16(&mut raw, 0x1C, csum);
+            let key = pid ^ otid;
+            for i in 0..12 {
+                let w = u32::from_le_bytes([
+                    dec48[i * 4],
+                    dec48[i * 4 + 1],
+                    dec48[i * 4 + 2],
+                    dec48[i * 4 + 3],
+                ]) ^ key;
+                raw[0x20 + i * 4..0x20 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            }
+
+            let pk6 = pk3_to_pk6(&raw).expect("valid PK3 must decode");
+            assert_eq!(read_u16(&pk6, 0x08), 1, "species mismatch for PID % 24 = {rem}");
+            assert_eq!(read_u16(&pk6, 0x5A), 33, "move mismatch for PID % 24 = {rem}");
+            assert_eq!(pk6_to_pk3(&pk6).unwrap()[0x00..0x04], pid.to_le_bytes());
+        }
+        // Spot-check key Gen 3 permutations that differ from Gen 6 BLOCK_POS:
+        assert_eq!(GEN3_BLOCK_ORDER[3], [0, 2, 3, 1]); // GEMA
+        assert_eq!(GEN3_BLOCK_ORDER[9], [1, 2, 3, 0]); // AEMG
+        assert_eq!(GEN3_BLOCK_ORDER[18], [3, 0, 1, 2]); // MGAE
+    }
+
+    #[test]
+    fn gen4_and_gen5_nds_pc_box_roundtrip_and_species_blockers() {
+        // 1. Gen 4 HGSS (0x1000 box stride, 0x10 footer) roundtrip + box name
+        let hgss_path = std::env::temp_dir().join("nds_FFFF000400000004.sav");
+        let mut hgss = vec![0u8; GEN45_SAV_SIZE];
+        let base = GEN4_HGSS_LAYOUT.storage_off;
+        let end = base + GEN4_HGSS_LAYOUT.storage_size;
+        let data_end = end - GEN4_HGSS_LAYOUT.footer_size;
+        gen4_encode_str("JOHTO 1", &mut hgss[base + GEN4_HGSS_LAYOUT.box_names_off..base + GEN4_HGSS_LAYOUT.box_names_off + 40]);
+        let init_crc = crc16_ccitt(&hgss[base..data_end]);
+        write_u16(&mut hgss, end - 2, init_crc);
+        fs::write(&hgss_path, &hgss).unwrap();
+
+        let mut lugia = [0u8; PK6_STORED_SIZE];
+        lugia[0x18..0x1C].copy_from_slice(&0x1357_9BDFu32.to_le_bytes());
+        write_u16(&mut lugia, 0x08, 249); // Lugia
+        write_u16(&mut lugia, 0x5A, 177); // Aeroblast
+        lugia[0xDD] = 70;
+        gen3_write_utf16(&mut lugia, 0x40, 12, "SILVER");
+        let csum = pk6_checksum(&lugia);
+        write_u16(&mut lugia, 0x06, csum);
+
+        let mut g4_slots = vec![None; GEN4_BOX_COUNT * SLOTS_PER_BOX];
+        g4_slots[31] = Some(lugia); // Box 2, slot 2
+        write_game_pc_boxes(&hgss_path, &g4_slots).unwrap();
+
+        let g4_reloaded = read_game_pc_boxes(&hgss_path).unwrap();
+        let got4 = g4_reloaded[31].expect("Lugia must reload from HGSS box 2 slot 2");
+        assert_eq!(read_u16(&got4, 0x08), 249);
+        assert_eq!(read_u16(&got4, 0x5A), 177);
+        assert_eq!(gen3_read_utf16(&got4, 0x40, 12), "SILVER");
+        assert_eq!(read_gen4_box_names(&hgss_path, GEN4_HGSS_LAYOUT)[0], "JOHTO 1");
+
+        // Gen 5 species (#494 Victini) must be blocked in Gen 4
+        let mut victini = [0u8; PK6_STORED_SIZE];
+        write_u16(&mut victini, 0x08, 494);
+        let vcsum = pk6_checksum(&victini);
+        write_u16(&mut victini, 0x06, vcsum);
+        assert!(check_transfer_conflicts(&victini, TITLE_NDS_HEARTGOLD).iter().any(TransferConflict::is_blocking));
+        assert!(check_transfer_conflicts(&victini, TITLE_NDS_BLACK2).is_empty());
+
+        // 2. Gen 5 Black 2 (24 boxes, per-box CRC + master checksum block) roundtrip + box name
+        let b2_path = std::env::temp_dir().join("nds_FFFF000500000003.sav");
+        let mut b2 = vec![0u8; GEN45_SAV_SIZE];
+        gen5_encode_str("UNOVA 1", &mut b2[0x00004..0x00004 + 40]);
+        fs::write(&b2_path, &b2).unwrap();
+
+        let mut g5_slots = vec![None; GEN5_BOX_COUNT * SLOTS_PER_BOX];
+        g5_slots[0] = Some(victini);
+        write_game_pc_boxes(&b2_path, &g5_slots).unwrap();
+
+        let g5_reloaded = read_game_pc_boxes(&b2_path).unwrap();
+        let got5 = g5_reloaded[0].expect("Victini must reload from Black 2 box 1 slot 1");
+        assert_eq!(read_u16(&got5, 0x08), 494);
+        assert_eq!(read_gen5_box_names(&b2_path)[0], "UNOVA 1");
+
+        // Gen 6 species (#650 Chespin) must be blocked in Gen 5
+        let mut chespin = [0u8; PK6_STORED_SIZE];
+        write_u16(&mut chespin, 0x08, 650);
+        let ccsum = pk6_checksum(&chespin);
+        write_u16(&mut chespin, 0x06, ccsum);
+        assert!(check_transfer_conflicts(&chespin, TITLE_NDS_BLACK2).iter().any(TransferConflict::is_blocking));
+
+        let _ = fs::remove_file(&hgss_path);
+        let _ = fs::remove_file(hgss_path.with_extension("bank.bak"));
+        let _ = fs::remove_file(&b2_path);
+        let _ = fs::remove_file(b2_path.with_extension("bank.bak"));
     }
 }

@@ -214,6 +214,35 @@ static bool ensure_custom_border_loaded(void) {
         return false;
     }
     fclose(f);
+    // Auto-heal older .bdr files whose full-height side-only transparent cutout fell back to 72% height
+    {
+        const size_t w_us = (size_t)w;
+        const size_t h_us = (size_t)h;
+        const size_t mid_x = w_us / 2;
+        const size_t mid_y = h_us / 2;
+        if (rgba[(mid_y * w_us + mid_x) * 4 + 3] < 128) {
+            size_t lx = mid_x;
+            while (lx > 0 && rgba[(mid_y * w_us + lx - 1) * 4 + 3] < 128) --lx;
+            size_t rx = mid_x;
+            while (rx + 1 < w_us && rgba[(mid_y * w_us + rx + 1) * 4 + 3] < 128) ++rx;
+            size_t ty = mid_y;
+            while (ty > 0 && rgba[((ty - 1) * w_us + mid_x) * 4 + 3] < 128) --ty;
+            size_t by = mid_y;
+            while (by + 1 < h_us && rgba[((by + 1) * w_us + mid_x) * 4 + 3] < 128) ++by;
+            const size_t rw = rx - lx + 1;
+            const size_t rh = by - ty + 1;
+            if (rw >= w_us / 5 && rh >= h_us / 5 && (rw < w_us || rh < h_us)) {
+                const float real_w = (float)rw / (float)w_us;
+                const float real_h = (float)rh / (float)h_us;
+                if (real_w > iw + 0.02f || real_h > ih + 0.02f) {
+                    ix = (float)lx / (float)w_us;
+                    iy = (float)ty / (float)h_us;
+                    iw = real_w;
+                    ih = real_h;
+                }
+            }
+        }
+    }
     SDL_Texture* tex = SDL_CreateTexture(
         g_renderer,
         SDL_PIXELFORMAT_RGBA32,

@@ -169,12 +169,17 @@ fn json_escape(input: &str) -> String {
 fn game_rpc_meta(title_id: Option<u64>) -> (&'static str, &'static str, String, bool) {
     let tid = title_id.unwrap_or(crate::launcher_ui::TITLE_AS);
     let spec = crate::launcher_ui::spec_for_title(tid);
-    let is_gb = crate::launcher_ui::is_gb_gen1_title(tid) || crate::launcher_ui::is_gba_gen3_title(tid);
+    let is_gb = crate::launcher_ui::is_gb_gen1_title(tid)
+        || crate::launcher_ui::is_gba_gen3_title(tid)
+        || crate::launcher_ui::is_nds_gen45_title(tid);
     let region = match tid {
         0xFFFF_0001_0000_0001..=0xFFFF_0001_0000_0004 => "Kanto",
         0xFFFF_0002_0000_0001..=0xFFFF_0002_0000_0003 => "Johto",
         0xFFFF_0003_0000_0001 | 0xFFFF_0003_0000_0002 | 0xFFFF_0003_0000_0005 => "Hoenn",
         0xFFFF_0003_0000_0003 | 0xFFFF_0003_0000_0004 => "Kanto",
+        0xFFFF_0004_0000_0001..=0xFFFF_0004_0000_0003 => "Sinnoh",
+        0xFFFF_0004_0000_0004..=0xFFFF_0004_0000_0005 => "Johto",
+        0xFFFF_0005_0000_0001..=0xFFFF_0005_0000_0004 => "Unova",
         crate::launcher_ui::TITLE_X | crate::launcher_ui::TITLE_Y => "Kalos",
         crate::launcher_ui::TITLE_AS | crate::launcher_ui::TITLE_OR => "Hoenn",
         _ => "Alola",

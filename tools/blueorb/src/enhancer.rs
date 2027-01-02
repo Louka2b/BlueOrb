@@ -22,6 +22,7 @@ const BLUEORB_POKEBANK_RS: &str = include_str!("blueorb_pokebank.rs");
 const BLUEORB_GB3D_RS: &str = include_str!("blueorb_gb3d.rs");
 const BLUEORB_GB_RECOMP_RS: &str = include_str!("blueorb_gb_recomp.rs");
 const BLUEORB_GBA_RECOMP_RS: &str = include_str!("blueorb_gba_recomp.rs");
+const BLUEORB_NDS_RECOMP_RS: &str = include_str!("blueorb_nds_recomp.rs");
 const BLUEORB_MODS_RS: &str = include_str!("mods.rs");
 const BLUEORB_STORAGE_RS: &str = include_str!("blueorb_storage.rs");
 const CTRL_STEAM_DECK_PNG: &[u8] = include_bytes!("controllers/steam_deck.png");
@@ -1692,6 +1693,7 @@ impl Hotkeys {
     fs::write(zakuro_src.join("gb3d.rs"), BLUEORB_GB3D_RS).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("gb_recomp.rs"), BLUEORB_GB_RECOMP_RS).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("gba_recomp.rs"), BLUEORB_GBA_RECOMP_RS).map_err(|e| e.to_string())?;
+    fs::write(zakuro_src.join("nds_recomp.rs"), BLUEORB_NDS_RECOMP_RS).map_err(|e| e.to_string())?;
     fs::write(zakuro_src.join("mods.rs"), BLUEORB_MODS_RS).map_err(|e| e.to_string())?;
 
     let zakuro_pkg_toml = zakuro_repo.join("crates").join("zakuro").join("Cargo.toml");
@@ -1881,6 +1883,41 @@ impl Hotkeys {
             gsrc = gsrc.replace(
                 "left_out(&gilrs.gamepad(event.id), &reports, &steam_reports)",
                 "left_out(&gilrs.gamepad(event.id), &reports, &steam_reports, &sony_reports, has_sv)",
+            );
+            fs::write(&gamepad_rs, gsrc.clone()).map_err(|e| e.to_string())?;
+        }
+        if !gsrc.contains("BLUEORB_DOUBLE_INPUT_DEBOUNCE_V1") {
+            gsrc = gsrc.replace(
+                "// BLUEORB_STEAMDECK_DEDUP_V1\nuse crate::pro_controller::{is_pro_controller, Controllers, Report};\nuse crate::steam_controller::{is_sony_hid_controller, is_steam_controller, is_steam_deck_raw_pad, is_steam_virtual_gamepad, SonyHidControllers, SonyHidEntry, SteamControllers};\nuse crate::settings::PadButtons;",
+                "// BLUEORB_STEAMDECK_DEDUP_V1\n// BLUEORB_DOUBLE_INPUT_DEBOUNCE_V1\nuse std::cell::RefCell;\nuse std::time::{Duration, Instant};\nuse crate::pro_controller::{is_pro_controller, Controllers, Report};\nuse crate::steam_controller::{is_sony_hid_controller, is_steam_controller, is_steam_deck_raw_pad, is_steam_virtual_gamepad_dev, SonyHidControllers, SonyHidEntry, SteamControllers};\nuse crate::settings::PadButtons;\n\nconst PAD_REPRESS_DEBOUNCE: Duration = Duration::from_millis(45);\n\n#[derive(Default)]\nstruct PadDebounce {\n    prev_out: PadState,\n    last_released: [Option<Instant>; 14],\n}\n\nimpl PadDebounce {\n    fn filter(&mut self, raw: PadState, now: Instant) -> PadState {\n        const BITS: [PadState; 14] = [\n            PadState::A, PadState::B, PadState::SELECT, PadState::START,\n            PadState::RIGHT, PadState::LEFT, PadState::UP, PadState::DOWN,\n            PadState::R, PadState::L, PadState::X, PadState::Y,\n            PadState::ZL, PadState::ZR,\n        ];\n        let mut out = raw;\n        for (i, &bit) in BITS.iter().enumerate() {\n            let was_down = self.prev_out.contains(bit);\n            let now_down = raw.contains(bit);\n            if was_down && !now_down {\n                self.last_released[i] = Some(now);\n            } else if !was_down && now_down {\n                if self.last_released[i].is_some_and(|t| now.saturating_duration_since(t) < PAD_REPRESS_DEBOUNCE) {\n                    out.set(bit, false);\n                }\n            }\n        }\n        self.prev_out = out;\n        out\n    }\n}",
+            );
+            gsrc = gsrc.replace(
+                "    axis_held: Vec<Button>,\n    gilrs_held: Vec<Button>,\n}",
+                "    axis_held: Vec<Button>,\n    gilrs_held: Vec<Button>,\n    debounce: RefCell<PadDebounce>,\n}",
+            );
+            gsrc = gsrc.replace(
+                "fn gilrs_has_steam_virtual(gilrs: &Gilrs) -> bool {\n    gilrs.gamepads().any(|(_, p)| p.is_connected() && is_steam_virtual_gamepad(p.name()))\n}",
+                "fn gilrs_has_steam_virtual(gilrs: &Gilrs) -> bool {\n    let mut has_raw_deck = false;\n    let mut has_other_pad = false;\n    for (_, p) in gilrs.gamepads() {\n        if !p.is_connected() { continue; }\n        if is_steam_virtual_gamepad_dev(p.vendor_id(), p.product_id(), p.name()) { return true; }\n        if is_steam_deck_raw_pad(p.vendor_id(), p.product_id(), p.name()) { has_raw_deck = true; } else { has_other_pad = true; }\n    }\n    has_raw_deck && has_other_pad\n}",
+            );
+            gsrc = gsrc.replace(
+                "axis_held: Vec::new(), gilrs_held: Vec::new() }",
+                "axis_held: Vec::new(), gilrs_held: Vec::new(), debounce: RefCell::new(PadDebounce::default()) }",
+            );
+            gsrc = gsrc.replace(
+                "    pub fn apply(&self, mut state: InputState) -> InputState {\n        let reports = self.pro.reports();",
+                "    pub fn apply(&self, mut state: InputState) -> InputState {\n        let mut pad_buttons = PadState::empty();\n        let reports = self.pro.reports();",
+            );
+            gsrc = gsrc.replace(
+                "state.buttons.set(button, true);",
+                "pad_buttons.set(button, true);",
+            );
+            gsrc = gsrc.replace(
+                "        let Some(gilrs) = &self.gilrs else { return state };\n        let has_sv = gilrs_has_steam_virtual(gilrs);\n        for (gid, pad) in gilrs.gamepads() {",
+                "        if let Some(gilrs) = &self.gilrs {\n        let has_sv = gilrs_has_steam_virtual(gilrs);\n        for (gid, pad) in gilrs.gamepads() {",
+            );
+            gsrc = gsrc.replace(
+                "            sticks(&mut state, left, right, self.deadzone);\n        }\n        state\n    }",
+                "            sticks(&mut state, left, right, self.deadzone);\n        }\n        }\n        let filtered = self.debounce.borrow_mut().filter(pad_buttons, Instant::now());\n        state.buttons |= filtered;\n        state\n    }",
             );
             fs::write(&gamepad_rs, gsrc).map_err(|e| e.to_string())?;
         }
@@ -4441,7 +4478,7 @@ impl Hotkeys {
             fs::write(&lib_rs, src.clone()).map_err(|e| e.to_string())?;
         }
         if !src.contains("mod controller_ui;") {
-            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod launcher_ui;\nmod pokebank;\nmod gb_recomp;\nmod gba_recomp;\nmod gb3d;\nmod mods;");
+            src = src.replace("mod rom_mods;", "mod rom_mods;\nmod controller_ui;\nmod launcher_ui;\nmod pokebank;\nmod gb_recomp;\nmod gba_recomp;\nmod nds_recomp;\nmod gb3d;\nmod mods;");
             src = src.replace(
                 "        self.gamepads.set_buttons(self.settings.pad.clone());",
                 "        self.gamepads.set_buttons(self.settings.pad.clone());\n        self.gamepads.set_deadzone(self.settings.stick_deadzone);\n        self.gamepads.set_active_device(self.settings.active_controller_id.clone());",

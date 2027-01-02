@@ -36,6 +36,9 @@ pub const TITLE_SUN: u64 = 0x0004_0000_0016_4800;
 pub const TITLE_MOON: u64 = 0x0004_0000_0017_5E00;
 pub const TITLE_USUN: u64 = 0x0004_0000_001B_5000;
 pub const TITLE_UMOON: u64 = 0x0004_0000_001B_5100;
+pub const TITLE_PSMD: u64 = 0x0004_0000_0017_4600;
+pub const TITLE_PSMD_EUR: u64 = 0x0004_0000_0017_4400;
+pub const TITLE_PSMD_JPN: u64 = 0x0004_0000_0014_9B00;
 pub const TITLE_BANK: u64 = 0x0004_0000_000C_9B00;
 const POKEBANK_ICON_URL: &str = "https://www.pokepedia.fr/images/7/7c/Ic%C3%B4ne_Banque_Pok%C3%A9mon_HOME.png";
 const POKEBANK_ICON_FALLBACK_URL: &str = "https://archives.bulbagarden.net/media/upload/f/f7/HOME_Bank_icon.png";
@@ -224,6 +227,26 @@ pub fn handle_gamepad_button(
                 } else if pick_gba_rom(settings, tid).is_some() {
                     push_gamepad_action(Action::Settings);
                 }
+            } else if is_nds_gen45_title(tid) {
+                let data_dir = crate::storage::active_data_dir()
+                    .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
+                if let Some(rom) = rom_for_title(settings, tid) {
+                    if crate::nds_recomp::is_compiled_at(tid, &rom, &data_dir) {
+                        if crate::nds_recomp::launch_compiled(tid, spec.full_name, &rom, &data_dir, &data_dir).is_ok() {
+                            push_gamepad_action(Action::Quit);
+                        }
+                    } else {
+                        crate::nds_recomp::start_background_recompile(
+                            tid,
+                            spec.full_name.to_owned(),
+                            rom,
+                            data_dir.clone(),
+                            data_dir,
+                        );
+                    }
+                } else if pick_nds_rom(settings, tid).is_some() {
+                    push_gamepad_action(Action::Settings);
+                }
             } else if let Some(rom) = rom_for_title(settings, tid) {
                 push_gamepad_action(Action::Play(rom));
             } else {
@@ -243,7 +266,11 @@ pub fn handle_gamepad_button(
         Button::North => {
             // Y / Triangle -> Mods Manager (GameBanana — 3DS games only)
             let tid = active_selected_title(settings);
-            if !spec_for_title(tid).wip && !is_gb_gen1_title(tid) && !is_gba_gen3_title(tid) {
+            if !spec_for_title(tid).wip
+                && !is_gb_gen1_title(tid)
+                && !is_gba_gen3_title(tid)
+                && !is_nds_gen45_title(tid)
+            {
                 *mods_open = true;
             }
         }
@@ -356,11 +383,16 @@ pub fn is_gb_gen1_title(title_id: u64) -> bool {
         title_id,
         0xFFFF_0001_0000_0001..=0xFFFF_0001_0000_0004
             | 0xFFFF_0002_0000_0001..=0xFFFF_0002_0000_0003
+            | 0xFFFF_0099_0000_000F // Pokémon Trading Card Game (GBC)
     )
 }
 
 pub fn is_gba_gen3_title(title_id: u64) -> bool {
     crate::gba_recomp::is_gba_title(title_id)
+}
+
+pub fn is_nds_gen45_title(title_id: u64) -> bool {
+    crate::nds_recomp::is_nds_title(title_id)
 }
 
 pub fn pick_gba_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
@@ -375,7 +407,19 @@ pub fn pick_gba_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Auto-detects a dropped `.gb`, `.gbc`, or `.gba` ROM's BlueOrb Title ID from its internal
+pub fn pick_nds_rom(settings: &mut Settings, title_id: u64) -> Option<PathBuf> {
+    let path = rfd::FileDialog::new()
+        .set_title("Select Nintendo DS Pokémon ROM (.nds)")
+        .add_filter("Nintendo DS ROM", &["nds", "NDS"])
+        .pick_file()?;
+    settings
+        .blueorb_library_roms
+        .insert(title_key(title_id), path.clone());
+    settings.save();
+    Some(path)
+}
+
+/// Auto-detects a dropped `.gb`, `.gbc`, `.gba`, or `.nds` ROM's BlueOrb Title ID from its internal
 /// cartridge header, falling back to `fallback_selected` when the user has a compatible card selected
 /// (ideal for ROM hacks or localized/JP headers).
 pub fn detect_handheld_rom_title(path: &Path, fallback_selected: u64) -> Option<u64> {
@@ -383,6 +427,45 @@ pub fn detect_handheld_rom_title(path: &Path, fallback_selected: u64) -> Option<
         .extension()
         .and_then(|e| e.to_str())?
         .to_ascii_lowercase();
+    if ext == "nds" {
+        if let Ok(mut f) = fs::File::open(path) {
+            let mut hdr = [0u8; 32];
+            if std::io::Read::read_exact(&mut f, &mut hdr).is_ok() {
+                let code = String::from_utf8_lossy(&hdr[0x0C..0x10]).to_ascii_uppercase();
+                if code.starts_with("ADA") {
+                    return Some(crate::nds_recomp::TITLE_NDS_DIAMOND);
+                }
+                if code.starts_with("APA") {
+                    return Some(crate::nds_recomp::TITLE_NDS_PEARL);
+                }
+                if code.starts_with("CPU") {
+                    return Some(crate::nds_recomp::TITLE_NDS_PLATINUM);
+                }
+                if code.starts_with("IPK") {
+                    return Some(crate::nds_recomp::TITLE_NDS_HEARTGOLD);
+                }
+                if code.starts_with("IPG") {
+                    return Some(crate::nds_recomp::TITLE_NDS_SOULSILVER);
+                }
+                if code.starts_with("IRB") {
+                    return Some(crate::nds_recomp::TITLE_NDS_BLACK);
+                }
+                if code.starts_with("IRA") {
+                    return Some(crate::nds_recomp::TITLE_NDS_WHITE);
+                }
+                if code.starts_with("IRE") {
+                    return Some(crate::nds_recomp::TITLE_NDS_BLACK2);
+                }
+                if code.starts_with("IRD") {
+                    return Some(crate::nds_recomp::TITLE_NDS_WHITE2);
+                }
+            }
+        }
+        if is_nds_gen45_title(fallback_selected) {
+            return Some(fallback_selected);
+        }
+        return Some(crate::nds_recomp::TITLE_NDS_PLATINUM);
+    }
     if ext == "gba" {
         if let Ok(bytes) = fs::read(path) {
             if bytes.len() >= 0xB0 {
@@ -403,6 +486,12 @@ pub fn detect_handheld_rom_title(path: &Path, fallback_selected: u64) -> Option<
                 if code.starts_with("BPE") || title.contains("EMER") {
                     return Some(0xFFFF_0003_0000_0005);
                 }
+                if code.starts_with("B24") || title.contains("MYSTERY") || title.contains("DUNGEON") {
+                    return Some(0xFFFF_0099_0000_0007);
+                }
+                if code.starts_with("BPP") || title.contains("PINBALL") {
+                    return Some(0xFFFF_0099_0000_000E);
+                }
             }
         }
         if is_gba_gen3_title(fallback_selected) {
@@ -414,6 +503,9 @@ pub fn detect_handheld_rom_title(path: &Path, fallback_selected: u64) -> Option<
         if let Ok(bytes) = fs::read(path) {
             if bytes.len() >= 0x144 {
                 let title = String::from_utf8_lossy(&bytes[0x134..0x144]).to_ascii_uppercase();
+                if title.contains("POKECARD") || title.contains("TCG") || title.contains("CARD") {
+                    return Some(0xFFFF_0099_0000_000F);
+                }
                 if title.contains("CRYSTAL") || title.contains("XTAL") {
                     return Some(0xFFFF_0002_0000_0003);
                 }
@@ -497,7 +589,7 @@ pub struct PokemonTitleSpec {
 impl PokemonTitleSpec {
     #[inline]
     pub fn is_beta(&self) -> bool {
-        is_gba_gen3_title(self.title_id)
+        is_nds_gen45_title(self.title_id)
     }
 }
 
@@ -608,7 +700,7 @@ pub const POKEMON_3DS_GAMES: [PokemonTitleSpec; 8] = [
     },
 ];
 
-pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
+pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 37] = [
     // Gen 1 · Kanto (Game Boy) — includes original JP Green
     PokemonTitleSpec {
         title_id: 0xFFFF_0001_0000_0001,
@@ -768,7 +860,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         gamebanana_id: 0,
         wip: false,
     },
-    // Gen 4 · Sinnoh / Johto (Nintendo DS)
+    // Gen 4 · Sinnoh / Johto (Nintendo DS — WIP)
     PokemonTitleSpec {
         title_id: 0xFFFF_0004_0000_0001,
         short_name: "Diamond",
@@ -780,7 +872,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(16, 28, 56),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
     PokemonTitleSpec {
         title_id: 0xFFFF_0004_0000_0002,
@@ -793,7 +885,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(44, 20, 42),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
     PokemonTitleSpec {
         title_id: 0xFFFF_0004_0000_0003,
@@ -806,7 +898,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(24, 26, 36),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
     PokemonTitleSpec {
         title_id: 0xFFFF_0004_0000_0004,
@@ -819,7 +911,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(52, 34, 10),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
     PokemonTitleSpec {
         title_id: 0xFFFF_0004_0000_0005,
@@ -832,9 +924,9 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(22, 32, 48),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
-    // Gen 5 · Unova (Nintendo DS)
+    // Gen 5 · Unova (Nintendo DS — WIP)
     PokemonTitleSpec {
         title_id: 0xFFFF_0005_0000_0001,
         short_name: "Pokémon Black",
@@ -846,7 +938,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(12, 14, 20),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
     PokemonTitleSpec {
         title_id: 0xFFFF_0005_0000_0002,
@@ -859,7 +951,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(38, 44, 56),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
     PokemonTitleSpec {
         title_id: 0xFFFF_0005_0000_0003,
@@ -872,7 +964,7 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         grad_bottom: Color32::from_rgb(12, 18, 30),
         gametdb_code: "",
         gamebanana_id: 0,
-        wip: true,
+        wip: false,
     },
     PokemonTitleSpec {
         title_id: 0xFFFF_0005_0000_0004,
@@ -883,6 +975,215 @@ pub const LAUNCHER_WIP_GAMES: [PokemonTitleSpec; 21] = [
         accent: Color32::from_rgb(244, 128, 108),
         grad_top: Color32::from_rgb(112, 58, 56),
         grad_bottom: Color32::from_rgb(42, 22, 26),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: false,
+    },
+    // Side Games · Coming Soon (GameCube / N64 / Wii / GBA / DS / 3DS / GBC)
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0001,
+        short_name: "Colosseum",
+        full_name: "Pokémon Colosseum",
+        generation: "Side Game · Orre (GameCube)",
+        emblem_letter: "CL",
+        accent: Color32::from_rgb(138, 92, 236),
+        grad_top: Color32::from_rgb(66, 36, 128),
+        grad_bottom: Color32::from_rgb(20, 12, 42),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0002,
+        short_name: "XD: Gale of Darkness",
+        full_name: "Pokémon XD: Gale of Darkness",
+        generation: "Side Game · Orre (GameCube)",
+        emblem_letter: "XD",
+        accent: Color32::from_rgb(164, 72, 224),
+        grad_top: Color32::from_rgb(76, 26, 112),
+        grad_bottom: Color32::from_rgb(22, 10, 36),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0003,
+        short_name: "Stadium",
+        full_name: "Pokémon Stadium",
+        generation: "Side Game · N64",
+        emblem_letter: "S1",
+        accent: Color32::from_rgb(236, 86, 68),
+        grad_top: Color32::from_rgb(124, 38, 32),
+        grad_bottom: Color32::from_rgb(38, 14, 16),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0004,
+        short_name: "Stadium 2",
+        full_name: "Pokémon Stadium 2",
+        generation: "Side Game · N64",
+        emblem_letter: "S2",
+        accent: Color32::from_rgb(238, 188, 66),
+        grad_top: Color32::from_rgb(126, 94, 24),
+        grad_bottom: Color32::from_rgb(42, 30, 12),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0005,
+        short_name: "Pokémon Snap",
+        full_name: "Pokémon Snap",
+        generation: "Side Game · N64",
+        emblem_letter: "SN",
+        accent: Color32::from_rgb(84, 198, 246),
+        grad_top: Color32::from_rgb(32, 96, 134),
+        grad_bottom: Color32::from_rgb(12, 34, 52),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0006,
+        short_name: "Battle Revolution",
+        full_name: "Pokémon Battle Revolution",
+        generation: "Side Game · Wii",
+        emblem_letter: "BR",
+        accent: Color32::from_rgb(76, 164, 246),
+        grad_top: Color32::from_rgb(28, 74, 138),
+        grad_bottom: Color32::from_rgb(10, 26, 54),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0007,
+        short_name: "Mystery Dungeon Red",
+        full_name: "Pokémon Mystery Dungeon: Red Rescue Team",
+        generation: "Side Game · GBA",
+        emblem_letter: "MR",
+        accent: Color32::from_rgb(232, 88, 76),
+        grad_top: Color32::from_rgb(134, 40, 32),
+        grad_bottom: Color32::from_rgb(46, 14, 12),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: false,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0008,
+        short_name: "Explorers of Sky",
+        full_name: "Pokémon Mystery Dungeon: Explorers of Sky",
+        generation: "Side Game · DS",
+        emblem_letter: "ES",
+        accent: Color32::from_rgb(92, 194, 242),
+        grad_top: Color32::from_rgb(32, 92, 134),
+        grad_bottom: Color32::from_rgb(12, 34, 54),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: TITLE_PSMD,
+        short_name: "Super Mystery Dungeon",
+        full_name: "Pokémon Super Mystery Dungeon",
+        generation: "Side Game · 3DS",
+        emblem_letter: "SM",
+        accent: Color32::from_rgb(110, 174, 250),
+        grad_top: Color32::from_rgb(42, 76, 136),
+        grad_bottom: Color32::from_rgb(16, 28, 56),
+        gametdb_code: "BPXE",
+        gamebanana_id: 0,
+        wip: false,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_000A,
+        short_name: "Pokémon Ranger",
+        full_name: "Pokémon Ranger",
+        generation: "Side Game · DS",
+        emblem_letter: "R1",
+        accent: Color32::from_rgb(236, 98, 72),
+        grad_top: Color32::from_rgb(132, 46, 32),
+        grad_bottom: Color32::from_rgb(48, 16, 12),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_000B,
+        short_name: "Shadows of Almia",
+        full_name: "Pokémon Ranger: Shadows of Almia",
+        generation: "Side Game · DS",
+        emblem_letter: "R2",
+        accent: Color32::from_rgb(76, 148, 236),
+        grad_top: Color32::from_rgb(30, 66, 126),
+        grad_bottom: Color32::from_rgb(12, 24, 48),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_000C,
+        short_name: "Guardian Signs",
+        full_name: "Pokémon Ranger: Guardian Signs",
+        generation: "Side Game · DS",
+        emblem_letter: "R3",
+        accent: Color32::from_rgb(242, 168, 58),
+        grad_top: Color32::from_rgb(132, 82, 20),
+        grad_bottom: Color32::from_rgb(48, 28, 10),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_000D,
+        short_name: "Conquest",
+        full_name: "Pokémon Conquest",
+        generation: "Side Game · DS",
+        emblem_letter: "CQ",
+        accent: Color32::from_rgb(220, 142, 68),
+        grad_top: Color32::from_rgb(112, 58, 26),
+        grad_bottom: Color32::from_rgb(40, 20, 10),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: true,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_000E,
+        short_name: "Pinball R&S",
+        full_name: "Pokémon Pinball: Ruby & Sapphire",
+        generation: "Side Game · GBA",
+        emblem_letter: "PB",
+        accent: Color32::from_rgb(228, 74, 96),
+        grad_top: Color32::from_rgb(128, 32, 50),
+        grad_bottom: Color32::from_rgb(46, 12, 22),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: false,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_000F,
+        short_name: "Trading Card Game",
+        full_name: "Pokémon Trading Card Game",
+        generation: "Side Game · GBC",
+        emblem_letter: "TC",
+        accent: Color32::from_rgb(246, 198, 54),
+        grad_top: Color32::from_rgb(138, 104, 18),
+        grad_bottom: Color32::from_rgb(48, 36, 8),
+        gametdb_code: "",
+        gamebanana_id: 0,
+        wip: false,
+    },
+    PokemonTitleSpec {
+        title_id: 0xFFFF_0099_0000_0010,
+        short_name: "PokéPark Wii",
+        full_name: "PokéPark Wii: Pikachu's Adventure",
+        generation: "Side Game · Wii",
+        emblem_letter: "PP",
+        accent: Color32::from_rgb(104, 212, 92),
+        grad_top: Color32::from_rgb(42, 118, 38),
+        grad_bottom: Color32::from_rgb(16, 46, 14),
         gametdb_code: "",
         gamebanana_id: 0,
         wip: true,
@@ -928,6 +1229,23 @@ pub fn release_order(title_id: u64) -> u16 {
         TITLE_MOON => 27,
         TITLE_USUN => 28,
         TITLE_UMOON => 29,
+        // Side Games (Soon)
+        0xFFFF_0099_0000_0001 => 30, // Colosseum
+        0xFFFF_0099_0000_0002 => 31, // XD: Gale of Darkness
+        0xFFFF_0099_0000_0003 => 32, // Stadium
+        0xFFFF_0099_0000_0004 => 33, // Stadium 2
+        0xFFFF_0099_0000_0005 => 34, // Snap
+        0xFFFF_0099_0000_0006 => 35, // Battle Revolution
+        0xFFFF_0099_0000_0007 => 36, // Mystery Dungeon Red
+        0xFFFF_0099_0000_0008 => 37, // Explorers of Sky
+        TITLE_PSMD | TITLE_PSMD_EUR | TITLE_PSMD_JPN => 38, // Super Mystery Dungeon
+        0xFFFF_0099_0000_000A => 39, // Ranger
+        0xFFFF_0099_0000_000B => 40, // Ranger: Shadows of Almia
+        0xFFFF_0099_0000_000C => 41, // Ranger: Guardian Signs
+        0xFFFF_0099_0000_000D => 42, // Conquest
+        0xFFFF_0099_0000_000E => 43, // Pinball R&S
+        0xFFFF_0099_0000_000F => 44, // Trading Card Game
+        0xFFFF_0099_0000_0010 => 45, // PokéPark Wii
         _ => 999,
     }
 }
@@ -966,6 +1284,16 @@ pub fn sorted_launcher_games(
                 } else {
                     2u8
                 }
+            } else if is_nds_gen45_title(spec.title_id) {
+                if let Some(rom) = rom_for_title(settings, spec.title_id) {
+                    if crate::nds_recomp::is_compiled_at(spec.title_id, &rom, &data_dir) {
+                        0u8
+                    } else {
+                        1u8
+                    }
+                } else {
+                    2u8
+                }
             } else if let Some(rom) = rom_for_title(settings, spec.title_id) {
                 let recompiled = library
                     .and_then(|lib| lib.games.iter().find(|g| g.program_id == spec.title_id || g.path == rom))
@@ -983,10 +1311,14 @@ pub fn sorted_launcher_games(
 }
 
 pub fn spec_for_title(title_id: u64) -> &'static PokemonTitleSpec {
+    let canonical = match title_id {
+        TITLE_PSMD_EUR | TITLE_PSMD_JPN => TITLE_PSMD,
+        other => other,
+    };
     POKEMON_3DS_GAMES
         .iter()
         .chain(LAUNCHER_WIP_GAMES.iter())
-        .find(|g| g.title_id == title_id)
+        .find(|g| g.title_id == canonical)
         .unwrap_or(&POKEMON_3DS_GAMES[0]) // Default to Alpha Sapphire
 }
 
@@ -1181,6 +1513,23 @@ pub fn cover_url_for_spec(spec: &PokemonTitleSpec) -> Option<String> {
         0xFFFF_0005_0000_0002 => Some("https://art.gametdb.com/ds/coverM/US/IRAO.jpg".to_owned()),
         0xFFFF_0005_0000_0003 => Some("https://art.gametdb.com/ds/coverM/US/IREO.jpg".to_owned()),
         0xFFFF_0005_0000_0004 => Some("https://art.gametdb.com/ds/coverM/US/IRDO.jpg".to_owned()),
+        // Side Games (Coming Soon)
+        0xFFFF_0099_0000_0001 => Some("https://art.gametdb.com/wii/cover/US/GC6E01.png".to_owned()),
+        0xFFFF_0099_0000_0002 => Some("https://art.gametdb.com/wii/cover/US/GXXE01.png".to_owned()),
+        0xFFFF_0099_0000_0003 => Some("https://cdn.jsdelivr.net/gh/libretro-thumbnails/Nintendo_-_Nintendo_64@master/Named_Boxarts/Pokemon%20Stadium%20(USA).png".to_owned()),
+        0xFFFF_0099_0000_0004 => Some("https://cdn.jsdelivr.net/gh/libretro-thumbnails/Nintendo_-_Nintendo_64@master/Named_Boxarts/Pokemon%20Stadium%202%20(USA).png".to_owned()),
+        0xFFFF_0099_0000_0005 => Some("https://cdn.jsdelivr.net/gh/libretro-thumbnails/Nintendo_-_Nintendo_64@master/Named_Boxarts/Pokemon%20Snap%20(USA).png".to_owned()),
+        0xFFFF_0099_0000_0006 => Some("https://art.gametdb.com/wii/cover/US/RPBE01.png".to_owned()),
+        0xFFFF_0099_0000_0007 => Some("https://cdn.jsdelivr.net/gh/libretro-thumbnails/Nintendo_-_Game_Boy_Advance@master/Named_Boxarts/Pokemon%20Mystery%20Dungeon%20-%20Red%20Rescue%20Team%20(USA,%20Australia).png".to_owned()),
+        0xFFFF_0099_0000_0008 => Some("https://art.gametdb.com/ds/coverM/US/C2SE.jpg".to_owned()),
+        TITLE_PSMD | TITLE_PSMD_EUR | TITLE_PSMD_JPN => Some("https://art.gametdb.com/3ds/coverM/US/BPXE.jpg".to_owned()),
+        0xFFFF_0099_0000_000A => Some("https://art.gametdb.com/ds/coverM/US/ARGE.jpg".to_owned()),
+        0xFFFF_0099_0000_000B => Some("https://art.gametdb.com/ds/coverM/US/YP2E.jpg".to_owned()),
+        0xFFFF_0099_0000_000C => Some("https://art.gametdb.com/ds/coverM/US/B3RE.jpg".to_owned()),
+        0xFFFF_0099_0000_000D => Some("https://art.gametdb.com/ds/coverM/US/VPYT.jpg".to_owned()),
+        0xFFFF_0099_0000_000E => Some("https://cdn.jsdelivr.net/gh/libretro-thumbnails/Nintendo_-_Game_Boy_Advance@master/Named_Boxarts/Pokemon%20Pinball%20-%20Ruby%20_%20Sapphire%20(USA).png".to_owned()),
+        0xFFFF_0099_0000_000F => Some("https://cdn.jsdelivr.net/gh/libretro-thumbnails/Nintendo_-_Game_Boy_Color@master/Named_Boxarts/Pokemon%20Trading%20Card%20Game%20(USA,%20Australia)%20(SGB%20Enhanced)%20(GB%20Compatible).png".to_owned()),
+        0xFFFF_0099_0000_0010 => Some("https://art.gametdb.com/wii/cover/US/R8AE01.png".to_owned()),
         _ => None,
     }
 }
@@ -1587,9 +1936,9 @@ fn paint_bank_icon_tile(painter: &egui::Painter, rect: Rect) {
     );
 }
 
-/// Paints a sleek frosted amber "BETA" banner pill in the top-left of GBA game covers.
+/// Paints a sleek frosted amber "WIP" banner pill in the top-left of experimental NDS game covers.
 fn paint_beta_banner(painter: &egui::Painter, cover_rect: Rect) {
-    let badge_w = 50.0;
+    let badge_w = 44.0;
     let badge_h = 18.0;
     let badge = Rect::from_min_size(
         Pos2::new(cover_rect.left() + 7.0, cover_rect.top() + 7.0),
@@ -1615,7 +1964,7 @@ fn paint_beta_banner(painter: &egui::Painter, cover_rect: Rect) {
     painter.text(
         badge.center(),
         Align2::CENTER_CENTER,
-        "BETA",
+        "WIP",
         FontId::monospace(10.0),
         Color32::from_rgb(18, 12, 6),
     );
@@ -1635,8 +1984,8 @@ fn paint_wip_overlay(painter: &egui::Painter, cover_rect: Rect) {
     painter.line_segment([p0, p1], Stroke::new(4.5, Color32::from_rgba_unmultiplied(10, 12, 18, 180)));
     painter.line_segment([p0, p1], Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 165)));
 
-    // Centered Apple-style frosted "WIP" pill
-    let pill = Rect::from_center_size(cover_rect.center(), Vec2::new(62.0, 24.0));
+    // Centered Apple-style frosted "SOON" pill
+    let pill = Rect::from_center_size(cover_rect.center(), Vec2::new(66.0, 24.0));
     painter.rect_filled(pill, CornerRadius::same(12), Color32::from_rgba_unmultiplied(16, 18, 26, 236));
     painter.rect_stroke(
         pill,
@@ -1647,7 +1996,7 @@ fn paint_wip_overlay(painter: &egui::Painter, cover_rect: Rect) {
     painter.text(
         pill.center(),
         Align2::CENTER_CENTER,
-        "WIP",
+        "SOON",
         FontId::monospace(12.0),
         Color32::from_rgb(245, 248, 255),
     );
@@ -1845,6 +2194,8 @@ pub fn draw_multi_pokemon_launcher(
                         crate::gb_recomp::is_compiled_at(g.title_id, &rom, &data_dir_counts)
                     } else if is_gba_gen3_title(g.title_id) {
                         crate::gba_recomp::is_compiled_at(g.title_id, &rom, &data_dir_counts)
+                    } else if is_nds_gen45_title(g.title_id) {
+                        crate::nds_recomp::is_compiled_at(g.title_id, &rom, &data_dir_counts)
                     } else {
                         find_game_meta(g.title_id, Some(&rom)).is_some_and(|m| m.recompiled)
                             || zakuro_core::recompiled::installed(g.title_id).is_some()
@@ -1861,9 +2212,9 @@ pub fn draw_multi_pokemon_launcher(
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(if fr {
-                        "·  Jeux prêts en premier  ·  Gen 4–5 (DS) en WIP  ·  Clic droit pour paramètres"
+                        "·  Jeux prêts en premier  ·  Gen 4–5 (DS) en WIP  ·  Side games en Soon  ·  Clic droit pour paramètres"
                     } else {
-                        "·  Ready games first  ·  Gen 4–5 (DS) WIP  ·  Right-click any game for settings"
+                        "·  Ready games first  ·  Gen 4–5 (DS) WIP  ·  Side games Soon  ·  Right-click any game for settings"
                     })
                     .size(11.5 * ui_scale.max(0.85))
                     .color(TEXT_MUTED),
@@ -1871,9 +2222,9 @@ pub fn draw_multi_pokemon_launcher(
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new(if fr {
-                            format!("{ready_count} prêts · {configured_count} / {total_playable} ROMs · {wip_count} WIP")
+                            format!("{ready_count} prêts · {configured_count} / {total_playable} ROMs · {wip_count} Soon")
                         } else {
-                            format!("{ready_count} ready · {configured_count} / {total_playable} ROMs · {wip_count} WIP")
+                            format!("{ready_count} ready · {configured_count} / {total_playable} ROMs · {wip_count} Soon")
                         })
                         .size(11.5 * ui_scale.max(0.85))
                         .color(TEXT_SECONDARY),
@@ -1923,8 +2274,9 @@ pub fn draw_multi_pokemon_launcher(
                                 let Some(spec) = ordered_games.get(idx).copied() else { continue };
                                 let is_gb = is_gb_gen1_title(spec.title_id);
                                 let is_gba = is_gba_gen3_title(spec.title_id);
+                                let is_nds = is_nds_gen45_title(spec.title_id);
                                 let rom = if spec.wip { None } else { rom_for_title(settings, spec.title_id) };
-                                let meta = if spec.wip || is_gb || is_gba { None } else { find_game_meta(spec.title_id, rom.as_ref()) };
+                                let meta = if spec.wip || is_gb || is_gba || is_nds { None } else { find_game_meta(spec.title_id, rom.as_ref()) };
                                 let is_recompiled = if is_gb {
                                     rom.as_ref().is_some_and(|r| {
                                         crate::gb_recomp::is_compiled_at(spec.title_id, r, &data_dir_counts)
@@ -1932,6 +2284,10 @@ pub fn draw_multi_pokemon_launcher(
                                 } else if is_gba {
                                     rom.as_ref().is_some_and(|r| {
                                         crate::gba_recomp::is_compiled_at(spec.title_id, r, &data_dir_counts)
+                                    })
+                                } else if is_nds {
+                                    rom.as_ref().is_some_and(|r| {
+                                        crate::nds_recomp::is_compiled_at(spec.title_id, r, &data_dir_counts)
                                     })
                                 } else {
                                     !spec.wip
@@ -1992,6 +2348,28 @@ pub fn draw_multi_pokemon_launcher(
                                                 }
                                             } else {
                                                 let _ = pick_gba_rom(settings, spec.title_id);
+                                                actions.push(Action::Settings);
+                                            }
+                                        } else if is_nds {
+                                            if let Some(ref rom_path) = rom {
+                                                let data_dir = crate::storage::active_data_dir()
+                                                    .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
+                                                if crate::nds_recomp::is_compiled_at(spec.title_id, rom_path, &data_dir) {
+                                                    match crate::nds_recomp::launch_compiled(spec.title_id, spec.full_name, rom_path, &data_dir, &data_dir) {
+                                                        Ok(()) => actions.push(Action::Quit),
+                                                        Err(err) => *toast = Some((err, std::time::Instant::now())),
+                                                    }
+                                                } else {
+                                                    crate::nds_recomp::start_background_recompile(
+                                                        spec.title_id,
+                                                        spec.full_name.to_owned(),
+                                                        rom_path.clone(),
+                                                        data_dir.clone(),
+                                                        data_dir,
+                                                    );
+                                                }
+                                            } else {
+                                                let _ = pick_nds_rom(settings, spec.title_id);
                                                 actions.push(Action::Settings);
                                             }
                                         } else if let Some(ref rom_path) = rom {
@@ -2380,9 +2758,9 @@ pub fn draw_multi_pokemon_launcher(
                                     let (step_txt, frac): (String, f32) = match &gba_job.stage {
                                         crate::gba_recomp::GbaBuildStage::Preparing => (
                                             if fr {
-                                                "Préparation du recompilateur GBA (gba-recomp · BETA)…".to_owned()
+                                                "Préparation du recompilateur GBA (gba-recomp)…".to_owned()
                                             } else {
-                                                "Preparing GBA static recompiler (gba-recomp · BETA)…".to_owned()
+                                                "Preparing GBA static recompiler (gba-recomp)…".to_owned()
                                             },
                                             0.08,
                                         ),
@@ -2399,6 +2777,56 @@ pub fn draw_multi_pokemon_launcher(
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {
                                             ui.label(RichText::new(&gba_job.game_name).size(15.5).strong().color(Color32::WHITE));
+                                            ui.label(RichText::new(step_txt).size(12.0).color(TEXT_SECONDARY));
+                                        });
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            ui.label(
+                                                RichText::new(format!("{:02}:{:02}", secs / 60, secs % 60))
+                                                    .size(12.0)
+                                                    .monospace()
+                                                    .color(TEXT_MUTED),
+                                            );
+                                        });
+                                    });
+                                    ui.add_space(9.0);
+                                    ui.add(egui::ProgressBar::new(frac).desired_height(8.0));
+                                }
+                            }
+                        } else if let Some(nds_job) = crate::nds_recomp::active_job() {
+                            match &nds_job.stage {
+                                crate::nds_recomp::NdsBuildStage::Done => {
+                                    crate::nds_recomp::clear_job();
+                                    actions.push(Action::Quit);
+                                }
+                                crate::nds_recomp::NdsBuildStage::Failed(err) => {
+                                    *toast = Some((err.clone(), std::time::Instant::now()));
+                                    crate::nds_recomp::clear_job();
+                                }
+                                _ => {
+                                    ui.ctx().request_repaint();
+                                    let secs = nds_job.started.elapsed().as_secs();
+                                    let (step_txt, frac): (String, f32) = match &nds_job.stage {
+                                        crate::nds_recomp::NdsBuildStage::Preparing => (
+                                            if fr {
+                                                "Préparation du recompilateur Nintendo DS (ndsrecomp · WIP)…".to_owned()
+                                            } else {
+                                                "Preparing Nintendo DS recompiler (ndsrecomp · WIP)…".to_owned()
+                                            },
+                                            0.10,
+                                        ),
+                                        crate::nds_recomp::NdsBuildStage::Compiling { pct } => (
+                                            if fr {
+                                                format!("Préparation ARM9/ARM7 + FreeBIOS ({pct}%)…")
+                                            } else {
+                                                format!("Preparing ARM9/ARM7 + FreeBIOS ({pct}%)…")
+                                            },
+                                            (*pct as f32 / 100.0).clamp(0.10, 0.98),
+                                        ),
+                                        _ => (String::new(), 1.0),
+                                    };
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(&nds_job.game_name).size(15.5).strong().color(Color32::WHITE));
                                             ui.label(RichText::new(step_txt).size(12.0).color(TEXT_SECONDARY));
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2498,7 +2926,7 @@ pub fn draw_multi_pokemon_launcher(
                                                 .inner_margin(egui::Margin::symmetric(6, 1))
                                                 .show(ui, |ui| {
                                                     ui.label(
-                                                        RichText::new("WIP")
+                                                        RichText::new("SOON")
                                                             .size(10.0)
                                                             .strong()
                                                             .monospace()
@@ -2513,7 +2941,7 @@ pub fn draw_multi_pokemon_launcher(
                                                 .inner_margin(egui::Margin::symmetric(7, 1))
                                                 .show(ui, |ui| {
                                                     ui.label(
-                                                        RichText::new("BETA")
+                                                        RichText::new("WIP")
                                                             .size(10.0)
                                                             .strong()
                                                             .monospace()
@@ -2524,6 +2952,7 @@ pub fn draw_multi_pokemon_launcher(
                                     });
                                     let is_gb_sel = is_gb_gen1_title(selected_tid);
                                     let is_gba_sel = is_gba_gen3_title(selected_tid);
+                                    let is_nds_sel = is_nds_gen45_title(selected_tid);
                                     let dock_data_dir = crate::storage::active_data_dir()
                                         .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
                                     let subtitle = if selected_spec.wip {
@@ -2554,21 +2983,47 @@ pub fn draw_multi_pokemon_launcher(
                                     } else if is_gba_sel {
                                         if let Some(ref r) = selected_rom {
                                             let compiled = crate::gba_recomp::is_compiled_at(selected_tid, r, &dock_data_dir);
+                                            let is_side_gba = selected_tid >= 0xFFFF_0099_0000_0000;
                                             if compiled {
-                                                if fr {
-                                                    format!("{}  ·  Prêt à jouer (BETA)  ·  Compatible Pokémon Bank", selected_spec.generation)
+                                                if is_side_gba {
+                                                    if fr {
+                                                        format!("{}  ·  Prêt à jouer  ·  Binaire C natif", selected_spec.generation)
+                                                    } else {
+                                                        format!("{}  ·  Ready to Play  ·  Native AOT", selected_spec.generation)
+                                                    }
+                                                } else if fr {
+                                                    format!("{}  ·  Prêt à jouer  ·  Compatible Pokémon Bank", selected_spec.generation)
                                                 } else {
-                                                    format!("{}  ·  Ready to Play (BETA)  ·  Pokémon Bank Ready", selected_spec.generation)
+                                                    format!("{}  ·  Ready to Play  ·  Pokémon Bank Ready", selected_spec.generation)
                                                 }
                                             } else if fr {
-                                                format!("{}  ·  ROM ajoutée (BETA)  ·  Clique sur Compiler & Jouer", selected_spec.generation)
+                                                format!("{}  ·  ROM ajoutée  ·  Clique sur Compiler & Jouer", selected_spec.generation)
                                             } else {
-                                                format!("{}  ·  ROM Added (BETA)  ·  Click Compile & Play", selected_spec.generation)
+                                                format!("{}  ·  ROM Added  ·  Click Compile & Play", selected_spec.generation)
                                             }
                                         } else if fr {
-                                            format!("{}  ·  BETA  ·  Dépose ou choisis ta ROM .gba", selected_spec.generation)
+                                            format!("{}  ·  Dépose ou choisis ta ROM .gba", selected_spec.generation)
                                         } else {
-                                            format!("{}  ·  BETA  ·  Drop or select your .gba ROM to play", selected_spec.generation)
+                                            format!("{}  ·  Drop or select your .gba ROM to play", selected_spec.generation)
+                                        }
+                                    } else if is_nds_sel {
+                                        if let Some(ref r) = selected_rom {
+                                            let compiled = crate::nds_recomp::is_compiled_at(selected_tid, r, &dock_data_dir);
+                                            if compiled {
+                                                if fr {
+                                                    format!("{}  ·  Prêt à jouer (WIP)  ·  ndsrecomp + FreeBIOS", selected_spec.generation)
+                                                } else {
+                                                    format!("{}  ·  Ready to Play (WIP)  ·  ndsrecomp + FreeBIOS", selected_spec.generation)
+                                                }
+                                            } else if fr {
+                                                format!("{}  ·  ROM ajoutée (WIP)  ·  Clique sur Compiler & Jouer", selected_spec.generation)
+                                            } else {
+                                                format!("{}  ·  ROM Added (WIP)  ·  Click Compile & Play", selected_spec.generation)
+                                            }
+                                        } else if fr {
+                                            format!("{}  ·  WIP  ·  Dépose ou choisis ta ROM .nds", selected_spec.generation)
+                                        } else {
+                                            format!("{}  ·  WIP  ·  Drop or select your .nds ROM to play", selected_spec.generation)
                                         }
                                     } else if selected_rom.is_some() && is_recompiled {
                                         if fr {
@@ -2668,6 +3123,47 @@ pub fn draw_multi_pokemon_launcher(
                                             let _ = pick_gba_rom(settings, selected_tid);
                                             actions.push(Action::Settings);
                                         }
+                                    } else if is_nds_gen45_title(selected_tid) {
+                                        if let Some(ref rom) = selected_rom {
+                                            let data_dir = crate::storage::active_data_dir()
+                                                .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
+                                            let compiled = crate::nds_recomp::is_compiled_at(selected_tid, rom, &data_dir);
+                                            let play_lbl = if compiled { play_txt } else { compile_play_txt };
+                                            if accent_cta_button(ui, if compiled { 134.0 } else { 156.0 }, 40.0, play_lbl, selected_spec.accent) {
+                                                if compiled {
+                                                    match crate::nds_recomp::launch_compiled(selected_tid, selected_spec.full_name, rom, &data_dir, &data_dir) {
+                                                        Ok(()) => actions.push(Action::Quit),
+                                                        Err(err) => *toast = Some((err, std::time::Instant::now())),
+                                                    }
+                                                } else {
+                                                    crate::nds_recomp::start_background_recompile(
+                                                        selected_tid,
+                                                        selected_spec.full_name.to_owned(),
+                                                        rom.clone(),
+                                                        data_dir.clone(),
+                                                        data_dir.clone(),
+                                                    );
+                                                }
+                                            }
+                                            if secondary_dock_button(ui, 108.0, 40.0, recompile_txt) {
+                                                let out_dir = crate::nds_recomp::recomp_dir(selected_tid, &data_dir);
+                                                let _ = fs::remove_file(out_dir.join("rom.sha256"));
+                                                crate::nds_recomp::start_background_recompile(
+                                                    selected_tid,
+                                                    selected_spec.full_name.to_owned(),
+                                                    rom.clone(),
+                                                    data_dir.clone(),
+                                                    data_dir,
+                                                );
+                                            }
+                                            if secondary_dock_button(ui, 102.0, 40.0, change_txt) {
+                                                let _ = pick_nds_rom(settings, selected_tid);
+                                                actions.push(Action::Settings);
+                                            }
+                                        } else if accent_cta_button(ui, 168.0, 40.0, add_rom_txt, selected_spec.accent) {
+                                            let _ = pick_nds_rom(settings, selected_tid);
+                                            actions.push(Action::Settings);
+                                        }
                                     } else if let Some(ref rom) = selected_rom {
                                         let compiled_3ds = find_game_meta(selected_tid, Some(rom)).is_some_and(|g| g.recompiled)
                                             || zakuro_core::recompiled::installed(selected_tid).is_some();
@@ -2682,7 +3178,7 @@ pub fn draw_multi_pokemon_launcher(
                                             actions.push(Action::PickRomFile);
                                         }
                                     } else if selected_spec.wip {
-                                        if secondary_dock_button(ui, 168.0, 40.0, if fr { "WIP · Bientôt" } else { "WIP · Coming Soon" }) {
+                                        if secondary_dock_button(ui, 168.0, 40.0, if fr { "Bientôt · Soon" } else { "Coming Soon" }) {
                                             *toast = Some((
                                                 if fr {
                                                     format!("{} — En cours de développement", selected_spec.full_name)
@@ -2701,6 +3197,7 @@ pub fn draw_multi_pokemon_launcher(
                             if selected_rom.is_some()
                                 && !is_gb_gen1_title(selected_tid)
                                 && !is_gba_gen3_title(selected_tid)
+                                && !is_nds_gen45_title(selected_tid)
                             {
                                 ui.add_space(9.0);
                                 ui.horizontal(|ui| {
@@ -2880,7 +3377,8 @@ pub fn draw_multi_pokemon_launcher(
 
                         let is_gb_title = is_gb_gen1_title(tid);
                         let is_gba_title = is_gba_gen3_title(tid);
-                        if !is_gb_title && !is_gba_title {
+                        let is_nds_title = is_nds_gen45_title(tid);
+                        if !is_gb_title && !is_gba_title && !is_nds_title {
                             // Clean 2-tab Apple segmented pill (3DS titles only)
                             let tabs = [
                                 (0u8, if fr { "Jeu & ROM" } else { "Game & ROM" }),
@@ -2902,7 +3400,100 @@ pub fn draw_multi_pokemon_launcher(
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 let sw = (ui.available_width() - 4.0).max(240.0);
-                                if is_gba_title {
+                                if is_nds_title {
+                                    let data_dir = crate::storage::active_data_dir()
+                                        .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
+                                    let compiled = rom
+                                        .as_ref()
+                                        .is_some_and(|rp| crate::nds_recomp::is_compiled_at(tid, rp, &data_dir));
+                                    controller_ui::frosted_card(ui, sw, |ui, _| {
+                                        controller_ui::section_title(
+                                            ui,
+                                            if fr { "Moteur Nintendo DS · WIP (ndsrecomp)" } else { "Nintendo DS Recomp Runtime · WIP (ndsrecomp)" },
+                                            Some(if fr {
+                                                "Recompilateur Nintendo DS expérimental (RetroPortingToolKit/ndsrecomp) avec FreeBIOS recompilé, Direct Boot, RTC et sauvegarde Flash 512 Ko."
+                                            } else {
+                                                "Experimental Nintendo DS recompiler runtime (RetroPortingToolKit/ndsrecomp) with recompiled FreeBIOS, Direct Boot, host RTC & 512 KB Flash saves."
+                                            }),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(if fr { "Statut :" } else { "Build Status:" }).size(12.0).color(TEXT_SECONDARY));
+                                            ui.label(
+                                                RichText::new(if compiled {
+                                                    if fr { "Prêt (profil cartouche en cache)" } else { "Ready (cartridge profile cached)" }
+                                                } else if fr {
+                                                    "Non préparé"
+                                                } else {
+                                                    "Not prepared yet"
+                                                })
+                                                .size(12.0)
+                                                .strong()
+                                                .color(if compiled { Color32::from_rgb(72, 224, 130) } else { TEXT_MUTED }),
+                                            );
+                                        });
+                                    });
+                                    ui.add_space(10.0);
+
+                                    controller_ui::frosted_card(ui, sw, |ui, _| {
+                                        controller_ui::section_title(ui, if fr { "ROM & Sauvegarde (.sav 512 Ko)" } else { "ROM & Save Data (.sav 512 KB)" }, None);
+                                        ui.horizontal(|ui| {
+                                            let rom_txt = rom
+                                                .as_ref()
+                                                .and_then(|p| p.file_name())
+                                                .map(|n| n.to_string_lossy().into_owned())
+                                                .unwrap_or_else(|| if fr { "Aucune ROM sélectionnée".to_owned() } else { "No ROM selected".to_owned() });
+                                            ui.label(RichText::new("ROM:").size(12.0).color(TEXT_SECONDARY));
+                                            ui.label(
+                                                RichText::new(controller_ui::truncate_label(&rom_txt, 30))
+                                                    .size(12.0)
+                                                    .monospace()
+                                                    .color(TEXT_PRIMARY),
+                                            );
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if controller_ui::secondary_button(ui, 118.0, 26.0, if fr { "Choisir .nds…" } else { "Select .nds…" }, true) {
+                                                    let _ = pick_nds_rom(settings, tid);
+                                                    actions.push(Action::Settings);
+                                                    close_modal = true;
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        let sav_file = crate::nds_recomp::default_save_path(tid, &data_dir);
+                                        let has_save = sav_file.is_file();
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(if fr { "Sauvegarde :" } else { "Save Data:" }).size(12.0).color(TEXT_SECONDARY));
+                                            ui.label(
+                                                RichText::new(if has_save {
+                                                    if fr { "Présente (.sav)" } else { "Present (.sav)" }
+                                                } else if fr {
+                                                    "Aucune"
+                                                } else {
+                                                    "None"
+                                                })
+                                                .size(12.0)
+                                                .monospace()
+                                                .color(if has_save { Color32::from_rgb(72, 224, 130) } else { TEXT_MUTED }),
+                                            );
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if has_save && controller_ui::danger_button(ui, 110.0, 26.0, if fr { "Supprimer…" } else { "Delete…" }) {
+                                                    let confirm = rfd::MessageDialog::new()
+                                                        .set_level(rfd::MessageLevel::Warning)
+                                                        .set_title(format!("Delete Save — {}", spec.full_name))
+                                                        .set_description(if fr {
+                                                            format!("Supprimer la sauvegarde locale de {} ?", spec.full_name)
+                                                        } else {
+                                                            format!("Permanently delete the local save for {}?", spec.full_name)
+                                                        })
+                                                        .set_buttons(rfd::MessageButtons::YesNo)
+                                                        .show();
+                                                    if confirm == rfd::MessageDialogResult::Yes {
+                                                        let _ = fs::remove_file(&sav_file);
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    });
+                                } else if is_gba_title {
                                     let data_dir = crate::storage::active_data_dir()
                                         .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
                                     let compiled = rom
@@ -2911,7 +3502,7 @@ pub fn draw_multi_pokemon_launcher(
                                     controller_ui::frosted_card(ui, sw, |ui, _| {
                                         controller_ui::section_title(
                                             ui,
-                                            if fr { "Moteur Natif GBA · BETA (gba-recomp)" } else { "GBA Native AOT Runtime · BETA (gba-recomp)" },
+                                            if fr { "Moteur Natif GBA (gba-recomp)" } else { "GBA Native AOT Runtime (gba-recomp)" },
                                             Some(if fr {
                                                 "Recompilation statique ARM7TDMI → C11 (JRickey/gba-recomp) avec BIOS HLE intégré, manettes et compatibilité Pokémon Bank Gen 3."
                                             } else {
@@ -3533,7 +4124,39 @@ pub fn draw_multi_pokemon_launcher(
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            if is_gba_title {
+                            if is_nds_title {
+                                let data_dir = crate::storage::active_data_dir()
+                                    .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
+                                if let Some(ref rom_path) = rom {
+                                    let half = ((cw - 10.0) * 0.5).floor();
+                                    if controller_ui::primary_button(ui, half, 34.0, if fr { "Recompiler & Jouer" } else { "Recompile & Play" }) {
+                                        let out_dir = crate::nds_recomp::recomp_dir(tid, &data_dir);
+                                        let _ = fs::remove_file(out_dir.join("rom.sha256"));
+                                        crate::nds_recomp::start_background_recompile(
+                                            tid,
+                                            spec.full_name.to_owned(),
+                                            rom_path.clone(),
+                                            data_dir.clone(),
+                                            data_dir.clone(),
+                                        );
+                                        close_modal = true;
+                                    }
+                                    if controller_ui::secondary_button(ui, half, 34.0, if fr { "Ouvrir dossier Save" } else { "Open Save Folder" }, true) {
+                                        let sdir = crate::nds_recomp::save_dir_for_title(tid, &data_dir);
+                                        let _ = fs::create_dir_all(&sdir);
+                                        #[cfg(target_os = "macos")]
+                                        let _ = std::process::Command::new("open").arg(&sdir).spawn();
+                                        #[cfg(target_os = "windows")]
+                                        let _ = std::process::Command::new("explorer").arg(&sdir).spawn();
+                                        #[cfg(target_os = "linux")]
+                                        let _ = std::process::Command::new("xdg-open").arg(&sdir).spawn();
+                                    }
+                                } else if controller_ui::primary_button(ui, cw, 34.0, if fr { "Choisir ROM .nds…" } else { "Select .nds ROM…" }) {
+                                    let _ = pick_nds_rom(settings, tid);
+                                    actions.push(Action::Settings);
+                                    close_modal = true;
+                                }
+                            } else if is_gba_title {
                                 let data_dir = crate::storage::active_data_dir()
                                     .unwrap_or_else(|| PathBuf::from("BlueOrbData"));
                                 if let Some(ref rom_path) = rom {
@@ -3674,6 +4297,32 @@ pub fn draw_multi_pokemon_launcher(
                                 gba_tid,
                                 gspec.full_name.to_owned(),
                                 gba_rom,
+                                bank_data_dir.clone(),
+                                bank_data_dir.clone(),
+                            );
+                        }
+                    }
+                }
+            } else if let (Some(tid_hex), Some(nds_rom_str)) = (
+                cli_args.iter().find_map(|a| a.strip_prefix("--nds-title=")),
+                cli_args.iter().find_map(|a| a.strip_prefix("--nds-rom=")),
+            ) {
+                if let Ok(nds_tid) = u64::from_str_radix(tid_hex.trim(), 16) {
+                    let nds_rom = PathBuf::from(nds_rom_str);
+                    if nds_rom.is_file() {
+                        settings.blueorb_library_roms.insert(title_key(nds_tid), nds_rom.clone());
+                        actions.push(Action::Settings);
+                        let nspec = spec_for_title(nds_tid);
+                        if crate::nds_recomp::is_compiled_at(nds_tid, &nds_rom, &bank_data_dir) {
+                            match crate::nds_recomp::launch_compiled(nds_tid, nspec.full_name, &nds_rom, &bank_data_dir, &bank_data_dir) {
+                                Ok(()) => actions.push(Action::Quit),
+                                Err(err) => *toast = Some((err, std::time::Instant::now())),
+                            }
+                        } else {
+                            crate::nds_recomp::start_background_recompile(
+                                nds_tid,
+                                nspec.full_name.to_owned(),
+                                nds_rom,
                                 bank_data_dir.clone(),
                                 bank_data_dir.clone(),
                             );

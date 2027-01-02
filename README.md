@@ -34,7 +34,7 @@ Install automatically via **[RecompLauncher](https://recomplauncher.com/game/blu
 | **Linux (x64 / Steam Deck / Bazzite)** | [**`BlueOrb-Linux-x86_64.AppImage`**](https://github.com/Louka2b/BlueOrb/releases/latest/download/BlueOrb-Linux-x86_64.AppImage) | `chmod +x BlueOrb-Linux-x86_64.AppImage && ./BlueOrb-Linux-x86_64.AppImage` |
 
 > [!NOTE]
-> **Zero-ROM Policy:** BlueOrb includes **no** ROMs, BIOS files, game code, or copyrighted Nintendo / Pokémon assets. Supply your own legally dumped, decrypted `.gb`, `.gbc`, `.gba`, or `.3ds` files (plus optional decrypted `.cia` updates for 3DS).
+> **Zero-ROM Policy:** BlueOrb includes **no** ROMs, BIOS files, game code, or copyrighted Nintendo / Pokémon assets. Supply your own legally dumped, decrypted `.gb`, `.gbc`, `.gba`, `.nds`, or `.3ds` files (plus optional decrypted `.cia` updates for 3DS).
 
 ---
 
@@ -42,9 +42,9 @@ Install automatically via **[RecompLauncher](https://recomplauncher.com/game/blu
 
 BlueOrb compiles your own Pokémon ROMs ahead-of-time into native PC code once and caches them by ROM hash — launcher updates never force unnecessary recompilations and never touch your saves.
 
-- **3 Native AOT Engines** — Static recompilation for **Nintendo 3DS** (`ARM11`), **Game Boy Advance** (`ARM7TDMI`), and **Game Boy / Game Boy Color** (`SM83`), bundled 100% offline with portable Zig.
-- **Offline Cross-Gen Pokémon Bank** — 100 local boxes (`3,000` slots) supporting transfers across **Gen 1, Gen 2, Gen 3, Gen 6 & Gen 7**, complete with a 3DS-style hexagonal stat radar (`See Stats`), backward-transfer conflict resolver, checksum/MemeCrypto signing, and automatic `.bak` backups.
-- **Visual & Gameplay Enhancements** — 1080p (`4x`) to 4K+ & ultrawide (`16:9` / `21:9` / `32:9`) on 3DS, **Super Game Boy** palettes & illustrated borders on Red/Green/Blue, live Real-Time Clock (`MBC3` & `S-3511A`) on Gen 2 & Gen 3, No Outlines (HD), Trade Evolutions → Level Up, GameBanana mods, cheats, and Co-op.
+- **4 Native Engines (GB/GBC, GBA, DS WIP, 3DS)** — Static AOT recompilation for **Nintendo 3DS** (`ARM11`), **Game Boy Advance** (`ARM7TDMI`), and **Game Boy / Game Boy Color** (`SM83`), plus experimental **Nintendo DS** (`ndsrecomp` + recompiled FreeBIOS), bundled 100% offline with portable Zig.
+- **Offline Cross-Gen Pokémon Bank** — 100 local boxes (`3,000` slots) supporting transfers across **Gen 1, Gen 2, Gen 3, Gen 4/5 (DS WIP), Gen 6 & Gen 7**, complete with a 3DS-style hexagonal stat radar (`See Stats`), custom box names, backward-transfer conflict resolver, checksum/MemeCrypto signing, and automatic `.bank.bak` backups.
+- **Visual & Gameplay Enhancements** — 1080p (`4x`) to 4K+ & ultrawide (`16:9` / `21:9` / `32:9`) on 3DS, **Super Game Boy** palettes & custom/TheBezelProject borders with **Border Gallery & Auto-Fit** on GB/GBC & GBA, live Real-Time Clock (`MBC3` & `S-3511A`), No Outlines (HD), Trade Evolutions → Level Up, GameBanana mods, cheats, and Co-op.
 - **Native Controllers & Desktop Integration** — Plug-and-play blueprints and glyphs for **DualSense (PS5) / DualShock 4** *(native USB & Bluetooth HID, no Steam Input needed)*, **Xbox**, **Switch Pro**, **Steam Deck** & **Steam Controller**, plus **Discord Rich Presence**, SHA-256 auto-updates, **Return to Launcher**, and 1-click **`Logs`** (`blue_orb.log`).
 
 ---
@@ -53,12 +53,16 @@ BlueOrb compiles your own Pokémon ROMs ahead-of-time into native PC code once a
 
 | Generation | Titles | Engine | Status |
 | :--- | :--- | :--- | :---: |
-| **Gen 1 · Game Boy** | Red, Green *(JP)*, Blue, Yellow | `gb-recompiled` *(SGB colors & borders on Red/Green/Blue)* | Ready |
-| **Gen 2 · Game Boy Color** | Gold, Silver, Crystal | `gb-recompiled` *(GBC color + MBC3 RTC)* | Ready |
-| **Gen 3 · Game Boy Advance** | Ruby, Sapphire, FireRed, LeafGreen, Emerald | `gba-recomp` *(BIOS HLE + S-3511A RTC)* | Beta |
+| **Gen 1 · Game Boy** | Red, Green *(JP)*, Blue, Yellow | `gb-recompiled` *(SGB colors, custom borders & Auto-Fit)* | Ready |
+| **Gen 2 · Game Boy Color** | Gold, Silver, Crystal | `gb-recompiled` *(GBC color, MBC3 RTC & borders)* | Ready |
+| **Gen 3 · Game Boy Advance** | Ruby, Sapphire, FireRed, LeafGreen, Emerald | `gba-recomp` *(BIOS HLE, S-3511A RTC & borders)* | Ready |
+| **GBC / GBA / 3DS Side Games** | Trading Card Game, Mystery Dungeon: Red Rescue Team, Pinball: Ruby & Sapphire, Super Mystery Dungeon (3DS) | `gb-recompiled` / `gba-recomp` / `zakuro` *(no Pokémon Bank)* | Ready |
+| **Gen 4 · Nintendo DS** | Diamond, Pearl, Platinum, HeartGold, SoulSilver | `ndsrecomp` *(FreeBIOS AOT, 3DS HUD, live Dual Window, Tab Speed Up)* | WIP |
+| **Gen 5 · Nintendo DS** | Black, White, Black 2, White 2 | `ndsrecomp` *(FreeBIOS AOT, NTR-031 IR Flash, 3DS HUD & Controller Schematic)* | WIP |
 | **Gen 6 · Nintendo 3DS** | X, Y, Omega Ruby, Alpha Sapphire | `3dsrecomp` + `zakuro` *(HD, Ultrawide, Mods, Co-op)* | Ready |
 | **Gen 7 · Nintendo 3DS** | Sun, Moon, Ultra Sun, Ultra Moon | `3dsrecomp` + `zakuro` *(HD, Ultrawide, 60 FPS, Mods)* | Ready |
-| **Cross-Gen Utility** | **Offline Pokémon Bank** *(all 20 titles above)* | `PK1` / `PK2` / `PK3` / `PK6` / `PK7` | Ready |
+| **Cross-Gen Utility** | **Offline Pokémon Bank** *(all 29 main-series titles, Gen 4/5 WIP)* | `PK1` / `PK2` / `PK3` / `PK4` / `PK5` / `PK6` / `PK7` | Ready |
+| **Classic Side Games** | Colosseum, XD, Stadium 1 & 2, Snap, Battle Revolution, PokéPark, Explorers of Sky, Ranger 1–3, Conquest… | — | Soon |
 
 ---
 
@@ -72,7 +76,7 @@ All keyboard and controller bindings can be customized in **Settings → Control
 | `Tab` | Toggle Fast Forward |
 | `F5` / `F8` | Quick Save / Quick Load state |
 | `F6` | Cycle aspect ratio (`5:3` → `16:9` → `21:9` → `32:9`, 3DS) |
-| `F7` | Detach / attach second screen window (3DS) |
+| `F7` | Detach / attach second screen window (3DS & DS via `Esc` → Video) |
 | `F9` / `F10` | Cycle layout / swap screens (3DS) |
 | `F11` | Toggle fullscreen |
 
@@ -103,7 +107,7 @@ make test             # Run unit tests
 
 ## Credits & License
 
-Built on [`3dsrecomp`](https://github.com/fearkov/3dsrecomp), [`zakuro`](https://github.com/fearkov/zakuro), [`JRickey/gba-recomp`](https://github.com/JRickey/gba-recomp), and [`arcanite24/gb-recompiled`](https://github.com/arcanite24/gb-recompiled), with controller vectors by AL2009man.
+Built on [`3dsrecomp`](https://github.com/fearkov/3dsrecomp), [`zakuro`](https://github.com/fearkov/zakuro), [`JRickey/gba-recomp`](https://github.com/JRickey/gba-recomp), [`arcanite24/gb-recompiled`](https://github.com/arcanite24/gb-recompiled), and [`RetroPortingToolKit/ndsrecomp`](https://github.com/RetroPortingToolKit/ndsrecomp), with controller vectors by AL2009man.
 
 Questions or bug reports: **[GitHub Issues](https://github.com/Louka2b/BlueOrb/issues)** or **`@louka2b`** on Discord.<br>
 Licensed under **[CC BY-NC 4.0](LICENSE)** (non-commercial use with attribution).

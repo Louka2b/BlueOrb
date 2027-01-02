@@ -1441,6 +1441,18 @@ mod tests {
         assert!((iy - 40.0 / 224.0).abs() < 1e-4);
         assert!((iw - 160.0 / 256.0).abs() < 1e-4);
         assert!((ih - 144.0 / 224.0).abs() < 1e-4);
+        // 192x108 side-only 16:9 bezel (full-height transparent center, ch == h)
+        let mut side = image::RgbaImage::from_pixel(192, 108, image::Rgba([200, 60, 20, 255]));
+        for y in 0..108 {
+            for x in 15..177 {
+                side.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            }
+        }
+        let (sx, sy, sw, sh) = detect_border_cutout(&side, true);
+        assert!((sx - 15.0 / 192.0).abs() < 1e-4);
+        assert!(sy.abs() < 1e-4);
+        assert!((sw - 162.0 / 192.0).abs() < 1e-4);
+        assert!((sh - 1.0).abs() < 1e-4);
         assert!(community_border_url(0xFFFF_0001_0000_0004).is_some()); // Yellow
         assert!(community_border_url(0xFFFF_0002_0000_0001).is_some()); // Gold
         assert!(community_border_url(0xFFFF_0002_0000_0003).is_some()); // Crystal
@@ -1568,7 +1580,7 @@ fn detect_border_cutout(img: &image::RgbaImage, is_gba: bool) -> (f32, f32, f32,
         }
         let cw = max_x - min_x + 1;
         let ch = max_y - min_y + 1;
-        if cw >= w / 5 && ch >= h / 5 && cw < w && ch < h {
+        if cw >= w / 5 && ch >= h / 5 && (cw < w || ch < h) {
             return (
                 min_x as f32 / w as f32,
                 min_y as f32 / h as f32,

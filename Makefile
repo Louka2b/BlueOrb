@@ -29,6 +29,7 @@ fast:
 	cp tools/blueorb/src/blueorb_gb3d.rs $(ZAKURO_SRC)/gb3d.rs
 	cp tools/blueorb/src/blueorb_gb_recomp.rs $(ZAKURO_SRC)/gb_recomp.rs
 	cp tools/blueorb/src/blueorb_gba_recomp.rs $(ZAKURO_SRC)/gba_recomp.rs
+	cp tools/blueorb/src/blueorb_nds_recomp.rs $(ZAKURO_SRC)/nds_recomp.rs
 	cargo build --release --manifest-path $(ZAKURO_DIR)/Cargo.toml --bin zakuro
 	cp $(ZAKURO_DIR)/target/release/zakuro $(APP_DIST)/Contents/MacOS/BlueOrb
 	mkdir -p $(APP_DIST)/Contents/Resources/gbrecomp
@@ -73,6 +74,23 @@ fast:
 			cp build/recomp_sdk/gba-recomp/gamedb.sqlite $(APP_DIST)/Contents/Resources/gbarecomp/gamedb.sqlite; \
 		fi; \
 	fi
+	mkdir -p $(APP_DIST)/Contents/Resources/ndsrecomp
+	if [ -f build/recomp_sdk/ndsrecomp/build-runner-rel/nds_runner ]; then \
+		cp build/recomp_sdk/ndsrecomp/build-runner-rel/nds_runner $(APP_DIST)/Contents/Resources/ndsrecomp/nds_runner; \
+		chmod +x $(APP_DIST)/Contents/Resources/ndsrecomp/nds_runner; \
+		codesign --remove-signature $(APP_DIST)/Contents/Resources/ndsrecomp/nds_runner 2>/dev/null || true; \
+		SDL2_DEP=$$(otool -L $(APP_DIST)/Contents/Resources/ndsrecomp/nds_runner | awk '/libSDL2/{print $$1; exit}'); \
+		if [ -n "$$SDL2_DEP" ]; then \
+			install_name_tool -change "$$SDL2_DEP" "@executable_path/../gbrecomp/sdl2/lib/libSDL2-2.0.0.dylib" $(APP_DIST)/Contents/Resources/ndsrecomp/nds_runner; \
+		fi; \
+		codesign --force --sign - $(APP_DIST)/Contents/Resources/ndsrecomp/nds_runner; \
+		if [ -f build/recomp_sdk/ndsrecomp/LICENSE-GPL ]; then \
+			cp build/recomp_sdk/ndsrecomp/LICENSE-GPL $(APP_DIST)/Contents/Resources/ndsrecomp/LICENSE-GPL; \
+		fi; \
+		mkdir -p $(APP_DIST)/Contents/Resources/ndsrecomp/controllers; \
+		cp tools/blueorb/src/controllers/*.png $(APP_DIST)/Contents/Resources/ndsrecomp/controllers/; \
+	fi
+	find $(APP_DIST) -name ".DS_Store" -delete
 	xattr -cr $(APP_DIST)
 	codesign --force --deep --sign - $(APP_DIST) 2>/dev/null
 	rm -rf "$(APP_INSTALL)"

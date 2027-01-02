@@ -120,10 +120,10 @@ fn load_custom_border(
     }
     let width = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
     let height = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
-    let ix = f32::from_le_bytes(bytes[12..16].try_into().ok()?);
-    let iy = f32::from_le_bytes(bytes[16..20].try_into().ok()?);
-    let iw = f32::from_le_bytes(bytes[20..24].try_into().ok()?);
-    let ih = f32::from_le_bytes(bytes[24..28].try_into().ok()?);
+    let mut ix = f32::from_le_bytes(bytes[12..16].try_into().ok()?);
+    let mut iy = f32::from_le_bytes(bytes[16..20].try_into().ok()?);
+    let mut iw = f32::from_le_bytes(bytes[20..24].try_into().ok()?);
+    let mut ih = f32::from_le_bytes(bytes[24..28].try_into().ok()?);
     if width == 0 || height == 0 || width > 4096 || height > 4096 || iw <= 0.01 || ih <= 0.01 {
         return None;
     }
@@ -132,6 +132,39 @@ fn load_custom_border(
         return None;
     }
     let rgba = &bytes[28..expected];
+    // Auto-heal older .bdr files whose full-height side-only transparent cutout fell back to 72% height
+    let (w_us, h_us) = (width as usize, height as usize);
+    let (mid_x, mid_y) = (w_us / 2, h_us / 2);
+    if rgba[(mid_y * w_us + mid_x) * 4 + 3] < 128 {
+        let mut lx = mid_x;
+        while lx > 0 && rgba[(mid_y * w_us + lx - 1) * 4 + 3] < 128 {
+            lx -= 1;
+        }
+        let mut rx = mid_x;
+        while rx + 1 < w_us && rgba[(mid_y * w_us + rx + 1) * 4 + 3] < 128 {
+            rx += 1;
+        }
+        let mut ty = mid_y;
+        while ty > 0 && rgba[((ty - 1) * w_us + mid_x) * 4 + 3] < 128 {
+            ty -= 1;
+        }
+        let mut by = mid_y;
+        while by + 1 < h_us && rgba[((by + 1) * w_us + mid_x) * 4 + 3] < 128 {
+            by += 1;
+        }
+        let rw = rx - lx + 1;
+        let rh = by - ty + 1;
+        if rw >= w_us / 5 && rh >= h_us / 5 && (rw < w_us || rh < h_us) {
+            let real_w = rw as f32 / w_us as f32;
+            let real_h = rh as f32 / h_us as f32;
+            if real_w > iw + 0.02 || real_h > ih + 0.02 {
+                ix = lx as f32 / w_us as f32;
+                iy = ty as f32 / h_us as f32;
+                iw = real_w;
+                ih = real_h;
+            }
+        }
+    }
     let tex_format = if srgb_surface {
         wgpu::TextureFormat::Rgba8UnormSrgb
     } else {

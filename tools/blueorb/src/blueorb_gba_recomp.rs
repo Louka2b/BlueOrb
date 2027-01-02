@@ -29,6 +29,8 @@ pub const TITLE_GBA_SAPPHIRE: u64 = 0xFFFF_0003_0000_0002;
 pub const TITLE_GBA_FIRERED: u64 = 0xFFFF_0003_0000_0003;
 pub const TITLE_GBA_LEAFGREEN: u64 = 0xFFFF_0003_0000_0004;
 pub const TITLE_GBA_EMERALD: u64 = 0xFFFF_0003_0000_0005;
+pub const TITLE_GBA_PMD_RED: u64 = 0xFFFF_0099_0000_0007;
+pub const TITLE_GBA_PINBALL_RS: u64 = 0xFFFF_0099_0000_000E;
 
 #[inline]
 pub fn is_gba_title(title_id: u64) -> bool {
@@ -39,6 +41,8 @@ pub fn is_gba_title(title_id: u64) -> bool {
             | TITLE_GBA_FIRERED
             | TITLE_GBA_LEAFGREEN
             | TITLE_GBA_EMERALD
+            | TITLE_GBA_PMD_RED
+            | TITLE_GBA_PINBALL_RS
     )
 }
 

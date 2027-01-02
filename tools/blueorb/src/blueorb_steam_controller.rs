@@ -87,8 +87,18 @@ pub fn is_steam_deck_raw_pad(vendor: Option<u16>, product: Option<u16>, name: &s
 pub fn is_steam_virtual_gamepad(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.contains("steam virtual")
-        || lower.contains("microsoft x-box 360 pad")
-        || lower.contains("x-box 360 pad")
+        || lower.contains("steam input")
+        || lower.contains("microsoft x-box 360")
+        || lower.contains("x-box 360")
+        || lower.contains("xbox 360")
+        || lower.contains("generic x-box")
+        || lower.contains("xinput")
+}
+
+/// Returns `true` if a `gilrs` gamepad is a Steam Input virtual controller by name or
+/// by Steam Input's Linux uinput Xbox 360 VID/PID (`0x045E:0x028E`).
+pub fn is_steam_virtual_gamepad_dev(vendor: Option<u16>, product: Option<u16>, name: &str) -> bool {
+    (vendor == Some(0x045E) && product == Some(0x028E)) || is_steam_virtual_gamepad(name)
 }
 
 /// Digital button bit-table from Linux `drivers/hid/hid-steam.c`.
